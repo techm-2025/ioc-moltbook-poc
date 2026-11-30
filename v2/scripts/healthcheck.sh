@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Health check for the whole stack: containers, Mycelium, CFN, the 4 Hermes agents (gateway,
-# room connection, dashboard login) and the LLM proxy. Ends with the list of UIs / dashboards /
+# room connection, dashboard login), the LLM proxy and the 5 Moltbook API keys. Ends with the list of UIs / dashboards /
 # APIs you can open.
 #
 # On the host:
@@ -169,6 +169,22 @@ run_checks() {
   la=$(llm_probe hermes_spoke_financeguard AGENT_LLM_BASE_URL CUSTOM_API_KEY)
   [ "$la" = 200 ] && ok "AGENT_LLM_BASE_URL reachable with CUSTOM_API_KEY (agents)" \
     || bad "AGENT_LLM_BASE_URL not usable from Docker (HTTP ${la:-none})" "check AGENT_LLM_BASE_URL / CUSTOM_API_KEY in .env"
+
+  # Same call as `scripts/register_moltbook_accounts.py --status`: GET /agents/status per key.
+  # Keys go only to Moltbook, are never printed, and must be present AND claimed.
+  hdr "6. Moltbook API keys"
+  MB_URL="${MOLTBOOK_BASE_URL:-https://www.moltbook.com/api/v1}"
+  for pair in bridge:MOLTBOOK_API_KEY financeguard:MOLTBOOK_API_KEY_FINANCEGUARD careermax:MOLTBOOK_API_KEY_CAREERMAX \
+              studentlife:MOLTBOOK_API_KEY_STUDENTLIFE riskanalyst:MOLTBOOK_API_KEY_RISKANALYST; do
+    name=${pair%%:*}; var=${pair#*:}; key="${!var:-}"
+    if [ -z "$key" ]; then bad "Moltbook $name: $var is not set" "run scripts/register_moltbook_accounts.py, or add the key to .env"; continue; fi
+    resp=$(curl -s -m 8 -w '\n%{http_code}' "$MB_URL/agents/status" -H "Authorization: Bearer $key" 2>/dev/null)
+    mc=${resp##*$'\n'}; mbody=${resp%$'\n'*}
+    if [ "$mc" = 200 ] && printf '%s' "$mbody" | grep -q '"status":"claimed"'; then ok "Moltbook $name key valid, account claimed"
+    elif [ "$mc" = 200 ]; then bad "Moltbook $name key valid but account not claimed" "open its claim URL, verify email, post the verification tweet"
+    elif [ "$mc" = 401 ]; then bad "Moltbook $name key rejected (HTTP 401)" "$var is invalid or stale; fix it in .env"
+    else bad "Moltbook $name check failed (HTTP ${mc:-none})" "Moltbook unreachable from here? curl -s $MB_URL/agents/status"; fi
+  done
 }
 
 print_links() {

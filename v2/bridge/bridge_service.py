@@ -543,11 +543,17 @@ def publish_complete(summary: Dict[str, Any]) -> bool:
     return bool(p.get("root")) and not p.get("failed_replies")
 
 
-def kickoff_comment() -> str:
-    return sanitize_public_text("""
-AI negotiation started.
+def kickoff_comment(session: Optional[Dict[str, Any]] = None, rerun: bool = False) -> str:
+    """Kickoff comment. It carries the negotiation session id and the UTC start time so the text is
+    unique per post (Moltbook may hide repeated identical comments) and readers can match it to a run."""
+    sid = str((session or {}).get("coordination_session_id") or "")[:8]
+    ref = f" (session {sid}, started {utc_now()})" if sid else f" (started {utc_now()})"
+    tail = ("A public-safe summary will be posted only if the session reaches consensus."
+            if rerun else "A public-safe summary will be posted here after the group converges.")
+    return sanitize_public_text(f"""
+AI negotiation started{ref}.
 
-Four agents are reviewing this topic from finance, career value, student experience, and risk perspectives. A public-safe summary will be posted here after the group converges.
+Four agents are reviewing this topic from finance, career value, student experience, and risk perspectives. {tail}
 """)
 
 
@@ -753,7 +759,7 @@ class MoltbookMyceliumBridge:
         self.state.mark_topic(
             post_id, status="triggered_mycelium", mycelium_session=session
         )
-        self.moltbook.comment_on_post(post_id, kickoff_comment())
+        self.moltbook.comment_on_post(post_id, kickoff_comment(session))
         self.state.mark_topic(post_id, status="kickoff_posted")
 
         payload = self.poll_for_summary(topic, post_id)
@@ -921,11 +927,7 @@ class MoltbookMyceliumBridge:
         if post_kickoff_comment:
             self.moltbook.comment_on_post(
                 post_id,
-                sanitize_public_text(
-                    "AI negotiation started. Four agents are reviewing this topic "
-                    "through finance, career, student-experience, and risk lenses. "
-                    "A public-safe summary will be posted only if the session reaches consensus."
-                ),
+                kickoff_comment(session, rerun=True),
             )
             self.state.mark_topic(
                 post_id, status="rerun_kickoff_posted", run_count=run_count

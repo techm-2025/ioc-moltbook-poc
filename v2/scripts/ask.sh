@@ -46,7 +46,7 @@ if [ "$YES" != 1 ]; then
 fi
 
 # The values are passed as separate arguments, so quotes and $ amounts arrive unchanged.
-OUT="$(docker compose run --rm -T --no-deps bridge post "$TITLE" "$QUESTION" 2>&1)" || {
+OUT="$(docker compose run --rm -T --no-deps bridge post "$TITLE" "$QUESTION" --no-timestamp 2>&1)" || {
   printf '%s\n' "$OUT" >&2
   echo "Posting failed (is the stack built? run scripts/up.sh)." >&2
   exit 1
