@@ -11,6 +11,9 @@ include:
 # its runtime state lives in a named volume (hermes-<agent>-data), not on the host.
 x-hermes-agent: &hermes-agent
   image: ioc-hermes-mycelium:1.1.3
+  # Public DNS: the default (the host's router via Docker) sometimes answers with IPv6 addresses
+  # only, and the containers have no IPv6, so calls failed with "Network is unreachable".
+  dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]
   build:
     context: ./hermes
     args:
@@ -195,17 +198,22 @@ services:
       riskanalyst:
         condition: service_started
 
-  # Moltbook <-> Mycelium bridge. On-demand (compose profile "bridge"), so `docker compose up`
-  # does not start it. It posts PUBLIC comments on Moltbook unless run with --no-publish:
+  # Moltbook <-> Mycelium bridge. Starts with the stack and WATCHES the submolt: every topic posted
+  # after it first started is negotiated by the 4 agents and the result is posted PUBLICLY on
+  # Moltbook (kickoff + consensus + 4 agent replies). Topics older than its first start are skipped
+  # (the start time is kept in the bridge-state volume). Follow it: docker compose logs -f bridge
+  # Pause it: docker compose stop bridge. Manual runs still work (stop the watcher first, so two
+  # bridges never negotiate in the same room at once):
   #   docker compose run --rm bridge list
   #   docker compose run --rm bridge process <post_id> --no-publish
-  #   docker compose run --rm bridge process <post_id>
   bridge:
-    profiles: ["bridge"]
     image: ioc-bridge:latest
     build:
       context: ./bridge            # all bridge code lives in bridge/ (see bridge/Dockerfile)
     container_name: ioc_bridge
+    dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]   # see CONTAINER_DNS_* in .env.example
+    restart: unless-stopped
+    command: ["watch", "--confirm-public-posting", "--interval", "${BRIDGE_WATCH_INTERVAL:-60}"]
     environment:
       - MYCELIUM_BASE_URL=http://mycelium-backend:8000
       - MYCELIUM_ROOM=${MYCELIUM_ROOM:-moltbook-mycelium-demo}
@@ -218,6 +226,7 @@ services:
       - MOLTBOOK_API_KEY_RISKANALYST=${MOLTBOOK_API_KEY_RISKANALYST:-}
       - LITELLM_URL=${LITELLM_URL:-https://litellm.prod.outshift.ai/v1/chat/completions}
       - LITELLM_MODEL=${LITELLM_MODEL:-azure/gpt-4o-mini}
+      - SOLVER_MODEL=${SOLVER_MODEL:-}   # model for Moltbook's math challenges; empty = LITELLM_MODEL
       - LITELLM_API_KEY=${LITELLM_API_KEY:-}
       - LITELLM_USER_ID1=${LITELLM_USER_ID1:-}
       - LITELLM_API_KEY2=${LITELLM_API_KEY2:-}
@@ -232,6 +241,14 @@ services:
         condition: service_healthy
       mycelium-setup:            # room exists and is linked to the CFN
         condition: service_completed_successfully
+      financeguard:              # the 4 agents must be up to negotiate
+        condition: service_started
+      careermax:
+        condition: service_started
+      studentlife:
+        condition: service_started
+      riskanalyst:
+        condition: service_started
 
 volumes:
   bridge-state:

@@ -1,213 +1,109 @@
-# Runbook: Mycelium + Hermes stack (v2)
+# Runbook (v2)
 
-How to bring the v2 stack up from a fresh clone, verify it, operate it, and fix the usual failures.
-Everything runs from the `v2/` folder with one `v2/.env` and one `docker compose` project (`mycelium`). Run `cd v2` first. Every path and command below is relative to `v2/`.
+How to start, check, operate and fix the v2 stack. Run every command from the `v2/` folder.
 
 ## 1. What runs
 
-| Service | Container | Host port | Purpose |
+| Service | Container | Port (localhost) | Purpose |
 | :--- | :--- | :--- | :--- |
-| Postgres | `mycelium-db` | `127.0.0.1:5433` | Mycelium + CFN databases (`mycelium`, `cfn_mgmt`, `cfn_cp`) |
-| Mycelium backend | `mycelium-backend` | `8000` | Rooms, negotiation sessions API |
-| Room setup (one-shot) | `mycelium-setup` | none | Creates `MYCELIUM_ROOM` + links it to the CFN on every `up` (3.4) |
-| Mycelium UI | `mycelium-frontend` | `3000` | Web UI |
-| CFN mgmt plane | `ioc-cfn-mgmt-plane-svc` | `9000` | Workspaces / CFN control |
-| CFN node | `ioc-cognition-fabric-node-svc` | `9002` | Runs negotiations (calls the LLM) |
-| 4 Hermes agents | `hermes_spoke_<agent>` | financeguard `8641`, studentlife `8643`, riskanalyst `8644`, careermax `8645` | Agents that listen in the Mycelium room |
-| Stack health check | `stack-health` | none | Re-checks the whole stack; `healthy` only while everything passes (3.6) |
-| Bridge (on demand) | `ioc_bridge` | none | Moltbook <-> Mycelium; compose profile `bridge`, not started by `up` |
+| Mycelium UI | `mycelium-frontend` | 3000 | Web UI: rooms, messages, negotiations |
+| Mycelium backend | `mycelium-backend` | 8000 | Rooms and negotiation API |
+| CFN mgmt plane / fabric node | `ioc-cfn-mgmt-plane-svc` / `ioc-cognition-fabric-node-svc` | 9000 / 9002 | Workspaces; runs the negotiation |
+| Postgres | `mycelium-db` | 5433 | Mycelium and CFN databases |
+| 4 Hermes agents | `hermes_spoke_<agent>` | 8641 financeguard, 8645 careermax, 8643 studentlife, 8644 riskanalyst | The specialists (each has a dashboard) |
+| Bridge | `ioc_bridge` | none | Watches Moltbook and answers new questions **publicly** |
+| Health check | `stack-health` | none | Healthy only while every check passes |
+| Room setup | `mycelium-setup` | none | One-shot on every start: creates the room and links it to the CFN |
 
-Startup order is enforced by healthchecks: db -> mgmt plane -> backend (resolves the workspace) -> mycelium-setup (room) -> agents -> stack-health.
+Startup order is automatic: database → CFN → backend → room setup → agents → bridge and health check.
 
-## 2. Prerequisites
+## 2. Setup
 
-- Docker with Compose v2.20+ (Docker Desktop on Windows is fine; no Mycelium CLI needed on the host).
-- An **OpenAI-compatible LiteLLM proxy running on the host** (default `:4000`) and a key it accepts.
-  Check from the host: `curl http://localhost:4000/v1/models -H "Authorization: Bearer <key>"`.
-- Use a paid or high-quota model. One negotiation makes many calls within seconds; free tiers (e.g. Gemini 15 req/min) return HTTP 429.
-- Internet access on first run (pulls `ghcr.io/mycelium-io/*`, `ghcr.io/outshift-open/*`, `nousresearch/hermes-agent`, and the Mycelium installer during the Hermes image build).
+**You need:** Docker with Compose v2.20+, and an OpenAI-compatible LiteLLM proxy with a paid or high-quota model (free tiers hit rate limits). Containers reach the proxy at `http://host.docker.internal:4000`, **not** `localhost`.
 
-## 3. First-time bring-up
-
-### 3.1 Configure `.env`
-
-```powershell
-cd v2
-Copy-Item .env.example .env      # Linux/WSL: cp .env.example .env
+**Configure** (once):
+```bash
+cp .env.example .env
 ```
 
-Fill in at least these (containers cannot use `localhost`; use `host.docker.internal`):
-
-| Variable | Value |
+| Setting | Value |
 | :--- | :--- |
-| `CUSTOM_API_KEY` | LiteLLM key the agents use (**required**, compose refuses to start without it) |
-| `HERMES_DASHBOARD_PASSWORD` | Dashboard login password (**required**) |
-| `AGENT_LLM_BASE_URL` | `http://host.docker.internal:4000/v1` |
-| `AGENT_LLM_MODEL` | Model name served by the proxy, no `openai/` prefix |
-| `LLM_BASE_URL` | `http://host.docker.internal:4000/v1` |
-| `LLM_MODEL` | `openai/<model>` (the `openai/` prefix is for litellm routing) |
-| `LLM_API_KEY` | Proxy key (usually same as `CUSTOM_API_KEY`) |
-| `WORKSPACE_ID` | Leave empty: resolved at backend startup (3.4). Set only to pin another CFN workspace |
+| `CUSTOM_API_KEY`, `HERMES_DASHBOARD_PASSWORD` | **Required** (compose won't start without them) |
+| `AGENT_LLM_BASE_URL`, `LLM_BASE_URL` | `http://host.docker.internal:4000/v1` |
+| `AGENT_LLM_MODEL` / `LLM_MODEL` | `<model>` / `openai/<model>` |
+| `LLM_API_KEY`, `LITELLM_API_KEY` | Proxy key (can be the same as `CUSTOM_API_KEY`) |
+| `LITELLM_URL`, `LITELLM_MODEL` | Bridge LLM: `http://host.docker.internal:4000`, `<model>` |
+| `SOLVER_MODEL` | Model for Moltbook's math challenges, default `bedrock/global.anthropic.claude-sonnet-4-6` (falls back to `LITELLM_MODEL` if its content filter blocks a challenge) |
+| `MOLTBOOK_API_KEY*` (5 keys) | Created by `scripts/register_moltbook_accounts.py` |
 | `MYCELIUM_DB_PASSWORD`, `ADMIN_USER_PASSWORD` | Change from `change-me` |
-| `MYCELIUM_ROOM` | Room name, default `moltbook-mycelium-demo` |
+| `WORKSPACE_ID` | Leave **empty** (found automatically) |
 
-Only for the bridge: `LITELLM_URL` (base URL, e.g. `http://host.docker.internal:4000`), `LITELLM_MODEL`, `LITELLM_API_KEY*`, `MOLTBOOK_API_KEY*`.
-
-Notes:
-- Agent model, base URL and room are no longer hard-coded. They come from `AGENT_LLM_MODEL`, `AGENT_LLM_BASE_URL`, `MYCELIUM_ROOM`. `AGENT_LLM_MODEL` falls back to `LITELLM_MODEL`, and `AGENT_LLM_BASE_URL` falls back to `LLM_BASE_URL`.
-- `agent-seed.sh` **refuses to start an agent** if any of `AGENT_LLM_MODEL`, `AGENT_LLM_BASE_URL`, `MYCELIUM_ROOM`, `MYCELIUM_API_URL` is empty, or contains `|`.
-- `CUSTOM_API_KEY` is never written to disk; Hermes expands it at runtime.
-- `LITELLM_URL` may be a base URL, `.../v1` or the full `.../v1/chat/completions`; the code normalizes all three.
-
-### 3.2 Start the stack
-
-```powershell
-bash scripts/up.sh
+**Start:**
+```bash
+scripts/up.sh
 ```
+It builds and starts everything, waits until every health check passes, then prints the report and the links. The first run pulls and builds images (several minutes). Workspace and room setup are automatic, also after a full reset.
 
-This is `docker compose up -d --build --wait` followed by the health report and the list of UIs/dashboards (3.6, 3.7); it returns once the stack is set up and verified. With plain `docker compose up -d` you only see container states, because Compose never prints container output in detached mode; the report is in `docker compose logs stack-health`.
+## 3. Check that it works
 
-The first run builds the Hermes image (installs Mycelium CLI 1.1.3) and pulls images; allow several minutes.
-
-### 3.3 Verify infrastructure
-
-```powershell
-docker compose ps
-curl.exe -s http://127.0.0.1:8000/health
-curl.exe -s http://127.0.0.1:9000/api/workspaces
+```bash
+docker compose logs stack-health   # latest health report + links
+scripts/healthcheck.sh             # same check from the host (adds container states and Postgres)
+docker compose ps                  # all running/healthy; mycelium-data-init and mycelium-setup "Exited (0)"
 ```
+The health check covers the backend (database, AI model), the room and its CFN link, the CFN services, each agent (running, connected to the room, dashboard login) and LLM-proxy access from inside the containers. Every failure prints the command to look into it.
 
-All services should be `healthy`/`running`; `mycelium-data-init` and `mycelium-setup` should show `Exited (0)` (one-shots).
+**What you can open** (all on `localhost` only):
 
-### 3.4 Workspace and room (automatic)
-
-Both happen on every `docker compose up`, so a fresh clone or a `down -v` reset needs no manual steps:
-
-1. **Workspace.** The backend's startup wrapper `mycelium/scripts/backend-start.sh` (mounted read-only; it then runs the image's own `./start.sh`) asks the CFN for its workspaces. It keeps `WORKSPACE_ID` if the CFN has it, otherwise uses the one named `CFN_WORKSPACE_NAME` (default `Default Workspace`). This matters because the CFN creates a **new random** id on every fresh database, so a hard-coded id goes stale after a reset. Check: `docker compose logs mycelium-backend | grep workspace`.
-2. **Room.** The one-shot `mycelium-setup` service (`mycelium/scripts/setup-room.sh`) creates `MYCELIUM_ROOM` if it is missing and calls `sync-mas`, which links the room to the CFN and gives it a `mas_id` (without it negotiations fail with "CFN not configured"). It fails unless the room ends up linked to a workspace the CFN really has. The agents and the bridge start only after it succeeds. Check: `docker compose logs mycelium-setup`.
-
-To re-run the room step by hand: `docker compose up -d mycelium-setup`. The equivalent manual calls:
-
-```powershell
-curl.exe -X POST http://127.0.0.1:8000/api/rooms -H "Content-Type: application/json" -d '{\"name\":\"moltbook-mycelium-demo\",\"is_public\":true}'
-curl.exe -X POST http://127.0.0.1:8000/api/rooms/moltbook-mycelium-demo/sync-mas
-```
-
-### 3.5 Verify the agents
-
-```powershell
-bash scripts/apply_agents.sh
-```
-
-Per agent it prints: `SOUL.md matches repo: yes`, `room handle: <agent>`, `room connected: <timestamp>`. Exit code 0 means all four are healthy. Dashboards: `http://localhost:8641` / `8643` / `8644` / `8645`, login `admin` + `HERMES_DASHBOARD_PASSWORD`.
-
-### 3.6 Full health check (automatic on every `docker compose up`)
-
-`docker compose up` also starts a small `stack-health` container. It re-runs the full check from inside the Docker network (every 5 s for the first 5 minutes, then every 60 s, `HC_INTERVAL` in `.env`) and is `healthy` only while **every** check passes:
-
-```powershell
-bash scripts/up.sh                       # up -d --build --wait + prints the latest report and the links
-docker compose up -d --build --wait      # same wait, but shows only container states; non-zero exit if not verified (after ~5 min)
-docker compose ps stack-health           # healthy / unhealthy at any time
-docker compose logs stack-health         # the report, printed again whenever the result changes, plus the UI links
-```
-
-Because the workspace and room are set up automatically (3.4), `--wait` also succeeds on a fresh database. If something does fail later, `stack-health` turns healthy again by itself once it is fixed, no restart needed. Without `--wait`, `up -d` returns immediately as before and the check runs in the background.
-
-The same check can be run by hand from the host. It also covers what the container cannot see (container states, restarts, Postgres):
-
-```powershell
-bash scripts/healthcheck.sh            # check once
-bash scripts/healthcheck.sh --wait     # retry until everything passes (timeout 180 s; --wait 300 for longer)
-```
-
-Read-only: it changes nothing and never prints secrets from `.env`. Exit code 0 = everything passed. Each failure prints the command to look into it. It checks (section 1 and the Postgres check run on the host only; the container relies on compose `depends_on` for those):
-
-| # | Area | What is checked |
+| What | URL | Login |
 | :--- | :--- | :--- |
-| 1 | Containers | All 9 long-running containers are `running` (and `healthy` where a healthcheck exists); `mycelium-data-init` exited 0 |
-| 2 | Mycelium | Postgres `pg_isready`; backend `/health` with `database`, `embedding` and `llm` all `ok`; room `MYCELIUM_ROOM` exists **and has a `mas_id`**; UI on `:3000` responds |
-| 3 | CFN | Mgmt plane `/health`; the room is linked to a workspace the CFN really has; fabric node health |
-| 4 | Hermes agents | Per agent: `/api/status` reports `overall: ok` (gateway running), the `mycelium-room` platform is `connected`, and a dashboard login with `HERMES_DASHBOARD_USER` / `HERMES_DASHBOARD_PASSWORD` succeeds |
-| 5 | LLM proxy | The backend reaches `LLM_BASE_URL` and the agents reach `AGENT_LLM_BASE_URL` (`/models` returns 200) **from inside the containers**, so `host.docker.internal` mistakes are caught |
+| Mycelium UI | http://localhost:3000 | none |
+| Agent dashboards | http://localhost:8641, :8645, :8643, :8644 | `admin` / `HERMES_DASHBOARD_PASSWORD` |
+| API docs / health | http://localhost:8000/docs, http://localhost:8000/health | none |
+| CFN (API only) | http://localhost:9000/health, http://localhost:9002/api/internal/diagnostics/health | none |
+| Postgres | `localhost:5433` | `postgres` / `MYCELIUM_DB_PASSWORD` |
 
-It ends with the list of everything you can open (section 3.7).
-
-### 3.7 UIs, dashboards and APIs
-
-All ports are bound to `127.0.0.1`, so open them on the machine that runs Docker (ports follow `.env`).
-
-| What | URL | Login | Use it for |
-| :--- | :--- | :--- | :--- |
-| **Mycelium UI** | `http://localhost:3000` | none | Rooms, messages posted by the bridge and agents, negotiation sessions |
-| **Hermes dashboard: financeguard** | `http://localhost:8641` | `admin` / `HERMES_DASHBOARD_PASSWORD` | Agent's chats/sessions, config, logs, gateway + platform state |
-| **Hermes dashboard: studentlife** | `http://localhost:8643` | same | same |
-| **Hermes dashboard: riskanalyst** | `http://localhost:8644` | same | same |
-| **Hermes dashboard: careermax** | `http://localhost:8645` | same | same |
-| Hermes agent status (JSON) | `http://localhost:<agent port>/api/status` | none | `overall`, `gateway_state`, `gateway_platforms.mycelium-room.state` |
-| Mycelium API docs (Swagger) | `http://localhost:8000/docs` | none | Try the rooms / sessions API from the browser |
-| Mycelium backend health | `http://localhost:8000/health` | none | DB, embedding model and LLM status |
-| Mycelium room (JSON) | `http://localhost:8000/api/rooms/<MYCELIUM_ROOM>` | none | Confirms the room and its `mas_id` |
-| CFN mgmt plane | `http://localhost:9000/health`, `/api/workspaces` | none | API only (no UI); workspace ids |
-| CFN fabric node | `http://localhost:9002/api/internal/diagnostics/health` | none | API only (no UI) |
-| Postgres | `localhost:5433` | `postgres` / `MYCELIUM_DB_PASSWORD` | DBs `mycelium`, `cfn_mgmt`, `cfn_cp` (e.g. with psql or DBeaver) |
-
-The Hermes dashboards use a login page (cookie session); HTTP basic-auth headers are not accepted by their APIs.
-
-## 4. Day-to-day operations
+## 4. Daily operations
 
 | Task | Command |
 | :--- | :--- |
-| Start / stop (keeps data) | `docker compose up -d` / `docker compose stop` |
-| Status | `docker compose ps` |
-| Full health check + UI links | `docker compose ps stack-health` / `docker compose logs stack-health`, or `bash scripts/healthcheck.sh` from the host |
-| Logs | `docker compose logs -f mycelium-backend` (or any service) |
-| Agent log | `docker exec hermes_spoke_careermax tail -f /opt/data/logs/agent.log` |
-| Change a persona or config | Edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then `bash scripts/apply_agents.sh [agent]` |
-| Change model/URL/room | Edit `.env`, then `bash scripts/apply_agents.sh` (backend/CFN need `docker compose up -d` to pick up `LLM_*`) |
-| List Moltbook posts | `docker compose run --rm bridge list` |
-| Dry-run a post | `docker compose run --rm bridge process <post_id> --no-publish` |
-| Publish a post | `docker compose run --rm bridge process <post_id>` (**posts public comments on Moltbook**) |
+| Start / stop (keeps data) | `scripts/up.sh` / `docker compose stop` |
+| Logs | `docker compose logs -f <service>` (e.g. `mycelium-backend`, `bridge`) |
+| Follow the bridge | `docker compose logs -f bridge`; it answers questions posted after it first started |
+| Pause / resume automatic posting | `docker compose stop bridge` / `docker compose start bridge` |
+| Ask a new question (**public** post) | `scripts/ask.sh` (asks for the title and question, posts after you confirm; prints the link). The bridge answers within minutes. Moltbook's website has no posting form for people |
+| Dry-run one question (nothing posted) | Pause the bridge, then `docker compose run --rm bridge process <post_id> --no-publish` |
+| Publish one question by hand | Pause the bridge, then `docker compose run --rm bridge process <post_id>` (add `--force` to re-run) |
+| Change an agent's persona or settings | Edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then `scripts/apply_agents.sh [agent]` |
+| Change model, URLs or room | Edit `.env`, then `scripts/up.sh` |
+| Agent log | `docker exec hermes_spoke_<agent> tail -f /opt/data/logs/agent.log` |
 
-How agent definitions apply: `hermes/agents/` is mounted read-only at `/opt/agent-def`; on **every container boot** `hermes/agent-seed.sh` (installed as `/etc/cont-init.d/03-agent-seed`) copies SOUL.md, renders `config.yaml` and the Mycelium CLI config, and replaces the Mycelium plugin. If `SOUL.md` changed, `state.db` is archived to `/opt/data/backups/persona-change-<timestamp>/` in that agent's volume, because Hermes keeps each conversation's original system prompt. Agent state lives in named volumes `mycelium_hermes-<agent>-data`.
+Agent definitions are re-applied on every container start, so edits to the dashboards never stick. Changing a `SOUL.md` archives that agent's old conversations.
 
 ## 5. Reset
 
-| Goal | Command | Effect |
-| :--- | :--- | :--- |
-| Restart one agent | `docker compose restart careermax` | Re-applies definition |
-| Clear a stuck negotiation | Check `GET /api/rooms/<room>/sessions`; `"total"` should be 0 before retrying | New runs otherwise join the stuck session |
-| Full wipe | `docker compose down -v` then redo section 3 | **Deletes all volumes**: database, rooms, agent state and history. v1's `prep_hermes_environment.sh` (repository root) did this implicitly; v2 does not use it. |
+| Goal | Command |
+| :--- | :--- |
+| Restart one agent | `docker compose restart <agent>` |
+| Clear a stuck negotiation | `curl -s localhost:8000/api/rooms/<room>/sessions` must show `"total":0` before retrying |
+| Full wipe | `docker compose down -v`, then `scripts/up.sh`. **Deletes all data** (database, agent history, bridge state); everything sets itself up again |
 
 ## 6. Troubleshooting
 
-| Symptom | Cause / fix |
+| Symptom | Fix |
 | :--- | :--- |
-| `docker compose up` fails: `set CUSTOM_API_KEY in .env` or `HERMES_DASHBOARD_PASSWORD` | Required vars missing in `.env` |
-| Agent restarts; seed log says `<VAR> is empty; set it in .env` | Set `AGENT_LLM_MODEL` / `AGENT_LLM_BASE_URL` / `MYCELIUM_ROOM` (or their fallbacks) |
-| Negotiation fails "CFN not configured" | Room not linked to the CFN. `docker compose up -d --force-recreate mycelium-backend mycelium-setup`, then check `docker compose logs mycelium-setup` |
-| `mycelium-setup` exited 1 / agents never start | Read `docker compose logs mycelium-setup` and `docker compose logs mycelium-backend \| grep workspace`; usually the CFN mgmt plane is unhealthy |
-| LLM errors 429 | Proxy/model quota (known blocker with the Gemini free tier). Use a higher-quota model |
-| LLM errors `400 No connected db` | Proxy has no DB; use a key it accepts without lookup (e.g. its master key) |
+| `up` fails: `set CUSTOM_API_KEY` / `HERMES_DASHBOARD_PASSWORD in .env` | Fill in the required settings in `.env` |
+| `up` fails: `dependency mycelium-backend failed` / `container ... is unhealthy` | Check `docker compose logs mycelium-backend`. A DNS or network error just after Docker starts is temporary: run `scripts/up.sh` again |
+| `up --wait` fails: `stack-health is unhealthy` | `docker compose logs stack-health`: each `[FAIL]` line says what to fix |
+| Agent keeps restarting: `<VAR> is empty` | Set `AGENT_LLM_MODEL`, `AGENT_LLM_BASE_URL` and `MYCELIUM_ROOM` in `.env` |
+| `Network is unreachable` / `Name or service not known` from a container (bridge, agents, backend) | DNS answered with IPv6 addresses only, which containers cannot use. Containers use `CONTAINER_DNS_1`/`_2` from `.env` (default 1.1.1.1, 8.8.8.8); set your company DNS there if public DNS is blocked, then `scripts/up.sh` |
 | Connection refused to `localhost:4000` from a container | Use `host.docker.internal`, not `localhost` |
-| Port already in use | Change the `*_PORT` vars in `.env` (5432 and 8642 are commonly taken, hence 5433 / 8645) |
-| Bridge: `Model output contained no JSON object` or `output was cut off by the token limit` | The summary model ran out of tokens; reasoning models spend most of the budget on hidden reasoning. Raise `SUMMARIZER_MAX_TOKENS` in `.env` (default 8192) and re-run with `--force` |
-| Bridge: `Proxy query returned HTTP 403 ... key not allowed to access this user's info` | Only the token-cost audit is affected (spend shows 0); the run continues. Set `LITELLM_USER_ID1` / `LITELLM_USER_ID2` to the user id each key belongs to |
-| Bridge: `Verification failed` / Moltbook comments show `failed` | The answer to Moltbook's math challenge was wrong; unverified content stays **hidden**, and 10 failures in a row suspend the account. `solver.py` decodes challenges with the LLM (rule-based fallback); check `[SOLVER]` lines in the bridge output and `/data/verification_log.jsonl` in the `bridge-state` volume, and add failing texts to `bridge/tests/test_solver.py` |
-| Negotiation `state=failed`, backend log `agents silent for 300s, aborting session` | An agent's turn was halted mid-negotiation by Hermes' tool-loop guardrail (agent log: `reason=guardrail_halt`, `identical_call_streak_halt`). `hard_stop_after.idempotent_no_progress` in `hermes/agents/common/config.template.yaml` must stay above `NEGOTIATION_N_STEPS`; check with `docker exec -i hermes_spoke_studentlife /opt/hermes/.venv/bin/python - < hermes/tests/check_guardrail.py` |
-| `docker compose up --wait` exits with `container stack-health is unhealthy` | Read `docker compose logs stack-health`: each `[FAIL]` line says what to fix |
-| `apply_agents.sh` reports `room connected: NO` | Room setup failed (`docker compose logs mycelium-setup`) or backend unhealthy; check `docker compose logs mycelium-backend` |
-| Agent has the wrong persona | Run `bash scripts/apply_agents.sh <agent>`; verify `SOUL.md matches repo: yes` |
-| Colab orchestrator cannot reach Mycelium | Expose the backend: `docker run --rm -it cloudflare/cloudflared:latest tunnel --url http://host.docker.internal:8000`, then set the printed URL as `MYCELIUM_BASE_URL` in Colab |
-
-## 7. What changed from v1
-
-v2 (in `v2/`) sits next to v1 (the repository root), which is left as it was. Compared with v1:
-- The whole stack (Mycelium, CFN services, the 4 Hermes agents, the bridge) is one Compose project, started with `docker compose up -d --build`. The host needs no Mycelium CLI.
-- The four agents are defined in tracked files under `hermes/agents/` and applied on every boot. Their state lives in named volumes, not on the host.
-- Agent LLM model, base URL and room come from `.env`, not hard-coded values. `agent-seed.sh` fails fast if any of them is empty.
-- `scripts/apply_agents.sh` replaces the destructive `prep_hermes_environment.sh`.
-- `LITELLM_URL` can be a base URL, `/v1` or the full endpoint.
-- v2 contains only what is needed to run. The offline scoring-rubric evaluation (`scoring_rubric_eval/`) and the test/benchmark utilities (`misc_utilities/`) stay at the repository root.
-
-Known open item: LLM quota (Gemini free tier) can still block negotiation runs.
+| LLM errors 429 / `400 No connected db` | Model quota too low (use a higher-quota model) / use a proxy key that needs no database lookup (e.g. the master key) |
+| Port already in use | Change the `*_PORT` settings in `.env` (the CFN ports 9000 and 9002 are fixed in `mycelium/docker-compose.yml`) |
+| "CFN not configured" / `mycelium-setup` exited 1 | `docker compose up -d --force-recreate mycelium-backend mycelium-setup`, then `docker compose logs mycelium-setup` |
+| Negotiation `failed`, backend log `agents silent for 300s` | An agent did not answer a round. `hermes/agents/common/config.template.yaml` must keep `busy_input_mode: queue` (round messages wait instead of being dropped), the round rules in `system_prompt` (one answer per round, even if unchanged) and a small loop limit (`idempotent_no_progress: 5`). Check with `docker exec -i hermes_spoke_studentlife /opt/hermes/.venv/bin/python - < hermes/tests/check_guardrail.py` |
+| Bridge: `cut off by the token limit` / `no JSON object` | Raise `SUMMARIZER_MAX_TOKENS` in `.env` (default 8192), then re-run with `--force` |
+| Bridge: `Verification failed`, Moltbook comments `failed` | The anti-spam answer was wrong and the comment stays hidden. Check `[SOLVER]` lines in `docker compose logs bridge`; add the failing text to `bridge/tests/test_solver.py`. After 8 failures in a row the bridge stops submitting answers (comments stay hidden), so Moltbook's 10-failure suspension is never reached |
+| Bridge status `publish_incomplete` | Consensus was reached but some comments could not be posted (network). Re-run with `docker compose run --rm bridge process <post_id> --force` (pause the bridge first) |
+| Bridge: `HTTP 403 ... key not allowed to access this user's info` | Only the cost report is affected. Set `LITELLM_USER_ID1` / `LITELLM_USER_ID2` to the user ids in the message |
+| Agent has the wrong persona | `scripts/apply_agents.sh <agent>` and check `SOUL.md matches repo: yes` |

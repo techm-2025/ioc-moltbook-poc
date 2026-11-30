@@ -537,6 +537,12 @@ Rules:
     - Whenever you use the mycelium negotiate command, you MUST include your specific --handle <your_name> and --room {cfg.mycelium_room}.
 """.strip()
 
+def publish_complete(summary: Dict[str, Any]) -> bool:
+    """True only if the consensus summary and every agent reply were posted to Moltbook."""
+    p = (summary or {}).get("published") or {}
+    return bool(p.get("root")) and not p.get("failed_replies")
+
+
 def kickoff_comment() -> str:
     return sanitize_public_text("""
 AI negotiation started.
@@ -764,7 +770,7 @@ class MoltbookMyceliumBridge:
         summary = self.publish_summarized_result(post_id, payload)
         self.state.mark_topic(
             post_id,
-            status="final_posted",
+            status="final_posted" if publish_complete(summary) else "publish_incomplete",
             final_summary=summary,
             session_result=payload,
         )
@@ -942,7 +948,7 @@ class MoltbookMyceliumBridge:
 
         if post_final_comment:
             summary = self.publish_summarized_result(post_id, payload)
-            final_status = "rerun_final_posted"
+            final_status = "rerun_final_posted" if publish_complete(summary) else "rerun_publish_incomplete"
         else:
             summary = self.summarize_consensus_for_moltbook(payload)
             final_status = "rerun_complete_not_published"
@@ -970,6 +976,8 @@ class MoltbookMyceliumBridge:
         Includes a console-print safeguard for demo purposes.
         """
         parent_comment_id: Optional[str] = None
+        # What actually reached Moltbook (network or verification errors are caught below).
+        published: Dict[str, Any] = {"root": False, "replies": [], "failed_replies": []}
         # 1. Create a clean payload copy for the LLM summarizer without proxy metadata
         llm_payload = {k: v for k, v in consensus_payload.items() if k != "baseline_snapshot"}
 
@@ -1000,8 +1008,10 @@ class MoltbookMyceliumBridge:
             root_response = self.moltbook.comment_on_post(post_id=post_id, content=root_comment_content)
             # 3. Pull out the assigned comment ID to anchor the threaded tree
             parent_comment_id = root_response.get("comment", {}).get("id")
+            published["root"] = bool(parent_comment_id)
             if not parent_comment_id:
                 print("CRITICAL: Root comment node returned no valid ID. Defaulting to flat fallback layout.")
+                summary["published"] = published
                 return summary
 
             # --- INDEX SETTLE WINDOW ---
@@ -1045,8 +1055,10 @@ class MoltbookMyceliumBridge:
                     content=comment_body,
                     parent_id=parent_comment_id
                 )
+                published["replies"].append(raw_handle)
                 time.sleep(6.0)
             except Exception as e:
+                published["failed_replies"].append(raw_handle)
                 print(f"Failed to post independent identity reply for {raw_handle}: {e}")
 
         # summarizer_token_count = summary.get("token_usage", {}).get("total_tokens", 0)
@@ -1056,6 +1068,11 @@ class MoltbookMyceliumBridge:
         baseline_snapshot = consensus_payload.get("baseline_snapshot", {})
         self.print_token_audit(baseline_snapshot=baseline_snapshot)
 
+        summary["published"] = published
+        if not publish_complete(summary):
+            print(f"PUBLISH INCOMPLETE: summary posted={published['root']}, "
+                  f"replies posted={published['replies']}, failed={published['failed_replies']}. "
+                  f"Re-run with: process {post_id} --force")
         return summary
 
 

@@ -93,7 +93,8 @@ run_checks() {
   if [ $IN_DOCKER = 0 ]; then
     hdr "1. Containers"
     for c in mycelium-db ioc-cfn-mgmt-plane-svc ioc-cognition-fabric-node-svc mycelium-backend mycelium-frontend \
-             hermes_spoke_financeguard hermes_spoke_careermax hermes_spoke_studentlife hermes_spoke_riskanalyst; do
+             hermes_spoke_financeguard hermes_spoke_careermax hermes_spoke_studentlife hermes_spoke_riskanalyst \
+             ioc_bridge; do
       st=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}} {{.RestartCount}}' "$c" 2>/dev/null)
       if [ -z "$st" ]; then bad "$c" "container not found; run: docker compose up -d"; continue; fi
       read -r state health restarts <<<"$st"

@@ -185,17 +185,28 @@ def _chat_url(url: str) -> str:
     return url + ("/chat/completions" if url.endswith("/v1") else "/v1/chat/completions")
 
 
-def solve_llm(text: str, timeout: int = 60) -> Tuple[Optional[float], str]:
-    """Returns (answer, decoded sentence). (None, reason) when unavailable or unparseable."""
+# Moltbook challenges use small numbers (all real ones so far were <= 42). A reading with a number
+# this large is a misreading, e.g. "tW]eN tY fIfTeEn" fused into 2015.
+MAX_OPERAND = 1000
+
+
+class ContentFiltered(RuntimeError):
+    """The provider's safety filter blocked the reply (garbled challenge text can trip it)."""
+
+
+def _llm_decode(text: str, hint: str = "", timeout: int = 60, model: str = "") -> dict:
+    """Ask the LLM to decode the challenge; returns {"a", "op", "b", "plain"}. Raises on any failure."""
     key = os.getenv("LITELLM_API_KEY", "")
     url = os.getenv("LITELLM_URL", "")
-    model = os.getenv("SOLVER_MODEL") or os.getenv("LITELLM_MODEL", "")
+    model = model or os.getenv("SOLVER_MODEL") or os.getenv("LITELLM_MODEL", "")
     if not (key and url and model):
-        return None, "LLM not configured"
+        raise RuntimeError("LLM not configured")
+    messages = [{"role": "system", "content": _SYSTEM_PROMPT}, {"role": "user", "content": text}]
+    if hint:
+        messages.append({"role": "user", "content": hint})
     body = {
         "model": model,
-        "messages": [{"role": "system", "content": _SYSTEM_PROMPT},
-                     {"role": "user", "content": text}],
+        "messages": messages,
         "temperature": 0,
         # reasoning models spend part of the budget on hidden reasoning before answering
         "max_completion_tokens": int(os.getenv("SOLVER_MAX_TOKENS", "4096")),
@@ -204,15 +215,50 @@ def solve_llm(text: str, timeout: int = 60) -> Tuple[Optional[float], str]:
     }
     session = requests.Session()
     session.trust_env = False
+    res = session.post(_chat_url(url), json=body, timeout=timeout,
+                       headers={"Authorization": f"Bearer {key}"})
+    res.raise_for_status()
+    choice = res.json()["choices"][0]
+    if choice.get("finish_reason") == "content_filter":
+        raise ContentFiltered(f"{model}: reply blocked by the content filter")
+    content = choice["message"]["content"] or ""
+    match = re.search(r"\{.*\}", content, re.S)
+    data = json.loads(match.group(0) if match else content)
+    return {"a": float(data["a"]), "op": str(data["op"]).strip(), "b": float(data["b"]),
+            "plain": str(data.get("plain", ""))}
+
+
+def _plausible(d: dict) -> bool:
+    return (d["op"] in "+-*/" and 0 <= abs(d["a"]) < MAX_OPERAND and 0 <= abs(d["b"]) < MAX_OPERAND
+            and _apply(d["a"], d["op"], d["b"]) is not None)
+
+
+def solve_llm(text: str, timeout: int = 60) -> Tuple[Optional[float], str]:
+    """Returns (answer, decoded sentence); (None, reason) if unavailable, unparseable or implausible.
+    An implausible reading (a number >= MAX_OPERAND) is retried once with a hint."""
     try:
-        res = session.post(_chat_url(url), json=body, timeout=timeout,
-                           headers={"Authorization": f"Bearer {key}"})
-        res.raise_for_status()
-        content = res.json()["choices"][0]["message"]["content"] or ""
-        match = re.search(r"\{.*\}", content, re.S)
-        data = json.loads(match.group(0) if match else content)
-        answer = _apply(float(data["a"]), str(data["op"]).strip(), float(data["b"]))
-        return answer, str(data.get("plain", ""))
+        try:
+            try:
+                d = _llm_decode(text, timeout=timeout)
+            except (ValueError, KeyError, TypeError):   # unreadable reply (not JSON / wrong shape): ask once more
+                d = _llm_decode(text, timeout=timeout)
+        except ContentFiltered:
+            # Retrying the same text gets blocked again; use the general model (LITELLM_MODEL) instead.
+            fallback = os.getenv("LITELLM_MODEL", "")
+            if not fallback or fallback == (os.getenv("SOLVER_MODEL") or fallback):
+                raise
+            print(f"[SOLVER] solver model blocked by its content filter; trying {fallback}")
+            d = _llm_decode(text, timeout=timeout, model=fallback)
+        if not _plausible(d):
+            first = f"{d['a']:g} {d['op']} {d['b']:g}"
+            d = _llm_decode(text, timeout=timeout, hint=(
+                f"Your reading ({first}) is implausible: the two numbers in these challenges are "
+                f"small, below {MAX_OPERAND}. Pieces split by symbols or spaces belong to ONE "
+                "number word (\"tW]eN tY\" is \"twenty\"), and two number words side by side are not "
+                "one number. Re-read the sentence and give the two numbers it combines."))
+            if not _plausible(d):
+                return None, f"implausible reading twice ({first}; then {d['a']:g} {d['op']} {d['b']:g})"
+        return _apply(d["a"], d["op"], d["b"]), d["plain"]
     except Exception as exc:  # network, HTTP, JSON or shape errors -> fall back to rules
         return None, f"LLM failed: {exc}"
 

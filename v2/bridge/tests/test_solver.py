@@ -55,10 +55,47 @@ def _check(label: str, fn, text: str, expected: float) -> bool:
     return ok
 
 
+# Live challenge (2026-11-30) where the LLM fused "tW]eN tY fIfTeEn" into 2015 and answered 2043;
+# Moltbook rejected it. The true answer is unknown, so it is used only for the plausibility check.
+IMPLAUSIBLE_CASE = ("A] lOoObBsT-Errr S^wImMs, lOo.k Um, pUsHs^ WiTh tW/eNtY eIgHt] nEwToNs + sHeeR "
+                    "lOoOooK mAtE aDdS tW]eN tY fIfTeEn^ nEwToNs, wHaT] iS tHe/ ToTaL FOrCe~?")
+
+
+def _check_plausibility() -> list:
+    """Offline: a scripted LLM gives an implausible reading; the solver must retry, then fall back."""
+    results, real = [], solver._llm_decode
+
+    def scripted(readings):
+        calls = []
+
+        def fake(text, hint="", timeout=60):
+            calls.append(hint)
+            a, b = readings[len(calls) - 1]
+            return {"a": a, "op": "+", "b": b, "plain": "scripted"}
+        return fake, calls
+
+    try:
+        solver._llm_decode, calls = scripted([(28, 2015), (28, 15)])
+        got, _ = solver.solve_llm(IMPLAUSIBLE_CASE)
+        ok = got == 43 and len(calls) == 2 and calls[1] != ""
+        print(f"{'PASS' if ok else 'FAIL'}  implausible reading is retried with a hint (got {got})")
+        results.append(ok)
+
+        solver._llm_decode, calls = scripted([(28, 2015), (2015, 28)])
+        got = solver.calculate_answer(IMPLAUSIBLE_CASE)
+        ok = got == solver.solve_rules(IMPLAUSIBLE_CASE)
+        print(f"{'PASS' if ok else 'FAIL'}  twice implausible -> rule-based answer (got {got})")
+        results.append(ok)
+    finally:
+        solver._llm_decode = real
+    return results
+
+
 def main() -> int:
     live = "--live" in sys.argv  # also run the LLM path (needs LITELLM_* env, e.g. in the bridge container)
     results = [_check("rules", solver.solve_rules, t, e) for t, e in CASES]
     results += [_check("rules", solver.solve_rules, t, e) for t, e, rules_ok in REAL_CASES if rules_ok]
+    results += _check_plausibility()
     if live:
         results += [_check("llm", solver.solve_llm, t, e) for t, e in CASES]
         results += [_check("llm", solver.solve_llm, t, e) for t, e, _ in REAL_CASES]

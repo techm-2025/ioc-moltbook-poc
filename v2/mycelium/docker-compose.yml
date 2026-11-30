@@ -46,6 +46,7 @@ services:
   mycelium-backend:
     image: ghcr.io/mycelium-io/mycelium-backend:${MYCELIUM_IMAGE_TAG:-latest}
     container_name: mycelium-backend
+    dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]   # see CONTAINER_DNS_* in .env.example
     restart: unless-stopped
     # Resolves WORKSPACE_ID from the CFN (empty or stale after a DB reset), then runs the image's
     # own ./start.sh. See scripts/backend-start.sh.
@@ -65,6 +66,11 @@ services:
       CFN_MGMT_URL: http://ioc-cfn-mgmt-plane-svc:9000
       COGNITION_FABRIC_NODE_URL: http://ioc-cognition-fabric-node-svc:9002
       MYCELIUM_DATA_DIR: /home/mycelium/.mycelium
+      # The backend downloads a tokenizer file (tiktoken cl100k_base) at startup. By default it is
+      # cached in the container's /tmp, so every recreated container fetched it again, and a DNS
+      # hiccup right after Docker starts made the backend crash and `up` fail. Cache it on the
+      # persistent volume instead: fetched once, then startup needs no network for it.
+      TIKTOKEN_CACHE_DIR: /home/mycelium/.mycelium/.tiktoken-cache
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
@@ -150,6 +156,7 @@ services:
     image: ghcr.io/outshift-open/ioc-cognition-fabric-node-svc:0.1.7
     platform: linux/amd64
     container_name: ioc-cognition-fabric-node-svc
+    dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]   # see CONTAINER_DNS_* in .env.example
     restart: unless-stopped
     depends_on:
       mycelium-db:
