@@ -1,0 +1,127 @@
+# Mycelium stack (no `mycelium` CLI needed in these containers). Included by
+# ../docker-compose.yml, whose `name: ioc-moltbook-v3` scopes this project separately from v1/v2
+# (which both use `name: mycelium`) so the two stacks' containers and volumes never collide. It
+# can also be run alone with `--env-file ../.env`.
+#
+#   docker compose --env-file ../.env up -d     # standalone use
+#
+# Derived from the compose file the CLI v3.0.83 bundles (~/.mycelium/docker/compose.yml).
+# v3.0.83 dropped the old Postgres-backed "CFN" (mgmt-plane + cognition-fabric-node)
+# entirely: rooms/board/memory are now markdown files + a local JSONL search index, and
+# real-time coordination runs over a SLIM messaging node instead. There is no database.
+#
+# Services: slim (coordination fabric, :46357), backend (:8000), frontend (:3000),
+# plus one automatic setup step (scripts/setup-room.sh) so a fresh clone or `down -v`
+# needs no manual steps: it creates MYCELIUM_ROOM if missing and registers the
+# `conductor` engine the agents' negotiations run on.
+
+configs:
+  # Inline SLIM node config (no file to ship). Minimal single standalone hub: one
+  # dataplane server on :46357, TLS disabled for local dev — the SLIM node is a blind
+  # ciphertext forwarder, so this never exposes room content.
+  mycelium-slim-config:
+    content: |
+      tracing:
+        log_level: info
+      runtime:
+        n_cores: 0
+        thread_name: "slim-data-plane"
+        drain_timeout: 10s
+      services:
+        slim/0:
+          node_id: mycelium-slim
+          dataplane:
+            servers:
+              - endpoint: "0.0.0.0:46357"
+                tls:
+                  insecure: true
+            clients: []
+
+services:
+
+  mycelium-slim:
+    # Pinned: the node's link-negotiation handshake must match the `slim-bindings`
+    # wheel the backend uses. Mixing versions fails the handshake outright.
+    image: ghcr.io/agntcy/slim:${SLIM_IMAGE_TAG:-2.1.0}
+    container_name: mycelium-v3-slim
+    restart: unless-stopped
+    command: ["/slim", "--config", "/slim-config.yaml"]
+    configs:
+      - source: mycelium-slim-config
+        target: /slim-config.yaml
+    ports:
+      - "127.0.0.1:${MYCELIUM_SLIM_PORT:-46357}:46357"
+
+  # One-shot: a fresh named volume is root-owned, but the backend runs as uid 1000
+  # (user "mycelium"), so it cannot create ~/.mycelium/rooms without this.
+  mycelium-data-init:
+    image: ghcr.io/mycelium-io/mycelium-backend:${MYCELIUM_IMAGE_TAG:-latest}
+    container_name: mycelium-v3-data-init
+    user: root
+    entrypoint: ["sh", "-c", "chown -R 1000:0 /data && chmod -R g+rwX /data"]
+    restart: "no"
+    volumes:
+      - mycelium-data:/data
+
+  mycelium-backend:
+    image: ghcr.io/mycelium-io/mycelium-backend:${MYCELIUM_IMAGE_TAG:-latest}
+    container_name: mycelium-v3-backend
+    restart: unless-stopped
+    depends_on:
+      mycelium-data-init:
+        condition: service_completed_successfully
+      mycelium-slim:
+        condition: service_started
+    environment:
+      API_BASE_URL: http://mycelium-backend:8000
+      # The backend is the room-channel moderator, so it must reach the SLIM node by
+      # its compose service name — the default 127.0.0.1:46357 resolves to the
+      # backend container itself, which silently no-ops every channel provision.
+      SLIM_NODE_ENDPOINT: http://mycelium-slim:46357
+      MYCELIUM_DATA_DIR: /home/mycelium/.mycelium
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+    volumes:
+      - mycelium-data:/home/mycelium/.mycelium
+    ports:
+      - "127.0.0.1:${MYCELIUM_BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  # One-shot, on every `up`: create the room MYCELIUM_ROOM if missing and register the
+  # `conductor` engine it negotiates through. Idempotent. The Hermes agents wait for it
+  # to complete successfully.
+  mycelium-setup:
+    image: ghcr.io/mycelium-io/mycelium-backend:${MYCELIUM_IMAGE_TAG:-latest}
+    container_name: mycelium-v3-setup
+    restart: "no"
+    entrypoint: ["sh", "/opt/ioc/setup-room.sh"]
+    environment:
+      MYCELIUM_API_URL: http://mycelium-backend:8000
+      MYCELIUM_ROOM: ${MYCELIUM_ROOM:-moltbook-mycelium-demo}
+      MYCELIUM_AGENT_HANDLES: ${MYCELIUM_AGENT_HANDLES:-financeguard careermax studentlife riskanalyst}
+    volumes:
+      - ./scripts:/opt/ioc:ro
+    depends_on:
+      mycelium-backend:
+        condition: service_healthy
+
+  mycelium-frontend:
+    image: ghcr.io/mycelium-io/mycelium-frontend:${MYCELIUM_IMAGE_TAG:-latest}
+    container_name: mycelium-v3-frontend
+    restart: unless-stopped
+    environment:
+      MYCELIUM_INTERNAL_API_URL: http://mycelium-backend:8000
+    depends_on:
+      mycelium-backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${MYCELIUM_UI_PORT:-3000}:3000"
+
+volumes:
+  mycelium-data:

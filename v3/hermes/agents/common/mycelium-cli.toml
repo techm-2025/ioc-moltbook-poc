@@ -1,0 +1,9 @@
+# Mycelium CLI config used by the agents' `mycelium` tool calls (respond, board, memory, ...)
+# and by this adapter's own `mycelium await`/`mycelium respond` subprocess calls.
+# Installed as /opt/data/home/.mycelium/config.toml on every boot by hermes/agent-seed.sh;
+# ${MYCELIUM_API_URL} is filled in from the container env (set in docker-compose.yml).
+[identity]
+autonomous = false
+
+[server]
+api_url = "${MYCELIUM_API_URL}"
