@@ -389,6 +389,8 @@ class MoltbookClient:
             or (data if "verification_code" in data else None)
         )
         status = data.get("verification_status") or comment.get("verification_status")
+        print(f"MOLTBOOK comment on {post_id}: id={self.comment_id(data) or '?'} "
+              f"status={status or '?'} parent={parent_id or '-'}")
 
         if verification and "verification_code" in verification:
             # Isolate verification failures from crashing the caller
@@ -398,6 +400,52 @@ class MoltbookClient:
                 print(f"WARN: Comment pending but verification failed natively: {e}")
         elif status == "pending":
             print(f"WARN: Comment pending verification but missing payload structure: {data}")
+        return data
+
+    @staticmethod
+    def comment_id(data: Dict[str, Any]) -> str:
+        """Comment id from a create-comment response (shape varies), or ''."""
+        comment = data.get("comment") if isinstance(data.get("comment"), dict) else {}
+        return str(comment.get("id") or data.get("id") or data.get("comment_id") or "")
+
+    def comment_is_visible(self, post_id: str, comment_id: str) -> bool:
+        """True if the comment shows in the post's public comment list (replies included)."""
+        data = self._get(f"/posts/{post_id}/comments", params={"limit": 100})
+
+        def walk(items: List[Dict[str, Any]]) -> bool:
+            return any(str(c.get("id")) == comment_id or walk(c.get("replies") or []) for c in items)
+
+        return walk(data.get("comments", []))
+
+    def post_kickoff(self, post_id: str, content: str, attempts: int = 2, wait_seconds: int = 6,
+                      poll_seconds: int = 6, max_wait_seconds: int = 60) -> Dict[str, Any]:
+        """Post the 'negotiation started' comment, then read it back. Moltbook sometimes accepts and
+        verifies it yet it never appears, so if it is not visible the comment is posted once more.
+        Never raises: a missing kickoff must not stop the negotiation."""
+        data: Dict[str, Any] = {}
+        for attempt in range(1, attempts + 1):
+            try:
+                body = content if attempt == 1 else content + "\n\n(Posted again: the first copy did not appear.)"
+                data = self.comment_on_post(post_id, body)
+                cid = self.comment_id(data)
+                if not cid:
+                    print(f"[KICKOFF] attempt {attempt}: no comment id in the response (keys: {sorted(data)}); cannot check it")
+                    return data
+                # Moltbook shows a new comment only after a delay (seen: more than 6 s), so poll
+                # for a while before deciding it is missing; reposting too early would duplicate it.
+                waited = 0
+                while True:
+                    time.sleep(wait_seconds if waited == 0 else poll_seconds)
+                    waited += wait_seconds if waited == 0 else poll_seconds
+                    if self.comment_is_visible(post_id, cid):
+                        print(f"[KICKOFF] attempt {attempt}: comment {cid} is visible on the post (after ~{waited}s)")
+                        return data
+                    if waited >= max_wait_seconds:
+                        break
+                print(f"[KICKOFF] attempt {attempt}: comment {cid} was accepted but is NOT visible on the post"
+                      + (" - posting it again" if attempt < attempts else " - giving up"))
+            except Exception as exc:
+                print(f"[KICKOFF] attempt {attempt} failed: {exc}")
         return data
 
 class MyceliumClient:
@@ -426,6 +474,30 @@ class MyceliumClient:
             return res.json()
         except Exception:
             return {"text": res.text}
+
+    def clear_room_plan(self, room_name: str) -> List[str]:
+        """Delete the room's shared plan (memory keys 'plan/...') so a new topic starts clean.
+        The plan outlives a session; an earlier topic's limits (e.g. a $10,000 cap) otherwise carry
+        over and make an agent reject every offer. Never raises: returns the keys it deleted."""
+        deleted: List[str] = []
+        try:
+            res = requests.get(f"{self.base_url}/api/rooms/{room_name}/memory", params={"limit": 200}, timeout=30)
+            res.raise_for_status()
+            data = res.json()
+            items = data if isinstance(data, list) else data.get("memories") or data.get("items") or []
+            for item in items:
+                key = str(item.get("key") or "")
+                if not key.startswith("plan/"):
+                    continue
+                r = requests.delete(f"{self.base_url}/api/rooms/{room_name}/memory/{key}", timeout=30)
+                print(f"MYCELIUM DELETE plan memory '{key}': {r.status_code}")
+                if r.status_code < 400:
+                    deleted.append(key)
+        except Exception as exc:
+            print(f"WARN: could not clear the room plan (continuing): {exc}")
+        print(f"[PLAN] cleared {len(deleted)} plan entr{'y' if len(deleted) == 1 else 'ies'} in room '{room_name}'"
+              + (f": {', '.join(deleted)}" if deleted else ""))
+        return deleted
 
     def get_messages(
         self,
@@ -596,6 +668,7 @@ class MoltbookMyceliumBridge:
         raise ValueError(f"No topic found with id: {post_id}")
 
     def trigger_mycelium(self, topic: Dict[str, Any]) -> Dict[str, Any]:
+       self.mycelium.clear_room_plan(self.cfg.mycelium_room)   # no limits left over from an earlier topic
        mission = build_mycelium_mission_message(topic, self.cfg)
        self.mycelium.post_room_message(
           room_name=self.cfg.mycelium_room,
@@ -759,7 +832,7 @@ class MoltbookMyceliumBridge:
         self.state.mark_topic(
             post_id, status="triggered_mycelium", mycelium_session=session
         )
-        self.moltbook.comment_on_post(post_id, kickoff_comment(session))
+        self.moltbook.post_kickoff(post_id, kickoff_comment(session))
         self.state.mark_topic(post_id, status="kickoff_posted")
 
         payload = self.poll_for_summary(topic, post_id)
@@ -925,7 +998,7 @@ class MoltbookMyceliumBridge:
         )
 
         if post_kickoff_comment:
-            self.moltbook.comment_on_post(
+            self.moltbook.post_kickoff(
                 post_id,
                 kickoff_comment(session, rerun=True),
             )
