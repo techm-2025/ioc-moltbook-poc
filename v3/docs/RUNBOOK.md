@@ -70,7 +70,7 @@ docker compose ps                  # all running/healthy
 
 | What | URL | Login |
 | :--- | :--- | :--- |
-| CONCORD viewer (live negotiation) | http://localhost:8080 | none |
+| Negotiation viewer (live): verdict, numbers at a glance, a clickable phase strip for ACCORD and for CONCORD with a table or chart per phase | http://localhost:8080 | none |
 | Bus API | http://localhost:8080/messages | none |
 | Agent dashboards | http://localhost:8641, :8645, :8643, :8644 | `admin` / `HERMES_DASHBOARD_PASSWORD` |
 
@@ -139,3 +139,34 @@ python3 bridge/tests/concord_smoke_test.py vendor  # raw library check (three ou
 | Bridge: `Verification failed`, Moltbook comments `failed` | The anti-spam answer was wrong and the comment stays hidden. Check `[SOLVER]` lines in `docker compose logs bridge` |
 | Bridge status `publish_incomplete` | Consensus was reached but some comments could not be posted. Re-run with `docker compose run --rm bridge process <post_id> --force` (pause the bridge first) |
 | Agent has the wrong persona | `scripts/apply_agents.sh <agent>` and check `SOUL.md matches repo: yes` |
+
+## 9. Reading the viewer
+
+The viewer opens as a **chat** that plays the negotiation in order. A **Summary** tab (button at the top) holds the widget dashboard.
+
+**Chat**
+- A moderator (the bridge) opens each chapter with a short prompt, and each agent answers in its own coloured bubble. Dots mark an agent whose answer is
+  still pending. "Reasoning", "Why" and "What it can check and reach" open more detail; nothing is paraphrased, only formatted.
+- ACCORD comes first: Who is here, The task (two passes), Key terms, Checks, Locked. A one-line recap closes each chapter.
+- CONCORD follows: Opening positions, Ratings, Repairs (one block per repair round), Result. The chat ends with the verdict card.
+- A bar pinned at the top shows progress through both protocols, the list on the left jumps to a chapter, and the scoreboard on the right fills in as ratings
+  arrive (option by agent, the bar, the lowest score, repair rounds, time). On narrow screens only the chat and the progress bar remain.
+- A run in progress is followed live: the page starts showing it as soon as ACCORD begins, and scrolls with new messages while you are at the bottom.
+
+**Summary (widgets):** every table and chart is one click away, so you only see detail when you ask for it.
+
+| Widget | What it tells you | Click for |
+| :--- | :--- | :--- |
+| Verdict | Agreed, No agreement or Stopped, and the decision in plain words | The full question and how scores are scaled |
+| Agents satisfied (ring) | How many agents are at or above the bar on the chosen (or closest) option | |
+| Lowest score | The worst-off agent's score against the bar, and who it is | |
+| Time | Total time, split between ACCORD and CONCORD | |
+| Repair rounds | Rounds used of the budget, and the lowest score after each round | |
+| ACCORD card | Five-step tracker with times; key terms defined differently; task points shared | Each step: who is here, the task, key terms (each agent's own definition), checks, locked contract |
+| CONCORD card | Four-step tracker with times; a small colour grid of every option and agent | Each step: opening positions, ratings table, repair chart and table, result |
+| One card per agent | Its score on the chosen option and what it proposed | Its scale, proposals, and how it rated every option with its reasons |
+| "All the numbers" | | The measures in the shape of the IOC evaluation pages |
+| "Everything the agents said" | | The full message feed, raw text included |
+
+Not measured (the bus does not see them): tokens and cost, the comparison with a run without the protocol, the judge-scored
+measures (goal success, scores consistent with reasoning). "Terms used afterwards" matches exact wording, so paraphrases are not counted.

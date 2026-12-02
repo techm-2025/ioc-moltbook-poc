@@ -2,151 +2,819 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>CONCORD negotiation viewer</title>
+<title>Panel negotiation</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  :root { --bg:#0f1419; --card:#1a212b; --line:#2b3542; --fg:#e6edf3; --mut:#8b98a8; --ok:#3fb950; --warn:#d29922; --bad:#f85149; --acc:#58a6ff; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.45 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
-  header { padding:12px 20px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
-  header h1 { font-size:16px; margin:0; }
-  select, button { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
-  main { padding:16px 20px; display:grid; gap:16px; max-width:1200px; margin:auto; }
-  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
-  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); margin:0 0 8px; }
-  table { border-collapse:collapse; width:100%; }
-  th, td { border-bottom:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
-  th { color:var(--mut); font-weight:600; }
-  td.num { text-align:right; font-variant-numeric:tabular-nums; }
-  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); } .mut { color:var(--mut); }
-  .inc { outline:2px solid var(--acc); outline-offset:-2px; }
-  .pill { display:inline-block; padding:1px 8px; border-radius:10px; background:var(--line); font-size:12px; }
-  .msg { border-left:3px solid var(--line); padding:4px 10px; margin:6px 0; }
-  .msg b { color:var(--acc); } .msg pre { white-space:pre-wrap; margin:4px 0 0; color:var(--mut); font:12px/1.4 ui-monospace,monospace; }
-  details summary { cursor:pointer; color:var(--mut); }
-  .why { color:var(--mut); font-size:12px; margin-top:2px; }
+  :root {
+    --fog:#EDF0F3; --paper:#FFFFFF; --ink:#1C2733; --soft:#55616F; --faint:#8793A1; --rule:#D8DEE5;
+    --good:#1B7F5C; --warn:#A8620A; --bad:#B3402F; --focus:#2F5BD3; --accord:#3E5C9A; --concord:#7A4E8C;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  }
+  * { box-sizing:border-box; }
+  html { background:var(--fog); }
+  body { margin:0; font:15px/1.5 var(--sans); color:var(--ink); font-variant-numeric:tabular-nums; }
+  summary, select, button { outline-offset:2px; }
+  :focus-visible { outline:2px solid var(--focus); }
+  .wrap { max-width:1080px; margin:0 auto; padding:0 20px 56px; }
+
+  header.top { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:18px 0 12px; }
+  header.top h1 { font:600 15px/1 var(--sans); margin:0; }
+  header.top .spacer { flex:1; }
+  header.top label { flex:0 1 auto; min-width:0; max-width:100%; display:inline-flex; align-items:center; gap:8px; color:var(--soft); font-size:13px; }
+  select { font:inherit; color:var(--ink); background:var(--paper); border:1px solid var(--rule); border-radius:6px; padding:6px 10px; min-width:0; width:100%; text-overflow:ellipsis; }
+  .live { display:inline-flex; align-items:center; gap:6px; color:var(--soft); font-size:13px; }
+  .live i { width:8px; height:8px; border-radius:50%; background:var(--faint); }
+  .live.on i { background:var(--good); }
+  @media (prefers-reduced-motion:no-preference) { .live.on i { animation:beat 2.4s ease-in-out infinite; } }
+  @keyframes beat { 50% { opacity:.35; } }
+
+  /* ---------- the widget dashboard ---------- */
+  .grid { display:grid; grid-template-columns:repeat(12,1fr); gap:14px; }
+  .w { background:var(--paper); border:1px solid var(--rule); border-radius:12px; padding:16px 18px; min-width:0; display:flex; flex-direction:column; gap:8px; text-align:left; font:inherit; color:inherit; }
+  button.w { cursor:pointer; transition:border-color .15s, box-shadow .15s; }
+  button.w:hover { border-color:var(--faint); box-shadow:0 2px 10px rgba(28,39,51,.07); }
+  .w .t { color:var(--soft); font-size:13.5px; font-weight:600; display:flex; align-items:center; gap:8px; }
+  .w .big { font:600 30px/1.1 var(--sans); }
+  .w .cap { color:var(--soft); font-size:13.5px; }
+  .w .more { margin-top:auto; padding-top:6px; color:var(--focus); font-size:13.5px; font-weight:600; }
+  .s12 { grid-column:span 12; } .s6 { grid-column:span 6; } .s4 { grid-column:span 4; } .s3 { grid-column:span 3; }
+  @media (max-width:900px) { .s3 { grid-column:span 6; } .s4 { grid-column:span 6; } .s6 { grid-column:span 12; } }
+  @media (max-width:560px) { .s3, .s4 { grid-column:span 12; } .wrap { padding:0 14px 40px; } }
+  .dot { width:10px; height:10px; border-radius:50%; flex:none; display:inline-block; }
+
+  /* verdict widget */
+  .verdict { border-left:6px solid var(--faint); padding:22px 26px; gap:6px; }
+  .verdict.success { border-left-color:var(--good); } .verdict.partial { border-left-color:var(--warn); } .verdict.failed { border-left-color:var(--bad); }
+  .status { align-self:flex-start; font:600 13px/1 var(--sans); padding:5px 10px; border-radius:99px; background:var(--fog); color:var(--soft); }
+  .success .status { background:#DDF1E8; color:#0E5C40; } .partial .status { background:#FBE9CC; color:#7A4506; } .failed .status { background:#F7DCD7; color:#8A2E20; }
+  .decision { font:400 clamp(20px,2.8vw,27px)/1.32 var(--serif); margin:8px 0 2px; max-width:36em; }
+  .qline { color:var(--soft); font-size:14px; max-width:80ch; }
+  .qline button { all:unset; color:var(--focus); cursor:pointer; font-weight:600; margin-left:6px; }
+  .qline button:focus-visible { outline:2px solid var(--focus); }
+
+  /* gauges */
+  .ring { position:relative; width:84px; height:84px; flex:none; }
+  .ring svg { width:84px; height:84px; transform:rotate(-90deg); }
+  .ring span { position:absolute; inset:0; display:grid; place-items:center; font:600 20px var(--sans); }
+  .rowx { display:flex; align-items:center; gap:14px; }
+  .meter { position:relative; height:10px; background:var(--fog); border-radius:5px; margin:8px 0 4px; }
+  .meter b { position:absolute; inset:0 auto 0 0; border-radius:5px; }
+  .meter u { position:absolute; top:-5px; bottom:-5px; width:2px; background:var(--ink); }
+  .split { display:flex; height:14px; border-radius:7px; overflow:hidden; background:var(--fog); margin:8px 0 4px; }
+  .split i { display:block; height:100%; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; color:var(--soft); font-size:13px; }
+  .legend .sw { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  .pips { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 2px; }
+  .pips i { width:14px; height:14px; border-radius:50%; border:2px solid var(--concord); }
+  .pips i.on { background:var(--concord); }
+  svg.spark { width:100%; height:44px; display:block; }
+
+  /* protocol cards */
+  .track { display:flex; align-items:flex-start; margin:8px 0 2px; }
+  .track .st { flex:1; text-align:center; position:relative; font-size:12.5px; color:var(--soft); }
+  .track .st::before { content:""; position:absolute; top:8px; left:-50%; right:50%; height:3px; background:var(--rule); z-index:0; }
+  .track .st:first-child::before { display:none; }
+  .track .st i { position:relative; z-index:1; display:block; width:18px; height:18px; border-radius:50%; margin:0 auto 5px; background:var(--paper); border:3px solid var(--rule); }
+  .track .st.done i { background:var(--c); border-color:var(--c); } .track .st.done::before { background:var(--c); }
+  .track .st.now i { border-color:var(--warn); }
+  .track .st small { display:block; color:var(--faint); font-size:12px; }
+  .accord { --c:var(--accord); } .concord { --c:var(--concord); }
+  .facts { display:flex; gap:22px; flex-wrap:wrap; margin-top:6px; }
+  .facts div b { display:block; font:600 22px/1.2 var(--sans); } .facts div span { color:var(--soft); font-size:13px; }
+  .mini { border-collapse:separate; border-spacing:3px; width:auto; min-width:0; margin-top:6px; }
+  .mini td, .mini th { padding:0; }
+  .mini td i { display:block; width:26px; height:20px; border-radius:4px; }
+  .mini th { font:12px var(--sans); color:var(--faint); font-weight:400; text-align:center; padding-right:2px; }
+  .off { color:var(--faint); }
+
+  /* agent cards */
+  .agent .nm { display:flex; align-items:center; gap:8px; font-weight:600; }
+  .agent .sc { font:600 28px/1.1 var(--sans); }
+  .agent .mine { color:var(--soft); font-size:13.5px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+
+  .tiny { display:flex; gap:14px; flex-wrap:wrap; margin-top:14px; }
+  .tiny button { all:unset; cursor:pointer; color:var(--focus); font-weight:600; font-size:14px; padding:6px 2px; }
+  .tiny button:focus-visible { outline:2px solid var(--focus); }
+
+  /* detail dialog */
+  dialog { width:min(1000px,96vw); max-height:92vh; border:1px solid var(--rule); border-radius:14px; padding:0; background:var(--fog); color:var(--ink); }
+  dialog::backdrop { background:rgba(28,39,51,.45); }
+  .dh { position:sticky; top:0; z-index:5; display:flex; justify-content:space-between; align-items:center; padding:12px 20px; background:var(--fog); border-bottom:1px solid var(--rule); }
+  .dh b { font-size:15px; }
+  .dh button { font:inherit; background:var(--paper); border:1px solid var(--rule); border-radius:8px; padding:6px 14px; cursor:pointer; }
+  #dbody { padding:4px 20px 28px; }
+
+  /* shared detail content (tables, strips) */
+  section { margin-top:26px; }
+  h2 { font:600 17px/1.3 var(--sans); margin:0 0 10px; }
+  h3 { font:600 15px/1.3 var(--sans); margin:20px 0 8px; }
+  .lede { color:var(--soft); margin:-4px 0 12px; max-width:68ch; }
+  .note { color:var(--soft); font-size:13.5px; max-width:74ch; }
+  details > summary { cursor:pointer; color:var(--soft); margin-top:8px; }
+  details > summary:hover { color:var(--ink); }
+  pre.raw { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--paper); border:1px solid var(--rule); border-radius:8px; padding:12px 14px; margin:8px 0 0; font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; max-height:340px; overflow:auto; text-align:left; }
+  .strip { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 4px; padding:0; list-style:none; }
+  .strip button { font:inherit; font-size:14px; color:var(--soft); background:var(--paper); border:1px solid var(--rule); border-radius:99px; padding:7px 14px; cursor:pointer; display:inline-flex; gap:8px; align-items:center; }
+  .strip button:hover { border-color:var(--faint); color:var(--ink); }
+  .strip button[aria-selected="true"] { color:#fff; border-color:transparent; background:var(--c); }
+  .strip .s { font-size:12px; opacity:.85; } .strip button.todo { opacity:.6; }
+  .head { display:flex; flex-wrap:wrap; gap:6px 22px; color:var(--soft); font-size:13.5px; margin:10px 0 8px; } .head b { color:var(--ink); }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:separate; border-spacing:0; width:100%; min-width:520px; }
+  th, td { padding:9px 10px; text-align:left; vertical-align:top; }
+  thead th { font:600 13px/1.3 var(--sans); color:var(--soft); border-bottom:1px solid var(--rule); white-space:nowrap; } thead th .dot { margin-right:6px; }
+  tbody td { border-bottom:1px solid var(--rule); }
+  td.num, th.num { text-align:right; }
+  td.cand { max-width:420px; } td.cand .id { font:12.5px/1.2 ui-monospace,Menlo,monospace; color:var(--soft); } td.cand .tx { margin-top:3px; }
+  td.cell { text-align:center; min-width:76px; }
+  td.cell .v { display:inline-block; min-width:52px; padding:5px 8px; border-radius:6px; font-weight:600; }
+  td.cell .low { font-size:11.5px; color:var(--bad); display:block; margin-top:2px; } td.cell details { text-align:left; }
+  td.floor { font-weight:700; text-align:center; }
+  .swatch { display:inline-block; width:12px; height:12px; border-radius:3px; vertical-align:-1px; margin-right:4px; }
+  .pill { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; background:var(--fog); color:var(--soft); }
+  .pill.good { background:#DDF1E8; color:#0E5C40; } .pill.warn { background:#FBE9CC; color:#7A4506; }
+  .flags { margin:12px 0 0; padding:12px 14px; background:#FFF6E5; border:1px solid #F0D9A8; border-radius:8px; color:#6B4408; max-width:78ch; }
+  svg.chart { width:100%; height:auto; max-width:760px; display:block; margin:8px 0 6px; } svg.chart text { font:12px var(--sans); fill:var(--soft); }
+  ul.plain { margin:6px 0 0; padding-left:18px; } ul.plain li { margin:3px 0; }
+  .stat { display:grid; grid-template-columns:minmax(120px,170px) 1fr 74px; gap:4px 12px; align-items:center; padding:7px 0; border-bottom:1px solid var(--rule); }
+  .stat .lab small { display:block; color:var(--faint); font-size:12px; }
+  .stat .bar { height:12px; background:var(--fog); border-radius:3px; position:relative; } .stat .bar b { position:absolute; inset:0 auto 0 0; border-radius:3px; }
+  .stat .val { text-align:right; font-weight:600; }
+  .glance { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:26px 40px; }
+  .split2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:20px 40px; }
+  .feed { list-style:none; margin:0; padding:0; } .feed li { display:grid; grid-template-columns:60px 1fr; gap:4px 14px; padding:10px 0; border-bottom:1px solid var(--rule); }
+  .feed .when { color:var(--faint); font-size:13px; padding-top:2px; } .feed .who { font-weight:600; } .feed .what { color:var(--soft); } .feed .sum { margin-top:2px; max-width:80ch; }
+  .empty { color:var(--soft); padding:28px 0; }
+
+  /* ---------- view toggle ---------- */
+  .vt { display:inline-flex; background:var(--paper); border:1px solid var(--rule); border-radius:99px; padding:3px; }
+  .vt button { border:0; background:transparent; color:var(--soft); font:inherit; font-size:13.5px; padding:5px 14px; border-radius:99px; cursor:pointer; }
+  .vt button[aria-selected="true"] { background:var(--ink); color:#fff; }
+
+  /* ---------- chat view ---------- */
+  .progress { position:sticky; top:0; z-index:20; background:var(--fog); padding:8px 0 10px; border-bottom:1px solid var(--rule); display:flex; gap:22px; flex-wrap:wrap; }
+  .prot { display:flex; align-items:center; gap:10px; font-size:13px; color:var(--soft); }
+  .prot .nm { font-weight:600; } .prot.accord .nm { color:var(--accord); } .prot.concord .nm { color:var(--concord); }
+  .segs { display:flex; gap:4px; } .segs span { height:8px; width:34px; border-radius:4px; background:var(--rule); } .segs span.done { background:var(--c); } .segs span.now { background:var(--warn); }
+  .chatlayout { display:grid; grid-template-columns:150px minmax(0,1fr) 270px; gap:22px; margin-top:16px; align-items:start; }
+  @media (max-width:980px) { .chatlayout { grid-template-columns:minmax(0,1fr); } .rail, .board { display:none; } }
+  .rail { position:sticky; top:62px; font-size:13.5px; } .rail h4, .board h4 { margin:0 0 8px; font:600 12.5px var(--sans); color:var(--faint); }
+  .rail a { display:flex; gap:8px; align-items:center; padding:5px 0; color:var(--soft); text-decoration:none; } .rail a i { width:10px; height:10px; border-radius:50%; border:2px solid var(--rule); flex:none; }
+  .rail a.done i { background:var(--c); border-color:var(--c); } .rail a.now i { border-color:var(--warn); } .rail a.now { color:var(--ink); font-weight:600; } .rail .gap { height:14px; }
+  .board { position:sticky; top:62px; background:var(--paper); border:1px solid var(--rule); border-radius:12px; padding:14px 14px 12px; font-size:13px; }
+  .board table { border-collapse:separate; border-spacing:3px; width:100%; min-width:0; } .board th { font:600 11.5px var(--sans); color:var(--faint); text-align:center; padding:0; }
+  .board td { padding:0; } .board td.o { font:12px var(--sans); color:var(--soft); white-space:nowrap; padding-right:4px; }
+  .board td i { display:block; height:22px; border-radius:4px; text-align:center; font:600 11.5px/22px var(--sans); color:#16322A; font-style:normal; }
+  .board .kv { display:flex; justify-content:space-between; padding:6px 0; border-top:1px solid var(--rule); margin-top:8px; } .board .kv b { font-weight:600; } .board .none { color:var(--faint); padding:6px 0; }
+  .chat { display:flex; flex-direction:column; gap:12px; padding-bottom:60px; min-width:0; }
+  .divider { display:flex; align-items:center; gap:12px; margin:26px 0 4px; font-size:13.5px; color:var(--soft); scroll-margin-top:70px; }
+  .divider::before, .divider::after { content:""; flex:1; height:1px; background:var(--rule); } .divider b { color:var(--c); font-weight:600; } .divider span { color:var(--faint); }
+  .mod { align-self:center; max-width:580px; text-align:center; color:var(--soft); font-size:14px; }
+  .mod .tag { display:inline-block; font-size:12px; background:var(--paper); border:1px solid var(--rule); border-radius:99px; padding:1px 9px; margin-right:6px; color:var(--faint); }
+  .mod button { all:unset; cursor:pointer; color:var(--focus); font-weight:600; margin-left:6px; } .mod button:focus-visible { outline:2px solid var(--focus); }
+  .msg { display:grid; grid-template-columns:36px minmax(0,1fr); gap:10px; max-width:690px; }
+  .av { width:36px; height:36px; border-radius:50%; display:grid; place-items:center; color:#fff; font:600 13px var(--sans); margin-top:2px; }
+  .bubble { background:var(--paper); border:1px solid var(--rule); border-radius:4px 14px 14px 14px; padding:10px 14px 11px; min-width:0; overflow-wrap:anywhere; }
+  .bubble .who { display:flex; gap:10px; align-items:baseline; font-weight:600; font-size:14px; } .bubble .who small { color:var(--faint); font-weight:400; }
+  .bubble p { margin:4px 0 0; } .bubble ul { margin:4px 0 0; padding-left:18px; } .bubble li { margin:2px 0; } .bubble .quote { font:400 17px/1.4 var(--serif); margin:6px 0 2px; }
+  .bubble details { margin-top:6px; } .bubble summary { margin-top:0; cursor:pointer; color:var(--soft); font-size:13px; } .bubble details p, .bubble details li { color:var(--soft); font-size:13.5px; }
+  .soft { color:var(--soft); }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 2px; } .chip { font-size:12.5px; padding:3px 9px; border-radius:99px; background:var(--fog); color:var(--soft); } .chip b { color:var(--ink); }
+  .chip.good { background:#DDF1E8; color:#0E5C40; } .chip.bad { background:#F7DCD7; color:#8A2E20; } .chip.warn { background:#FBE9CC; color:#7A4506; }
+  .typing { display:inline-flex; gap:4px; padding:4px 0; } .typing i { width:7px; height:7px; border-radius:50%; background:var(--faint); opacity:.5; }
+  @media (prefers-reduced-motion:no-preference) { .typing i { animation:blink 1.2s infinite; } .typing i:nth-child(2) { animation-delay:.18s; } .typing i:nth-child(3) { animation-delay:.36s; } }
+  @keyframes blink { 0%,60%,100% { opacity:.25; } 30% { opacity:1; } }
+  .recap { max-width:690px; margin-left:46px; border-left:3px solid var(--c); background:var(--paper); border-radius:0 10px 10px 0; padding:9px 14px; font-size:14px; } .recap span { color:var(--soft); }
+  .cverdict { max-width:690px; margin-left:46px; background:var(--paper); border:1px solid var(--rule); border-left:6px solid var(--faint); border-radius:12px; padding:20px 24px; }
+  .cverdict.success { border-left-color:var(--good); } .cverdict.partial { border-left-color:var(--warn); } .cverdict.failed { border-left-color:var(--bad); }
+  .cverdict .cst { display:inline-block; font:600 13px var(--sans); border-radius:99px; padding:4px 10px; background:var(--fog); color:var(--soft); }
+  .cverdict.success .cst { background:#DDF1E8; color:#0E5C40; } .cverdict.partial .cst { background:#FBE9CC; color:#7A4506; } .cverdict.failed .cst { background:#F7DCD7; color:#8A2E20; }
+  .cverdict .big { font:400 24px/1.3 var(--serif); margin:10px 0 6px; } .cverdict p { color:var(--soft); margin:0 0 12px; }
+  .vgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px 16px; border-top:1px solid var(--rule); padding-top:12px; } .vgrid b { display:block; font:600 20px var(--sans); } .vgrid span { font-size:13px; display:flex; gap:6px; align-items:center; }
+  .vgrid .dot { width:9px; height:9px; }
 </style>
 </head>
 <body>
-<header>
-  <h1>CONCORD negotiation</h1>
-  <label>Run <select id="run"></select></label>
-  <span id="outcome" class="pill">no run</span>
-  <span id="conn" class="mut">connecting…</span>
-</header>
-<main>
-  <section><h2>Run</h2><div id="meta" class="mut">waiting for a concord-init…</div></section>
-  <section id="accordSec" style="display:none"><h2>ACCORD: shared intent (request / reply per phase)</h2><div id="accord"></div></section>
-  <section><h2>Candidates and normalised scores (floor = lowest)</h2><div id="grid" class="mut">—</div></section>
-  <section><h2>Message log (as broadcast)</h2><div id="log"></div></section>
-</main>
+<div class="wrap">
+  <header class="top">
+    <h1>Panel negotiation</h1>
+    <label>Run <select id="run" aria-label="Choose a run"></select></label>
+    <span class="vt" role="tablist" aria-label="View"><button type="button" role="tab" data-view="chat" aria-selected="true">Chat</button><button type="button" role="tab" data-view="summary" aria-selected="false">Summary</button></span>
+    <span class="spacer"></span>
+    <span id="conn" class="live"><i></i><span>connecting</span></span>
+  </header>
+  <main id="main"><p class="empty">Waiting for the first negotiation. Ask a question on Moltbook and it will appear here.</p></main>
+</div>
+<dialog id="dlg" aria-label="Details">
+  <div class="dh"><b id="dtitle"></b><button type="button" data-close>Close</button></div>
+  <div id="dbody"></div>
+</dialog>
+
 <script>
 "use strict";
-// Everything is derived in the browser from the broadcast messages: the bus stores raw text only.
-const runs = new Map();           // run_id -> {init, anchors:{agent:{rej,ideal}}, cands:[{id,by,text,rationale}], raw:{agent:{cid:{raw,why}}}, result, cancel, msgs:[]}
-let selected = null;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const COLORS = { financeguard:"#1F7A6D", careermax:"#4A5DB8", studentlife:"#B26A00", riskanalyst:"#8A3A68" };
+const FALLBACK = ["#2E7D9A", "#8C6D1F", "#6B4FA0", "#A0522D"];
+const colorOf = a => COLORS[a] || FALLBACK[[...a].reduce((s, c) => s + c.charCodeAt(0), 0) % FALLBACK.length];
+const NAMES = { financeguard:"FinanceGuard", careermax:"CareerMax", studentlife:"StudentLife", riskanalyst:"RiskAnalyst" };
+const pretty = a => NAMES[a] || a.replace(/^./, c => c.toUpperCase());
+const dotOf = a => `<span class="dot" style="background:${colorOf(a)}"></span>`;
 
+const runs = new Map(), accordMsgs = [];
+let selected = null, picked = false, openKey = null;
+const tabPick = { accord:null, concord:null };
+
+/* ================= reading the broadcast messages ================= */
 function parseDoc(text) {
-  const m = text.match(/<concord-[a-z-]+[\s\S]*<\/concord-[a-z-]+\s*>/);
-  if (!m) return null;
+  const m = text.match(/<concord-[a-z-]+[\s\S]*<\/concord-[a-z-]+\s*>/); if (!m) return null;
   const doc = new DOMParser().parseFromString(m[0], "application/xml");
   return doc.querySelector("parsererror") ? null : doc.documentElement;
 }
 const q = (el, sel) => el.querySelector(sel)?.textContent ?? "";
-const run = id => { if (!runs.has(id)) runs.set(id, { id, init:null, anchors:{}, cands:[], raw:{}, result:null, cancel:null, msgs:[] }); return runs.get(id); };
-
-const accordMsgs = [];
+const getRun = id => { if (!runs.has(id)) runs.set(id, { id, init:null, initSeq:null, t0:null, anchors:{}, cands:[], raw:{}, result:null, cancel:null, msgs:[] }); return runs.get(id); };
 function ingestAccord(m) {
-  const t = m.text.trim(), r = t.match(/^<accord-(request|reply) (?:to|from)="([^"]+)" id="([^"]+)">\n([\s\S]*)\n<\/accord-\1>$/);
+  const r = m.text.trim().match(/^<accord-(request|reply) (?:to|from)="([^"]+)" id="([^"]+)">\n([\s\S]*)\n<\/accord-\1>$/);
   if (!r) return false;
-  accordMsgs.push({ seq:m.seq, ts:m.ts, kind:r[1], agent:r[2], id:r[3], body:r[4] });
+  accordMsgs.push({ seq:m.seq, ts:m.ts, kind:r[1], agent:r[2], phase:r[3].split(":")[0], body:r[4] });
   return true;
-}
-function renderAccord() {
-  $("accordSec").style.display = accordMsgs.length ? "" : "none";
-  $("accord").innerHTML = accordMsgs.map(a => `<div class="msg"><b>${esc(a.agent)}</b> <span class="pill">${a.kind}</span>
-    <span class="mut">${esc(a.id)} #${a.seq}</span><details><summary>text</summary><pre>${esc(a.body)}</pre></details></div>`).join("");
 }
 function ingest(m) {
   if (ingestAccord(m)) return;
-  const el = parseDoc(m.text);
-  if (!el) return;
-  let el2 = el;
-  if (el.tagName === "concord-resend") { const inner = [...el.children].find(c => c.tagName.startsWith("concord-")); if (!inner) return; el2 = inner; }
-  const rid = el2.getAttribute("run_id") || el.getAttribute("run_id"); if (!rid) return;
-  const r = run(rid), tag = el2.tagName, from = el2.getAttribute("from");
-  r.msgs.push({ seq:m.seq, from:m.from, tag, ts:m.ts, text:m.text });
+  let el = parseDoc(m.text); if (!el) return;
+  if (el.tagName === "concord-resend") { const inner = [...el.children].find(c => c.tagName.startsWith("concord-")); if (!inner) return; el = inner; }
+  const rid = el.getAttribute("run_id"); if (!rid) return;
+  const r = getRun(rid), tag = el.tagName, from = el.getAttribute("from");
+  r.msgs.push({ seq:m.seq, ts:m.ts, from:from || m.from, tag, text:m.text, summary:"" });
+  const log = r.msgs[r.msgs.length - 1];
   if (tag === "concord-init" && !r.init) {
-    r.init = { from, context:q(el2,"context"), x_reject:q(el2,"x_reject"), x_ideal:q(el2,"x_ideal"),
-      participants:[...el2.querySelectorAll("participants > agent")].map(a => a.textContent),
-      tau:q(el2,"satisfaction_threshold") || "0.6", budget:q(el2,"budget") || "8", eps:q(el2,"eps") || "0.05" };
+    r.initSeq = m.seq; r.t0 = m.ts;
+    r.init = { from, context:q(el,"context"), x_reject:q(el,"x_reject"), x_ideal:q(el,"x_ideal"),
+      participants:[...el.querySelectorAll("participants > agent")].map(a => a.textContent),
+      tau:parseFloat(q(el,"satisfaction_threshold") || "0.6"), budget:parseInt(q(el,"budget") || "8", 10) };
   } else if (tag === "concord-init-reply" || tag === "concord-repair") {
-    if (tag === "concord-init-reply") r.anchors[from] = { rej:parseFloat(q(el2,"raw_reject")), ideal:parseFloat(q(el2,"raw_ideal")) };
-    const p = el2.querySelector("proposal"); if (!p) return;
+    if (tag === "concord-init-reply") r.anchors[from] = { rej:parseFloat(q(el,"raw_reject")), ideal:parseFloat(q(el,"raw_ideal")) };
+    const p = el.querySelector("proposal"); if (!p) return;
     const cid = p.getAttribute("id");
-    if (!r.cands.find(c => c.id === cid)) r.cands.push({ id:cid, by:from, text:q(p,"candidate"), rationale:q(p,"rationale") });
-    (r.raw[from] ||= {})[cid] = { raw:parseFloat(q(p,"score > raw")), why:q(p,"score > reasoning") };
+    if (!r.cands.find(c => c.id === cid)) r.cands.push({ id:cid, by:from, text:q(p,"candidate"), rationale:q(p,"rationale"), seed:cid.startsWith("seed-"), ts:m.ts, round:cid.startsWith("seed-") ? 0 : parseInt(cid.slice(1), 10) });
+    (r.raw[from] ||= {})[cid] = { raw:parseFloat(q(p,"score > raw")), why:q(p,"score > reasoning"), ts:m.ts };
+    log.summary = q(p, "candidate");
   } else if (tag === "concord-score") {
-    el2.querySelectorAll("score").forEach(s => { (r.raw[from] ||= {})[s.getAttribute("candidate_id")] = { raw:parseFloat(q(s,"raw")), why:q(s,"reasoning") }; });
+    const parts = [];
+    el.querySelectorAll("score").forEach(s => { (r.raw[from] ||= {})[s.getAttribute("candidate_id")] = { raw:parseFloat(q(s,"raw")), why:q(s,"reasoning"), ts:m.ts }; parts.push(s.getAttribute("candidate_id")); });
+    log.summary = "Rated " + parts.join(", "); log.ids = parts;
   } else if (tag === "concord-result" && !r.result) {
-    r.result = { outcome:q(el2,"outcome"), winner:q(el2,"winning_candidate_id"), by:from };
+    r.result = { outcome:q(el,"outcome"), winner:q(el,"winning_candidate_id"), by:from, ts:m.ts }; log.summary = q(el, "outcome") + ": " + q(el, "winning_candidate_id");
   } else if (tag === "concord-cancel" && !r.cancel) {
-    r.cancel = { reason:el2.getAttribute("reason"), agent:el2.getAttribute("agent"), by:from };
+    r.cancel = { reason:el.getAttribute("reason"), agent:el.getAttribute("agent"), by:from, ts:m.ts }; log.summary = "Reason: " + el.getAttribute("reason") + (el.getAttribute("agent") ? " (" + el.getAttribute("agent") + ")" : "");
+  } else if (tag === "concord-error") {
+    log.summary = "Asked " + (el.getAttribute("to") || "an agent") + " to send the " + (el.getAttribute("what") || "message") + " again";
   }
 }
 
-function norm(r, agent, cid) {
-  const a = r.anchors[agent], s = r.raw[agent]?.[cid];
-  if (!a || !s || isNaN(s.raw) || a.ideal === a.rej) return null;
-  return Math.min(1, Math.max(0, (s.raw - a.rej) / (a.ideal - a.rej)));
+/* ================= numbers derived from a run ================= */
+const fmt = n => n === null || n === undefined || Number.isNaN(n) ? "…" : n.toFixed(2);
+const dur = s => s < 90 ? Math.round(s) + " s" : (s / 60).toFixed(1) + " min";
+const title = r => (r.init?.context.split("\n")[0] || "").replace(/^Moltbook topic:\s*/, "");
+const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit" });
+const agentsOf = r => r.init ? r.init.participants : Object.keys(r.raw);
+const norm = (r, a, cid) => { const an = r.anchors[a], s = r.raw[a]?.[cid]; if (!an || !s || isNaN(s.raw) || an.ideal === an.rej) return null; return Math.min(1, Math.max(0, (s.raw - an.rej) / (an.ideal - an.rej))); };
+function stats(r, cid) {
+  const ag = agentsOf(r), ns = ag.map(a => norm(r, a, cid)), have = ns.filter(x => x !== null);
+  if (have.length < ag.length) return { complete:false, floor:null, low:null, ns };
+  const floor = Math.min(...have); return { complete:true, floor, low:ag[ns.indexOf(floor)], ns };
+}
+function heat(s, tau) {
+  if (s === null) return "transparent";
+  if (s >= tau) { const k = (s - tau) / Math.max(1e-6, 1 - tau); return `hsl(152 ${42 + 10 * k}% ${90 - 22 * k}%)`; }
+  const k = 1 - s / Math.max(1e-6, tau); return `hsl(7 ${58 + 14 * k}% ${92 - 24 * k}%)`;
+}
+const better = (a, b) => { const x = [...a.ns].sort((p, q) => p - q), y = [...b.ns].sort((p, q) => p - q); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+function rounds(r) {
+  const max = Math.max(0, ...r.cands.map(c => c.round)), out = [];
+  for (let k = 0; k <= max; k++) {
+    const upto = r.cands.filter(c => c.round <= k).map(c => ({ c, s:stats(r, c.id) })).filter(x => x.s.complete);
+    if (!upto.length) { out.push({ k, inc:null, proposed:r.cands.filter(c => c.round === k) }); continue; }
+    let inc = upto[0]; for (const x of upto) if (better(x.s, inc.s)) inc = x;
+    out.push({ k, inc:inc.c, s:inc.s, proposed:r.cands.filter(c => c.round === k) });
+  }
+  return out;
+}
+function accordFor(r) {
+  const inits = [...runs.values()].map(x => x.initSeq).filter(x => x != null).sort((a, b) => a - b);
+  const mine = r.initSeq ?? Infinity, prev = Math.max(0, ...inits.filter(x => x < mine));
+  const win = accordMsgs.filter(a => a.seq > prev && a.seq < mine);
+  const opens = win.filter(a => a.kind === "request" && a.phase === "convene"); if (!opens.length) return win;
+  const latest = Math.max(...opens.map(a => a.ts)), start = Math.min(...opens.filter(a => a.ts >= latest - 5).map(a => a.seq));
+  return win.filter(a => a.seq >= start);
+}
+function replyJson(body) {
+  const t = body.replace(/<accord-delivery[^>]*>\s*<\/accord-delivery>/, "").trim();
+  try { return JSON.parse(t); } catch (e) { const i = t.indexOf("{"), j = t.lastIndexOf("}"); try { return JSON.parse(t.slice(i, j + 1)); } catch (e2) { return null; } }
+}
+function accordCells(msgs) {
+  const out = {};
+  for (const a of msgs.filter(m => m.kind === "reply")) { const rq = msgs.filter(m => m.kind === "request" && m.phase === a.phase && m.agent === a.agent && m.seq < a.seq).pop(); (out[a.phase] ||= {})[a.agent] = { rq, rp:a, json:replyJson(a.body) }; }
+  for (const a of msgs.filter(m => m.kind === "request")) { const o = (out[a.phase] ||= {}); if (!o[a.agent]) o[a.agent] = { rq:a, rp:null, json:null }; }
+  return out;
+}
+function parseContract(ctx) {
+  const i = ctx.indexOf("Intent agreed by the agents"); if (i < 0) return null;
+  const c = { atoms:[], glossary:[], checks:[], flagged:"" }; let sect = "";
+  for (const ln of ctx.slice(i).split("\n").slice(1)) {
+    if (ln.startsWith("Shared problem frame")) sect = "atoms"; else if (ln.startsWith("Glossary")) sect = "glossary";
+    else if (ln.startsWith("Acceptance checks")) sect = "checks"; else if (ln.startsWith("Flagged, not resolved")) { c.flagged = ln.replace(/^Flagged, not resolved:\s*/, ""); sect = ""; }
+    else if (ln.startsWith("- ")) {
+      const t = ln.slice(2);
+      if (sect === "atoms") c.atoms.push({ text:t.replace(/\s*\[stated by one agent only\]$/, ""), single:/\[stated by one agent only\]$/.test(t) });
+      else if (sect === "glossary") { const k = t.indexOf(": "); c.glossary.push({ term:t.slice(0, k), def:t.slice(k + 2), contested:t.slice(k + 2).trim() === "flagged" }); }
+      else if (sect === "checks") { const m = t.match(/^(.*) \(assigned to ([^)]+)\)$/); c.checks.push({ text:m ? m[1] : t, who:m ? m[2] : "" }); }
+    }
+  }
+  return c;
+}
+const normText = s => s.toLowerCase().replace(/[-_]/g, " ");
+function termUse(r, contract) {
+  const corpus = normText([...r.cands.map(c => c.text + " " + c.rationale), ...Object.values(r.raw).flatMap(o => Object.values(o).map(x => x.why))].join(" \n "));
+  return contract.glossary.map(g => ({ ...g, used:corpus.includes(normText(g.term)) }));
+}
+const A_PHASES = [
+  { key:"convene", name:"Who is here", short:"Who", sub:"agent cards", phases:["convene"] },
+  { key:"frame", name:"The task", short:"Task", sub:"two passes", phases:["frame_0", "frame_1"] },
+  { key:"terms", name:"Key terms", short:"Terms", sub:"definitions", phases:["ground", "clarify"] },
+  { key:"checks", name:"Checks", short:"Checks", sub:"who verifies what", phases:["verify"] },
+  { key:"lock", name:"Locked contract", short:"Locked", sub:"the result", phases:[] },
+];
+const phaseTimes = (cells, phases, ag) => {
+  const rq = [], rp = [];
+  for (const ph of phases) for (const a of ag) { const c = cells[ph]?.[a]; if (c?.rq) rq.push(c.rq.ts); if (c?.rp) rp.push(c.rp.ts); }
+  return { calls:rp.length, asked:rq.length, secs:rq.length && rp.length ? Math.max(...rp) - Math.min(...rq) : null, waiting:rq.length > rp.length };
+};
+function ctxOf(r) { const am = accordFor(r); return { accordMsgs:am, cells:accordCells(am), contract:r.init ? parseContract(r.init.context) : null }; }
+function accordItems(r, ctx) {
+  const ag = agentsOf(r);
+  return A_PHASES.map(p => { const t = p.phases.length ? phaseTimes(ctx.cells, p.phases, ag) : null;
+    const state = p.key === "lock" ? (ctx.contract ? "done" : "todo") : (t.calls ? (t.waiting ? "now" : "done") : "todo");
+    return { name:p.name, short:p.short, sub:t ? (t.secs !== null ? dur(t.secs) : "…") : (ctx.contract ? "locked" : "…"), state }; });
+}
+function concordItems(r) {
+  const ag = agentsOf(r), done = !!(r.result || r.cancel), inits = r.msgs.filter(m => m.tag === "concord-init-reply"), scores = r.msgs.filter(m => m.tag === "concord-score");
+  const reps = rounds(r).filter(x => x.k > 0).length, tOf = a => Math.max(...a.map(m => m.ts));
+  return [
+    { name:"Opening positions", short:"Opening", sub:inits.length >= ag.length ? dur(tOf(inits) - r.t0) : `${inits.length}/${ag.length}`, state:inits.length >= ag.length ? "done" : (inits.length ? "now" : "todo") },
+    { name:"Ratings", short:"Ratings", sub:scores.length ? `${scores.length} msgs` : "…", state:scores.length ? (done || reps ? "done" : "now") : "todo" },
+    { name:"Repair rounds", short:"Repairs", sub:reps ? `${reps}` : (done ? "none" : "…"), state:reps ? (done ? "done" : "now") : (done ? "done" : "todo") },
+    { name:"Result", short:"Result", sub:done ? (r.cancel ? "aborted" : r.result.outcome.toLowerCase().replace("_", " ")) : "…", state:done ? "done" : "todo" },
+  ];
 }
 
+/* ================= widgets ================= */
+const ringSvg = (frac, color) => { const C = 2 * Math.PI * 34; return `<svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="34" fill="none" stroke="#EDF0F3" stroke-width="9"/><circle cx="42" cy="42" r="34" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(Math.max(0, Math.min(1, frac)) * C).toFixed(1)} ${C.toFixed(1)}"/></svg>`; };
+function track(items, cls) { return `<div class="track ${cls}">${items.map(s => `<div class="st ${s.state}"><i></i>${esc(s.short)}<small>${esc(s.sub)}</small></div>`).join("")}</div>`; }
+function sparkSvg(r, rs, tau) {
+  const pts = rs.map(x => x.s?.floor).filter(v => v !== undefined && v !== null);
+  if (pts.length < 2) return "";
+  const W = 220, H = 44, y = v => H - 6 - (H - 12) * v, x = i => 6 + (W - 12) * i / (pts.length - 1);
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="Lowest score after each round"><line x1="0" x2="${W}" y1="${y(tau)}" y2="${y(tau)}" stroke="#1C2733" stroke-dasharray="4 4" opacity=".5"/>
+    <polyline fill="none" stroke="var(--concord)" stroke-width="2.5" points="${pts.map((v, i) => `${x(i)},${y(v)}`).join(" ")}"/>${pts.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3.2" fill="var(--concord)"/>`).join("")}</svg>`;
+}
+function widgets(r, ctx) {
+  const ag = agentsOf(r), tau = r.init?.tau ?? 0.6, n = ag.length, done = !!(r.result || r.cancel);
+  const outcome = r.cancel ? "ABORTED" : r.result?.outcome || null, winner = r.cands.find(c => c.id === r.result?.winner), rs = rounds(r);
+  const best = r.cands.map(c => ({ c, s:stats(r, c.id) })).filter(x => x.s.complete).sort((a, b) => b.s.floor - a.s.floor)[0];
+  const focus = winner || best?.c, ref = focus ? stats(r, focus.id) : null;
+  let cls = "", label = "Negotiating", head = "The agents are still working on it.";
+  if (outcome === "SUCCESS" && winner) { cls = "success"; label = "Agreed"; head = winner.text; }
+  else if (outcome === "BEST_EFFORT") { cls = "partial"; label = "No agreement"; head = "No option satisfied every agent, so nothing was published."; }
+  else if (outcome === "ABORTED") { cls = "failed"; label = "Stopped"; head = "The run was cancelled before the agents agreed."; }
+  const satisfied = ref?.complete ? ref.ns.filter(x => x >= tau).length : null;
+  const tA = ctx.accordMsgs.length ? Math.max(...ctx.accordMsgs.map(a => a.ts)) - Math.min(...ctx.accordMsgs.map(a => a.ts)) : 0;
+  const tC = (r.result?.ts || r.cancel?.ts) ? (r.result?.ts || r.cancel.ts) - r.t0 : (r.msgs.length ? r.msgs[r.msgs.length - 1].ts - r.t0 : 0);
+  const reps = rs.filter(x => x.k > 0).length, budget = r.init?.budget ?? 0;
+  const c = ctx.contract, gl = c ? termUse(r, c) : [];
+
+  const verdict = `<div class="w s12 verdict ${cls}"><span class="status">${label}</span><p class="decision">${esc(head)}</p>
+    <div class="qline">${esc(title(r))}<button type="button" data-open="question">Full question</button></div></div>`;
+
+  const k1 = `<div class="w s3"><div class="t">Agents satisfied</div><div class="rowx"><div class="ring">${ringSvg(satisfied === null ? 0 : satisfied / n, satisfied === n ? "var(--good)" : "var(--warn)")}<span>${satisfied === null ? "…" : satisfied + "/" + n}</span></div>
+    <div class="cap">at or above the bar of ${tau.toFixed(2)}${focus ? `, on ${outcome === "SUCCESS" ? "the chosen option" : "the closest option"}` : ""}</div></div></div>`;
+  const k2 = `<div class="w s3"><div class="t">Lowest score</div><div class="big" style="color:${ref?.complete && ref.floor < tau ? "var(--bad)" : "var(--ink)"}">${fmt(ref?.floor)}</div>
+    <div class="meter" role="img" aria-label="Lowest score ${fmt(ref?.floor)}, bar ${tau.toFixed(2)}"><b style="width:${(ref?.floor ?? 0) * 100}%;background:${ref?.floor >= tau ? "var(--good)" : "var(--bad)"}"></b><u style="left:${tau * 100}%"></u></div>
+    <div class="cap">${ref?.low ? esc(pretty(ref.low)) + " is the least satisfied" : "waiting for ratings"}</div></div>`;
+  const tot = tA + tC || 1;
+  const k3 = `<div class="w s3"><div class="t">Time</div><div class="big">${dur(tA + tC)}</div>
+    <div class="split" role="img" aria-label="${dur(tA)} in ACCORD, ${dur(tC)} in CONCORD">${tA ? `<i style="width:${tA / tot * 100}%;background:var(--accord)"></i>` : ""}<i style="width:${tC / tot * 100}%;background:var(--concord)"></i></div>
+    <div class="legend">${tA ? `<span><span class="sw" style="background:var(--accord)"></span>ACCORD ${dur(tA)}</span>` : ""}<span><span class="sw" style="background:var(--concord)"></span>CONCORD ${dur(tC)}</span></div></div>`;
+  const k4 = `<div class="w s3"><div class="t">Repair rounds</div><div class="big">${reps}<span style="font-size:16px;color:var(--soft);font-weight:400"> of ${budget}</span></div>
+    <div class="pips" aria-hidden="true">${Array.from({ length:budget }, (_, i) => `<i class="${i < reps ? "on" : ""}"></i>`).join("")}</div>${sparkSvg(r, rs, tau)}
+    <div class="cap">${reps ? "lowest score after each round" : done ? "none needed" : "none yet"}</div></div>`;
+
+  const aOn = ctx.accordMsgs.length > 0;
+  const accordW = `<button type="button" class="w s6 accord" data-open="accord"><div class="t" style="color:var(--accord)">ACCORD · agreeing on the intent</div>
+    ${aOn ? track(accordItems(r, ctx), "accord") + `<div class="facts"><div><b>${c ? c.glossary.filter(g => g.contested).length + "/" + c.glossary.length : "…"}</b><span>key terms defined differently</span></div>
+      <div><b>${c ? c.atoms.filter(a => !a.single).length + "/" + c.atoms.length : "…"}</b><span>task points shared</span></div></div>` : `<div class="cap off">ACCORD was off for this run.</div>`}
+    ${aOn ? `<span class="more">See each step</span>` : ""}</button>`;
+  const hasGrid = r.cands.length > 0;
+  const grid = hasGrid ? `<table class="mini" aria-label="Scores per option and agent"><thead><tr><th></th>${ag.map(a => `<th title="${esc(pretty(a))}">${esc(pretty(a).slice(0, 2))}</th>`).join("")}</tr></thead><tbody>${r.cands.slice(0, 8).map(cd => { const st = stats(r, cd.id);
+    return `<tr><th>${esc(cd.id.replace("seed-", "").slice(0, 2).toUpperCase())}</th>${st.ns.map((v, i) => `<td><i title="${esc(pretty(ag[i]))} on ${esc(cd.id)}: ${fmt(v)}" style="background:${v === null ? "var(--fog)" : heat(v, tau)}"></i></td>`).join("")}</tr>`; }).join("")}</tbody></table>` : "";
+  const concordW = `<button type="button" class="w s6 concord" data-open="concord"><div class="t" style="color:var(--concord)">CONCORD · deciding under conflict</div>
+    ${track(concordItems(r), "concord")}<div class="rowx" style="align-items:flex-start;gap:22px">${grid}<div class="cap" style="max-width:26ch">${hasGrid ? `${r.cands.length} option${r.cands.length === 1 ? "" : "s"} rated by ${n} agents. Green meets the bar, red is below it.` : "No options yet."}</div></div>
+    <span class="more">See each step</span></button>`;
+
+  const agentCards = ag.map(a => { const mine = r.cands.find(cd => cd.by === a && cd.seed), s = focus ? norm(r, a, focus.id) : null, bad = s !== null && s < tau;
+    return `<button type="button" class="w s3 agent" data-open="agent:${esc(a)}"><div class="nm">${dotOf(a)}${esc(pretty(a))}</div><div class="sc" style="color:${bad ? "var(--bad)" : "var(--ink)"}">${fmt(s)}</div>
+      <div class="meter" role="img" aria-label="${esc(pretty(a))} ${fmt(s)}"><b style="width:${(s ?? 0) * 100}%;background:${colorOf(a)}"></b><u style="left:${tau * 100}%"></u></div>
+      <div class="mine">${mine ? "Proposed: " + esc(mine.text) : "No proposal yet"}</div><span class="more">See reasoning</span></button>`; }).join("");
+
+  return `<div class="grid">${verdict}${k1}${k2}${k3}${k4}${accordW}${concordW}${agentCards}</div>
+    <div class="tiny"><button type="button" data-open="numbers">All the numbers</button><button type="button" data-open="feed">Everything the agents said</button></div>`;
+}
+
+/* ================= detail views (shown in the dialog) ================= */
+function bar(label, sub, frac, text, color) { return `<div class="stat"><div class="lab">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</div><div class="bar"><b style="width:${Math.max(0, Math.min(1, frac)) * 100}%;background:${color}"></b></div><div class="val">${esc(text)}</div></div>`; }
+function agentHead(ag, first, last) { return `<thead><tr><th>${first}</th>${ag.map(a => `<th class="num">${dotOf(a)}${esc(pretty(a))}</th>`).join("")}${last ? `<th class="num">${last}</th>` : ""}</tr></thead>`; }
+function phaseHead(items) { return `<div class="head">${items.map(([k, v]) => `<span>${esc(k)} <b>${esc(v)}</b></span>`).join("")}</div>`; }
+function strip(kind, items, current) { return `<ul class="strip" role="tablist" aria-label="${kind} phases">${items.map((it, i) => `<li><button role="tab" data-kind="${kind}" data-i="${i}" aria-selected="${i === current}" class="${it.state === "todo" ? "todo" : ""}">${esc(it.name)}<span class="s">${esc(it.sub)}</span></button></li>`).join("")}</ul>`; }
+const arr = (j, k) => Array.isArray(j?.[k]) ? j[k] : [];
+
+function accordPanel(r, ctx, i) {
+  const ag = agentsOf(r).length ? agentsOf(r) : [...new Set(ctx.accordMsgs.map(m => m.agent))], cells = ctx.cells, p = A_PHASES[i], c = ctx.contract;
+  const t = phaseTimes(cells, p.phases, ag);
+  const head = p.phases.length ? phaseHead([["Time", t.secs !== null ? dur(t.secs) : "…"], ["Agent answers", `${t.calls} of ${t.asked}`]]) : "";
+  const wait = t.waiting ? `<p class="note">Still waiting for some agents in this step.</p>` : "";
+  if (p.key === "convene") return head + `<p class="lede">Each agent says who it is and what it can do, so gaps and overlaps show up before anyone decides.</p><div class="scroll"><table>${agentHead(ag, "Agent", "")}<tbody>
+    ${["roles", "capabilities", "access_scopes"].map(k => `<tr><td>${{ roles:"Roles", capabilities:"Capabilities", access_scopes:"Data it can reach" }[k]}</td>${ag.map(a => { const l = arr(cells.convene?.[a]?.json, k);
+      return `<td class="num">${l.length || "…"}${l.length ? `<details><summary>show</summary><ul class="plain" style="text-align:left">${l.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}</td>`; }).join("")}</tr>`).join("")}
+    <tr><td>Time to answer</td>${ag.map(a => { const c0 = cells.convene?.[a]; return `<td class="num">${c0?.rp ? dur(c0.rp.ts - c0.rq.ts) : "…"}</td>`; }).join("")}</tr></tbody></table></div>` + wait;
+  if (p.key === "frame") {
+    const rows = ["frame_0", "frame_1"].map((ph, k) => `<tr><td>Pass ${k + 1}</td>${ag.map(a => { const cc = cells[ph]?.[a], at = arr(cc?.json, "atoms");
+      return `<td class="num">${cc?.rp ? at.length + " points" : "…"}${cc?.rp ? `<small style="display:block;color:var(--faint)">${dur(cc.rp.ts - cc.rq.ts)}</small>` : ""}${at.length ? `<details><summary>show</summary><ul class="plain" style="text-align:left">${at.map(x => `<li>${esc(x.text || x)}</li>`).join("")}</ul></details>` : ""}</td>`; }).join("")}</tr>`).join("");
+    const shared = c ? c.atoms.filter(a => !a.single).length : null;
+    return head + `<p class="lede">Each agent restates the task in its own words. A point several agents state independently is strong; a point only one agent states is flagged.</p>
+      <div class="scroll"><table>${agentHead(ag, "Points stated", "")}<tbody>${rows}</tbody></table></div>
+      ${c ? `<h3>What the merge kept</h3>${bar("Stated by more than one agent", `${c.atoms.length} points in the shared frame`, c.atoms.length ? shared / c.atoms.length : 0, `${shared}/${c.atoms.length}`, "var(--accord)")}
+        <details><summary>See the ${c.atoms.length} points</summary><ul class="plain">${c.atoms.map(a => `<li>${esc(a.text)} ${a.single ? `<span class="pill warn">one agent</span>` : `<span class="pill good">shared</span>`}</li>`).join("")}</ul></details>` : ""}` + wait;
+  }
+  if (p.key === "terms") {
+    const terms = c ? c.glossary.map(g => g.term) : [...new Set(ag.flatMap(a => Object.keys(cells.ground?.[a]?.json?.units || {})))], used = c ? termUse(r, c) : [];
+    const rows = terms.map(tm => { const g = c?.glossary.find(x => x.term === tm);
+      return `<tr><td><b>${esc(tm)}</b>${g ? `<div>${g.contested ? `<span class="pill warn">defined differently</span>` : `<span class="pill good">agreed</span>`}</div>` : ""}</td>${ag.map(a => { const u = cells.ground?.[a]?.json?.units?.[tm];
+        return `<td style="min-width:130px;font-size:13.5px">${u ? esc(typeof u === "string" ? u : JSON.stringify(u)) : "…"}</td>`; }).join("")}</tr>`; }).join("");
+    return head + `<p class="lede">The agents define the key terms. When two definitions are close but not equal, the protocol asks for more detail before locking.</p>
+      <div class="scroll"><table><thead><tr><th>Term</th>${ag.map(a => `<th>${dotOf(a)}${esc(pretty(a))}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>
+      ${c ? `<h3>After locking</h3>${bar("Defined differently", "terms that needed a definition", terms.length ? c.glossary.filter(g => g.contested).length / terms.length : 0, `${c.glossary.filter(g => g.contested).length}/${terms.length}`, "#C98A1B")}
+        ${bar("Used in the negotiation", "exact wording, hyphens ignored", terms.length ? used.filter(g => g.used).length / terms.length : 0, `${used.filter(g => g.used).length}/${terms.length}`, "var(--good)")}
+        <p class="note">Agents often paraphrase a term, so "used" can be undercounted. The IOC study reports 99.5% on its scenarios.</p>` : ""}` + wait;
+  }
+  if (p.key === "checks") {
+    const req = (() => { const m = Object.values(cells.verify || {}).map(x => x.rq?.body).find(Boolean)?.match(/REQUIRED_KNOWLEDGE:\s*(\[[\s\S]*?\n\])/); try { return m ? JSON.parse(m[1]) : []; } catch (e) { return []; } })();
+    const holders = it => ag.filter(a => arr(cells.verify?.[a]?.json, "holds").includes(it));
+    return head + `<p class="lede">The agents say which required knowledge they hold and propose checks for what a good outcome must satisfy.</p><div class="scroll"><table>${agentHead(ag, "Count", "")}<tbody>
+      <tr><td>Knowledge it holds</td>${ag.map(a => `<td class="num">${cells.verify?.[a]?.rp ? arr(cells.verify[a].json, "holds").length : "…"}</td>`).join("")}</tr>
+      <tr><td>Checks it proposes</td>${ag.map(a => `<td class="num">${cells.verify?.[a]?.rp ? arr(cells.verify[a].json, "checks").length : "…"}</td>`).join("")}</tr></tbody></table></div>
+      ${req.length ? `<h3>Who holds the required knowledge</h3><div class="scroll"><table><tbody>${req.map(it => `<tr><td>${esc(it)}</td><td>${holders(it).length ? holders(it).map(a => `${dotOf(a)}${esc(pretty(a))}`).join(" ") : `<span class="pill warn">nobody</span>`}</td></tr>`).join("")}</tbody></table></div>` : ""}` + wait;
+  }
+  if (!c) return `<p class="note">The contract is not locked yet.</p>`;
+  return phaseHead([["Frame points", c.atoms.length], ["Terms", c.glossary.length], ["Checks", c.checks.length]]) + `<p class="lede">The Intent Contract carried into the negotiation as its starting context.</p>
+    <div class="split2"><div><h3>Acceptance checks</h3><ul class="plain">${c.checks.map(k => `<li>${esc(k.text)} <span class="pill">${esc(pretty(k.who))}</span></li>`).join("") || "<li>none</li>"}</ul></div>
+    <div><h3>Left open</h3>${c.flagged ? `<p class="flags" style="margin:0">${esc(c.flagged)}</p>` : `<p class="note">Nothing was flagged.</p>`}</div></div>`;
+}
+function accordHtml(r, ctx) {
+  if (!ctx.accordMsgs.length) return `<section><h2>ACCORD, agreeing on the intent</h2><p class="note">ACCORD was off for this run: the agents went straight to the decision.</p></section>`;
+  const items = accordItems(r, ctx);
+  let cur = tabPick.accord !== null ? tabPick.accord : Math.max(0, items.map(x => x.state).lastIndexOf("done"), items.map(x => x.state).lastIndexOf("now")); cur = Math.min(cur, items.length - 1);
+  return `<section class="accord"><h2>ACCORD, agreeing on the intent</h2><p class="lede">Before anyone decides, the agents agree on who is involved, what the task is, what the key words mean and how success will be checked. Pick a step.</p>
+    ${strip("accord", items, cur)}<div role="tabpanel">${accordPanel(r, ctx, cur)}</div></section>`;
+}
+function roundChart(r, rs) {
+  const ag = agentsOf(r), tau = r.init.tau, W = 760, H = 220, L = 38, B = 36, T = 12, gw = (W - L - 8) / rs.length, y = v => T + (H - T - B) * (1 - v), bw = Math.min(26, (gw - 14) / ag.length);
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Each agent's score on the best option after each round, against the bar of ${tau.toFixed(2)}">`;
+  for (const g of [0, 0.5, 1]) s += `<line x1="${L}" x2="${W - 4}" y1="${y(g)}" y2="${y(g)}" stroke="#D8DEE5"/><text x="${L - 8}" y="${y(g) + 4}" text-anchor="end">${g}</text>`;
+  rs.forEach((rd, k) => { const gx = L + 6 + k * gw;
+    if (rd.inc) ag.forEach((a, i) => { const v = norm(r, a, rd.inc.id) ?? 0, x = gx + i * (bw + 2); s += `<rect x="${x}" y="${y(v)}" width="${bw}" height="${y(0) - y(v)}" rx="2" fill="${colorOf(a)}" opacity=".9"><title>${esc(pretty(a))} ${v.toFixed(2)}</title></rect>`; });
+    s += `<text x="${gx + (bw + 2) * ag.length / 2 - 1}" y="${H - 14}" text-anchor="middle">${k === 0 ? "start" : "round " + k}</text>`; });
+  return s + `<line x1="${L}" x2="${W - 4}" y1="${y(tau)}" y2="${y(tau)}" stroke="#1C2733" stroke-dasharray="5 4"/><text x="${W - 6}" y="${y(tau) - 5}" text-anchor="end" style="fill:#1C2733">bar ${tau.toFixed(2)}</text></svg>`;
+}
+function concordPanel(r, i) {
+  const ag = agentsOf(r), tau = r.init.tau, rs = rounds(r), seeds = r.cands.filter(c => c.seed), done = !!(r.result || r.cancel);
+  const inits = r.msgs.filter(m => m.tag === "concord-init-reply"), scores = r.msgs.filter(m => m.tag === "concord-score");
+  if (i === 0) { const t = inits.length ? Math.max(...inits.map(m => m.ts)) - r.t0 : null;
+    return phaseHead([["Time", t !== null ? dur(t) : "…"], ["Opening positions", `${inits.length} of ${ag.length}`]]) + `<p class="lede">Each agent sets its own scale, proposes the option that suits its role best and rates it.</p>
+      <div class="scroll"><table><thead><tr><th>Agent</th><th class="num">Worst outcome</th><th class="num">Best outcome</th><th>Opening position</th><th class="num">Own score</th><th class="num">Time</th></tr></thead><tbody>
+      ${ag.map(a => { const c = seeds.find(x => x.by === a), an = r.anchors[a], m = inits.find(x => x.from === a);
+        return `<tr><td>${dotOf(a)}${esc(pretty(a))}</td><td class="num">${an ? an.rej : "…"}</td><td class="num">${an ? an.ideal : "…"}</td><td class="cand"><div class="tx">${c ? esc(c.text) : "…"}</div>${c ? `<details><summary>reasoning</summary><div class="lede" style="margin-top:6px">${esc(c.rationale)}</div></details>` : ""}</td>
+          <td class="num">${c ? fmt(norm(r, a, c.id)) : "…"}</td><td class="num">${m ? dur(m.ts - r.t0) : "…"}</td></tr>`; }).join("")}</tbody></table></div><p class="note">Worst and best are on each agent's own 0 to 100 scale. Own score is converted to 0 to 1.</p>`; }
+  if (i === 1) { const expected = ag.length * seeds.length, have = seeds.reduce((s, c) => s + ag.filter(a => r.raw[a]?.[c.id]).length, 0);
+    const rows = seeds.map(c => { const st = stats(r, c.id);
+      return `<tr><td class="cand"><div class="id">${esc(c.id)}</div><div class="tx">${esc(c.text)}</div></td>${ag.map((a, k) => { const n = st.ns[k], why = r.raw[a]?.[c.id]?.why;
+        return `<td class="cell"><span class="v" style="background:${heat(n, tau)}">${fmt(n)}</span>${n !== null && n < tau ? `<span class="low">below bar</span>` : ""}${why ? `<details><summary>why</summary><div class="lede" style="margin:6px 0 0;max-width:30ch;font-size:13px">${esc(why)}</div></details>` : ""}</td>`; }).join("")}
+        <td class="floor" style="color:${st.floor !== null && st.floor < tau ? "var(--bad)" : "var(--ink)"}">${fmt(st.floor)}</td></tr>`; }).join("");
+    return phaseHead([["Ratings given", `${have} of ${expected}`], ["Options rated", seeds.length]]) + `<p class="lede">Every agent rates every opening position, with reasons. An option passes when its lowest score reaches the bar of ${tau.toFixed(2)}.</p>
+      <div class="scroll"><table>${agentHead(ag, "Option", "Lowest")}<tbody>${rows}</tbody></table></div><p class="note"><span class="swatch" style="background:${heat(0.9, tau)}"></span>meets the bar <span class="swatch" style="background:${heat(0.3, tau)};margin-left:12px"></span>below the bar</p>`; }
+  if (i === 2) { const reps = rs.filter(x => x.k > 0);
+    if (!reps.length) return phaseHead([["Repair rounds", `0 of up to ${r.init.budget}`]]) + `<p class="lede">No repair was needed: the best opening position already cleared the bar for every agent, so the protocol stopped after the ratings.</p>${rs[0]?.inc ? roundChart(r, rs) : ""}`;
+    const rows = reps.map(rd => { const prev = rs[rd.k - 1], p = rd.proposed[0], moved = rd.inc?.id !== prev?.inc?.id;
+      return `<tr><td>Round ${rd.k}</td><td>${p ? `${dotOf(p.by)}${esc(pretty(p.by))}` : "…"}</td><td class="cand"><div class="id">${p ? esc(p.id) : ""}</div><div class="tx">${p ? esc(p.text) : ""}</div></td><td class="num">${fmt(prev?.s?.floor)} → ${fmt(rd.s?.floor)}</td><td>${rd.s ? (moved ? `<span class="pill good">became the best option</span>` : `<span class="pill">did not beat the best</span>`) : "…"}</td></tr>`; }).join("");
+    return phaseHead([["Repair rounds", `${reps.length} of up to ${r.init.budget}`], ["Lowest score", `${fmt(rs[0].s?.floor)} → ${fmt(rs[rs.length - 1].s?.floor)}`]]) +
+      `<p class="lede">When no option clears the bar, the least satisfied agent proposes one better option and everyone rates it. The chart shows each agent's score on the best option after every round.</p>
+      ${roundChart(r, rs)}<p class="note">${ag.map(a => `${dotOf(a)}${esc(pretty(a))}`).join(" &nbsp; ")}</p><div class="scroll"><table><thead><tr><th>Round</th><th>Proposed by</th><th>Proposal</th><th class="num">Lowest score</th><th>Effect</th></tr></thead><tbody>${rows}</tbody></table></div>`; }
+  const end = r.result?.ts || r.cancel?.ts, winner = r.cands.find(c => c.id === r.result?.winner); if (!done) return `<p class="note">No result yet.</p>`;
+  const st = winner ? stats(r, winner.id) : null, rep = rs.filter(x => x.k > 0).length;
+  return phaseHead([["Outcome", r.cancel ? "ABORTED" : r.result.outcome], ["Reported by", r.result ? pretty(r.result.by) : "-"], ["Time in CONCORD", dur(end - r.t0)]]) +
+    `<div class="scroll"><table><thead><tr><th>Measure</th><th class="num">This run</th><th>Meaning</th></tr></thead><tbody>
+      <tr><td>Settled in round</td><td class="num">${rep === 0 ? "1 (no repair)" : rep + 1}</td><td>IOC reports 85% of its SRE runs settle without a repair; contested decisions need one or two.</td></tr>
+      <tr><td>Agents satisfied</td><td class="num">${st?.complete ? st.ns.filter(x => x >= tau).length + "/" + ag.length : "-"}</td><td>Agents at or above the bar on the chosen option.</td></tr>
+      <tr><td>Worst-off agent</td><td class="num">${st?.complete ? st.floor.toFixed(2) : "-"}</td><td>IOC reports an average of 0.86 on its SRE runs.</td></tr>
+      <tr><td>Answers by the agents</td><td class="num">${inits.length + scores.length + r.msgs.filter(m => m.tag === "concord-repair").length}</td><td>One per opening position, rating message and repair.</td></tr>
+      <tr><td>Requests for a missing message</td><td class="num">${r.msgs.filter(m => m.tag === "concord-error").length}</td><td>The protocol's own recovery when an agent is late.</td></tr></tbody></table></div>`;
+}
+function concordHtml(r) {
+  if (!r.init) return "";
+  const items = concordItems(r);
+  let cur = tabPick.concord !== null ? tabPick.concord : Math.max(0, items.map(x => x.state).lastIndexOf("done"), items.map(x => x.state).lastIndexOf("now"));
+  return `<section class="concord"><h2>CONCORD, deciding under conflict</h2><p class="lede">Each agent proposes, every agent rates every option, and if nobody has cleared the bar the least satisfied agent repairs. Pick a step.</p>
+    ${strip("concord", items, cur)}<div role="tabpanel">${concordPanel(r, cur)}</div></section>`;
+}
+function glanceHtml(r, ctx) {
+  const ag = agentsOf(r), tau = r.init?.tau ?? 0.6, n = ag.length, outcome = r.cancel ? "ABORTED" : r.result?.outcome, done = !!(r.result || r.cancel);
+  const winner = r.cands.find(c => c.id === r.result?.winner), best = r.cands.map(c => ({ c, s:stats(r, c.id) })).filter(x => x.s.complete).sort((a, b) => b.s.floor - a.s.floor)[0], ref = winner ? stats(r, winner.id) : best?.s;
+  const expected = n * r.cands.length, have = r.cands.reduce((s, c) => s + ag.filter(a => r.raw[a]?.[c.id]).length, 0), repairs = r.cands.filter(c => !c.seed).length, satisfied = ref?.complete ? ref.ns.filter(x => x >= tau).length : null;
+  const answers = r.msgs.filter(m => ["concord-init-reply", "concord-score", "concord-repair"].includes(m.tag)).length;
+  let accord = "";
+  if (ctx.accordMsgs.length) { const c = ctx.contract, gl = c ? termUse(r, c) : [], nCont = gl.filter(g => g.contested).length, used = gl.filter(g => g.used).length, shared = c ? c.atoms.filter(a => !a.single).length : 0;
+    accord = `<div><h3 style="margin-top:0;color:var(--accord)">ACCORD</h3>${bar("Contract locked", "", c ? 1 : 0, c ? "yes" : "no", "var(--accord)")}
+      ${c ? bar("Task points shared", `${c.atoms.length} points; the rest stated by one agent`, c.atoms.length ? shared / c.atoms.length : 0, `${shared}/${c.atoms.length}`, "var(--accord)") + bar("Terms defined differently", "", gl.length ? nCont / gl.length : 0, `${nCont}/${gl.length}`, "#C98A1B") + bar("Terms used afterwards", "exact wording", gl.length ? used / gl.length : 0, `${used}/${gl.length}`, "var(--good)") + bar("Checks assigned", "", Math.min(1, c.checks.length / 4), String(c.checks.length), "var(--accord)") : ""}
+      ${bar("Answers by the agents", "about one model call each", 1, String(ctx.accordMsgs.filter(m => m.kind === "reply").length), "var(--faint)")}</div>`; }
+  return `<section><h2>All the numbers</h2><p class="lede">Measured from this run's messages, in the shape of the IOC evaluation pages.</p><div class="glance">${accord}
+    <div><h3 style="margin-top:0;color:var(--concord)">CONCORD</h3>${bar("Decision reached", "", outcome === "SUCCESS" ? 1 : 0, outcome === "SUCCESS" ? "yes" : done ? "no" : "…", "var(--good)")}
+      ${satisfied !== null ? bar("Agents satisfied", "", satisfied / n, `${satisfied}/${n}`, "var(--concord)") : ""}${ref?.complete ? bar("Worst-off agent", `bar ${tau.toFixed(2)}`, ref.floor, ref.floor.toFixed(2), ref.floor >= tau ? "var(--good)" : "var(--bad)") : ""}
+      ${bar("Repair rounds used", `of up to ${r.init?.budget}`, r.init ? repairs / r.init.budget : 0, `${repairs}/${r.init?.budget}`, "var(--concord)")}${bar("Ratings given", "", expected ? have / expected : 0, `${have}/${expected}`, "var(--concord)")}
+      ${bar("Answers by the agents", "about one model call each", 1, String(answers), "var(--faint)")}</div></div>
+    <p class="note" style="margin-top:18px"><b>Not measured here:</b> tokens and cost (the bus never sees them), the comparison with a run without the protocol, and the judge-scored measures (goal success, scores consistent with reasoning).</p></section>`;
+}
+function agentHtml(r, ctx, a) {
+  const tau = r.init?.tau ?? 0.6, an = r.anchors[a], mine = r.cands.filter(c => c.by === a), cells = ctx.cells;
+  const rows = r.cands.map(c => { const s = norm(r, a, c.id), w = r.raw[a]?.[c.id]?.why;
+    return `<tr><td class="cand"><div class="id">${esc(c.id)}</div><div class="tx">${esc(c.text)}</div></td><td class="cell"><span class="v" style="background:${heat(s, tau)}">${fmt(s)}</span></td><td style="max-width:44ch;font-size:13.5px">${w ? esc(w) : ""}</td></tr>`; }).join("");
+  const phases = ctx.accordMsgs.length ? A_PHASES.filter(p => p.phases.length).map(p => { const t = phaseTimes(cells, p.phases, [a]); return `<li>${esc(p.name)}: ${t.calls ? dur(t.secs ?? 0) : "…"}</li>`; }).join("") : "";
+  return `<section><h2>${dotOf(a)}${esc(pretty(a))}</h2>
+    <p class="lede">${an ? `Scale: worst outcome = ${an.rej}, best outcome = ${an.ideal} (its own 0 to 100 scale).` : "No opening position yet."}</p>
+    ${mine.length ? `<h3>What it proposed</h3>${mine.map(c => `<p><b>${esc(c.id)}</b><br>${esc(c.text)}</p><details><summary>Its reasoning</summary><div class="lede" style="margin-top:6px">${esc(c.rationale)}</div></details>`).join("")}` : ""}
+    <h3>How it rated every option</h3><div class="scroll"><table><thead><tr><th>Option</th><th class="num">Score</th><th>Its reasons</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${phases ? `<h3>In ACCORD</h3><ul class="plain">${phases}</ul>` : ""}</section>`;
+}
+const KIND = { "concord-init":"Question opened", "concord-init-reply":"Opening position", "concord-score":"Ratings", "concord-repair":"Repair proposal", "concord-result":"Result", "concord-error":"Asked for a missing message", "concord-resend":"Message sent again", "concord-cancel":"Run cancelled" };
+function feedHtml(r) {
+  const items = r.msgs.filter(m => m.tag !== "concord-resend").map(m => { const who = m.tag === "concord-init" ? "Bridge" : pretty(m.from || "?");
+    return `<li><div class="when">+${Math.max(0, Math.round(m.ts - (r.t0 ?? m.ts)))} s</div><div><span class="who" style="color:${m.tag === "concord-init" ? "var(--ink)" : colorOf(m.from || "")}">${esc(who)}</span><span class="what"> ${esc(KIND[m.tag] || m.tag)}</span>${m.summary ? `<div class="sum">${esc(m.summary)}</div>` : ""}<details><summary>Raw message</summary><pre class="raw">${esc(m.text)}</pre></details></div></li>`; }).join("");
+  return `<section><h2>Everything the agents said</h2><ol class="feed">${items}</ol></section>`;
+}
+function questionHtml(r) {
+  return `<section><h2>The question</h2><p class="lede" style="font:19px/1.4 var(--serif);color:var(--ink)">${esc(title(r))}</p>
+    <details open><summary>Full problem statement${r.init.context.includes("ACCORD") ? " and the agreed intent" : ""}</summary><pre class="raw">${esc(r.init.context)}</pre></details>
+    <h3>How satisfaction is scored</h3><p class="lede">Each agent scores on its own 0 to 100 scale between two anchors: the worst outcome (<i>${esc(r.init.x_reject)}</i>) and the best (<i>${esc(r.init.x_ideal)}</i>). Scores are converted to 0 to 1; the bar is ${r.init.tau.toFixed(2)}.</p></section>`;
+}
+function detailFor(r, ctx, key) {
+  if (key === "accord") return accordHtml(r, ctx);
+  if (key === "concord") return concordHtml(r);
+  if (key === "numbers") return glanceHtml(r, ctx);
+  if (key === "feed") return feedHtml(r);
+  if (key === "question") return questionHtml(r);
+  if (key.startsWith("agent:")) return agentHtml(r, ctx, key.slice(6));
+  return "";
+}
+
+/* ================= chat view ================= */
+const INITIALS = { financeguard:"FG", careermax:"CM", studentlife:"SL", riskanalyst:"RA" };
+const ini = a => INITIALS[a] || a.slice(0, 2).toUpperCase();
+const av = a => `<div class="av" style="background:${colorOf(a)}">${esc(ini(a))}</div>`;
+const modMsg = t => `<div class="mod"><span class="tag">Moderator</span>${t}</div>`;
+const bubble = (a, off, inner) => `<div class="msg">${av(a)}<div class="bubble"><div class="who">${esc(pretty(a))}${off ? ` <small>${esc(off)}</small>` : ""}</div>${inner}</div></div>`;
+const typingMsg = a => `<div class="msg">${av(a)}<div class="bubble"><div class="who">${esc(pretty(a))}</div><div class="typing" role="img" aria-label="${esc(pretty(a))} is working on an answer"><i></i><i></i><i></i></div></div></div>`;
+const recapBox = (kind, html) => `<div class="recap ${kind}">${html}</div>`;
+const divider = (kind, id, label, n, total, sub) => `<div class="divider ${kind}" id="${id}"><b>${kind === "accord" ? "ACCORD" : "CONCORD"}</b> step ${n} of ${total} · ${esc(label)} <span>${esc(sub)}</span></div>`;
+const offs = s => "+" + Math.max(0, Math.round(s)) + " s";
+const chipsOf = list => `<div class="chips">${list.join("")}</div>`;
+const ulOf = items => `<ul>${items.map(x => `<li>${x}</li>`).join("")}</ul>`;
+const moreOf = (items, n = 4) => items.length <= n ? ulOf(items) : ulOf(items.slice(0, n)) + `<details><summary>${items.length - n} more</summary>${ulOf(items.slice(n))}</details>`;
+
+function accordReply(phase, j) {
+  if (!j) return `<p class="soft">This reply could not be read.</p>`;
+  const kind = phase.split("_")[0];
+  if (kind === "convene") {
+    const roles = arr(j, "roles"), caps = arr(j, "capabilities"), scopes = arr(j, "access_scopes");
+    return (j.holdings_summary ? `<p>${esc(j.holdings_summary)}</p>` : "") + (roles.length ? chipsOf(roles.map(x => `<span class="chip">${esc(x)}</span>`)) : "") +
+      (caps.length || scopes.length ? `<details><summary>What it can check and reach</summary>${caps.length ? "<p><b>Can check</b></p>" + ulOf(caps.map(esc)) : ""}${scopes.length ? "<p><b>Can reach</b></p>" + ulOf(scopes.map(esc)) : ""}</details>` : "");
+  }
+  if (kind === "frame") { const at = arr(j, "atoms").map(x => esc(x.text || x)); return at.length ? moreOf(at) : `<p class="soft">Nothing to add.</p>`; }
+  if (kind === "ground") { const u = Object.entries(j.units || {}); return u.length ? ulOf(u.map(([k, v]) => `<b>${esc(k)}</b>: ${esc(typeof v === "string" ? v : JSON.stringify(v))}`)) : ""; }
+  if (kind === "clarify") return `<p><b>${esc(j.term || "")}</b>: ${esc(j.extended_definition || "")}</p>` + (j.distinguishing_context ? `<details><summary>When it uses this meaning</summary><p>${esc(j.distinguishing_context)}</p></details>` : "");
+  if (kind === "verify") {
+    const holds = arr(j, "holds"), checks = arr(j, "checks");
+    return (holds.length ? `<p><b>Holds</b></p>` + ulOf(holds.map(esc)) : "") + (checks.length ? `<p><b>Proposes checking</b></p>` + ulOf(checks.map(c => esc(c.criterion || c))) : "") || `<p class="soft">Nothing to add.</p>`;
+  }
+  return "";
+}
+const STEPS_A = [
+  { id:"a1", label:"Who is here", phases:["convene"] }, { id:"a2", label:"The task", phases:["frame_0", "frame_1"] },
+  { id:"a3", label:"Key terms", phases:["ground", "clarify"] }, { id:"a4", label:"Checks", phases:["verify"] }, { id:"a5", label:"Locked", phases:[] },
+];
+function promptFor(ph, ctx) {
+  if (ph === "convene") return "Before deciding, say who you are and what you can check.";
+  if (ph === "frame_0") return "Restate the task in your own words.";
+  if (ph === "frame_1") return "Second pass: look at what the others said, then keep, rewrite or drop your points.";
+  if (ph === "ground") {
+    const body = Object.values(ctx.cells.ground || {}).map(c => c.rq?.body).find(Boolean) || "", m = body.match(/KEY_TERMS:\s*(\[[\s\S]*?\])/);
+    let terms = []; try { terms = m ? JSON.parse(m[1]) : []; } catch (e) { /* keep empty */ }
+    return "Define these terms as you use them" + (terms.length ? ": " + terms.map(esc).join(", ") + "." : ".");
+  }
+  if (ph === "clarify") return "Some definitions are close but not equal. Say more about what you mean.";
+  return "Say which required knowledge you hold and propose how to check the outcome.";
+}
+function phaseBlock(ph, ctx, ag) {
+  const cs = ag.map(a => [a, ctx.cells[ph]?.[a]]).filter(([, c]) => c); if (!cs.length) return "";
+  let h = modMsg(promptFor(ph, ctx));
+  cs.filter(([, c]) => c.rp).sort((x, y) => x[1].rp.ts - y[1].rp.ts).forEach(([a, c]) => { h += bubble(a, offs(c.rp.ts - c.rq.ts), accordReply(ph, c.json)); });
+  cs.filter(([, c]) => !c.rp).forEach(([a]) => { h += typingMsg(a); });
+  return h;
+}
+function requiredKnowledge(ctx) {
+  const m = Object.values(ctx.cells.verify || {}).map(x => x.rq?.body).find(Boolean)?.match(/REQUIRED_KNOWLEDGE:\s*(\[[\s\S]*?\n\])/);
+  try { return m ? JSON.parse(m[1]) : []; } catch (e) { return []; }
+}
+function accordChat(r, ctx) {
+  const ag = agentsOf(r), c = ctx.contract, out = { html:"", steps:[] };
+  STEPS_A.forEach((st, i) => {
+    const t = st.phases.length ? phaseTimes(ctx.cells, st.phases, ag) : null;
+    const started = t ? t.asked > 0 : !!c, allIn = t ? (t.asked > 0 && !t.waiting) : !!c;
+    const secs = t && t.secs !== null ? dur(t.secs) : "…";
+    out.steps.push({ id:st.id, label:st.label, state:allIn ? "done" : started ? "now" : "todo", sub:t ? secs : (c ? "locked" : "…") });
+    if (!started) return;
+    let h = divider("accord", st.id, st.label, i + 1, 5, allIn ? (t ? secs : "done") : "in progress");
+    st.phases.forEach(ph => { h += phaseBlock(ph, ctx, ag); });
+    if (allIn) {
+      if (st.id === "a1") h += recapBox("accord", `<b>${t.asked} agents</b> <span>introduced themselves.</span>`);
+      else if (st.id === "a2") {
+        const n = c ? c.atoms.length : ag.reduce((s, a) => s + arr(ctx.cells.frame_1?.[a]?.json, "atoms").length, 0), sh = c ? c.atoms.filter(x => !x.single).length : null;
+        h += recapBox("accord", `<b>${n} task points</b> <span>${sh !== null ? `${sh} stated by more than one agent` : "stated so far"}</span>`);
+      } else if (st.id === "a3") h += recapBox("accord", c ? `<b>${c.glossary.filter(g => g.contested).length} of ${c.glossary.length} terms</b> <span>were defined differently; the contract keeps them flagged.</span>`
+        : `<b>${new Set(ag.flatMap(a => Object.keys(ctx.cells.ground?.[a]?.json?.units || {}))).size} terms</b> <span>defined.</span>`);
+      else if (st.id === "a4") {
+        const req = requiredKnowledge(ctx), nobody = req.filter(it => !ag.some(a => arr(ctx.cells.verify?.[a]?.json, "holds").includes(it))).length, nChecks = ag.reduce((s, a) => s + arr(ctx.cells.verify?.[a]?.json, "checks").length, 0);
+        h += recapBox("accord", `<b>${nChecks} checks proposed.</b> <span>${req.length ? (nobody ? `${nobody} required knowledge item${nobody === 1 ? "" : "s"} nobody holds.` : "Every required knowledge item has a holder.") : ""}</span>`);
+      }
+    }
+    if (st.id === "a5" && c) h += recapBox("accord", `<b>Intent locked.</b> <span>${c.atoms.length} task points, ${c.glossary.length} terms, ${c.checks.length} checks.${c.flagged ? " Left open: " + esc(c.flagged) : ""}</span>`);
+    out.html += h;
+  });
+  return out;
+}
+
+const scoreChip = (label, v, tau) => `<span class="chip ${v === null ? "" : v >= tau ? "good" : "bad"}">${label} <b>${fmt(v)}</b></span>`;
+function proposalBubble(r, c, tau, base) {
+  return bubble(c.by, offs(c.ts - base), `<p class="quote">“${esc(c.text)}”</p>` + chipsOf([scoreChip("own score", norm(r, c.by, c.id), tau)]) +
+    `<details><summary>Reasoning</summary><p>${esc(c.rationale)}</p>${r.raw[c.by]?.[c.id]?.why ? `<p><i>Why this rating:</i> ${esc(r.raw[c.by][c.id].why)}</p>` : ""}</details>`);
+}
+function ratingBubble(r, m, tau, base) {
+  const ids = m.ids || [], rows = ids.map(id => { const cd = r.cands.find(c => c.id === id); return cd ? { id, cd, v:norm(r, m.from, id), why:r.raw[m.from]?.[id]?.why } : null; }).filter(Boolean);
+  return bubble(m.from, offs(m.ts - base), chipsOf(rows.map(x => scoreChip(esc(pretty(x.cd.by)) + "'s", x.v, tau))) +
+    (rows.some(x => x.why) ? `<details><summary>Why</summary>${ulOf(rows.filter(x => x.why).map(x => `<b>${esc(pretty(x.cd.by))}'s option</b>: ${esc(x.why)}`))}</details>` : ""));
+}
+function verdictOf(r) {
+  const ag = agentsOf(r), tau = r.init.tau, outcome = r.cancel ? "ABORTED" : r.result?.outcome || null, winner = r.cands.find(c => c.id === r.result?.winner);
+  const best = r.cands.map(c => ({ c, s:stats(r, c.id) })).filter(x => x.s.complete).sort((a, b) => b.s.floor - a.s.floor)[0], focus = winner || best?.c;
+  let cls = "", label = "Negotiating", head = "The agents are still working on it.", sub = "";
+  if (outcome === "SUCCESS" && winner) { const st = stats(r, winner.id); cls = "success"; label = "Agreed"; head = winner.text; sub = st.complete ? `All ${ag.length} agents rate this at ${st.floor.toFixed(2)} or higher; the bar was ${tau.toFixed(2)}. The least satisfied was ${pretty(st.low)}.` : ""; }
+  else if (outcome === "BEST_EFFORT") { cls = "partial"; label = "No agreement"; head = "No option satisfied every agent, so nothing was published."; sub = best ? `The closest was ${best.c.id}, where ${pretty(best.s.low)} stayed at ${best.s.floor.toFixed(2)}, below the bar of ${tau.toFixed(2)}.` : ""; }
+  else if (outcome === "ABORTED") { cls = "failed"; label = "Stopped"; head = "The run was cancelled before the agents agreed."; sub = r.cancel.agent ? `${pretty(r.cancel.agent)} stopped responding.` : `Reason: ${r.cancel.reason}.`; }
+  return { cls, label, head, sub, focus, ag, tau };
+}
+function verdictCard(r) {
+  const v = verdictOf(r);
+  const cells = v.focus ? v.ag.map(a => { const s = norm(r, a, v.focus.id); return `<div><b style="color:${s !== null && s < v.tau ? "var(--bad)" : "var(--ink)"}">${fmt(s)}</b><span>${dotOf(a)}${esc(pretty(a))}</span></div>`; }).join("") : "";
+  return `<div class="cverdict ${v.cls}"><span class="cst">${v.label}</span><div class="big">${esc(v.head)}</div>${v.sub ? `<p>${esc(v.sub)}</p>` : ""}${cells ? `<div class="vgrid">${cells}</div>` : ""}</div>`;
+}
+function concordChat(r) {
+  const ag = agentsOf(r), n = ag.length, tau = r.init.tau, done = !!(r.result || r.cancel), out = { html:"", steps:[] };
+  if (r.pending) return { html:"", steps:["Opening", "Ratings", "Repairs", "Result"].map((l, i) => ({ id:"c" + (i + 1), label:l, state:"todo", sub:"…" })) };
+  const inits = r.msgs.filter(m => m.tag === "concord-init-reply").sort((a, b) => a.ts - b.ts), scoreMsgs = r.msgs.filter(m => m.tag === "concord-score").sort((a, b) => a.ts - b.ts);
+  const seeds = r.cands.filter(c => c.seed), seedIds = new Set(seeds.map(c => c.id)), rs = rounds(r), repairs = r.cands.filter(c => !c.seed).sort((a, b) => a.round - b.round);
+  const allInit = inits.length >= n, lastInit = inits.length ? Math.max(...inits.map(m => m.ts)) : r.t0;
+  const s0 = scoreMsgs.filter(m => (m.ids || []).length && m.ids.every(id => seedIds.has(id))), s0Done = s0.length >= n, end = r.result?.ts || r.cancel?.ts;
+  // 1. opening positions
+  let h = divider("concord", "c1", "Opening positions", 1, 4, allInit ? dur(lastInit - r.t0) : "in progress") + modMsg("Each of you: propose the option that suits your role, and rate it.");
+  inits.forEach(m => { const cd = r.cands.find(c => c.by === m.from && c.seed); if (cd) h += proposalBubble(r, cd, tau, r.t0); });
+  if (!done) ag.filter(a => !inits.find(m => m.from === a)).forEach(a => { h += typingMsg(a); });
+  if (allInit) h += recapBox("concord", `<b>${seeds.length} options</b> <span>proposed. Now each agent rates the others' options.</span>`);
+  out.steps.push({ id:"c1", label:"Opening", state:allInit ? "done" : "now", sub:allInit ? dur(lastInit - r.t0) : `${inits.length}/${n}` });
+  // 2. ratings
+  let st2 = "todo";
+  if (allInit) {
+    h += divider("concord", "c2", "Ratings", 2, 4, s0Done ? dur(Math.max(...s0.map(m => m.ts)) - lastInit) : "in progress") + modMsg("Rate each other's options from your own role.");
+    s0.forEach(m => { h += ratingBubble(r, m, tau, lastInit); });
+    if (!s0Done && !done) ag.filter(a => !s0.find(m => m.from === a)).forEach(a => { h += typingMsg(a); });
+    if (s0Done) {
+      const have = seeds.reduce((s, c) => s + ag.filter(a => r.raw[a]?.[c.id]).length, 0), exp = seeds.length * n;
+      h += recapBox("concord", `<b>${have} of ${exp} ratings in.</b> <span>${rs[0]?.s ? `The best option's lowest score is ${fmt(rs[0].s.floor)}; the bar is ${tau.toFixed(2)}.` : ""}</span>`);
+    }
+    st2 = s0Done ? "done" : "now";
+  }
+  out.steps.push({ id:"c2", label:"Ratings", state:st2, sub:s0.length ? `${s0.length} msgs` : "…" });
+  // 3. repairs
+  let st3 = "todo";
+  if (repairs.length) {
+    h += divider("concord", "c3", "Repairs", 3, 4, `${repairs.length} of up to ${r.init.budget}`);
+    repairs.forEach(rp => {
+      const k = rp.round, prev = rs[k - 1], base = Math.max(lastInit, ...scoreMsgs.filter(m => (m.ids || []).every(id => (r.cands.find(c => c.id === id)?.round ?? 0) < k)).map(m => m.ts));
+      h += modMsg(`Round ${k}: ${prev?.s ? `${esc(pretty(prev.s.low))} is below the bar at ${fmt(prev.s.floor)}, so ` : ""}${esc(pretty(rp.by))} proposes a repair.`) + proposalBubble(r, rp, tau, base);
+      const rm = scoreMsgs.filter(m => (m.ids || []).includes(rp.id)); rm.forEach(m => { h += ratingBubble(r, m, tau, rp.ts); });
+      if (!done) ag.filter(a => a !== rp.by && !rm.find(m => m.from === a)).forEach(a => { h += typingMsg(a); });
+      const now = rs[k];
+      if (now?.s) h += recapBox("concord", `<b>Round ${k}</b> <span>lowest score ${fmt(prev?.s?.floor)} to ${fmt(now.s.floor)}${now.inc?.id !== prev?.inc?.id ? ", a new best option" : ", did not beat the best option"}.</span>`);
+    });
+    st3 = done ? "done" : "now";
+  } else if (done) { h += divider("concord", "c3", "Repairs", 3, 4, "none needed") + modMsg("Nobody is below the bar, so no repair round is needed."); st3 = "done"; }
+  out.steps.push({ id:"c3", label:"Repairs", state:st3, sub:repairs.length ? `${repairs.length}` : (done ? "none" : "…") });
+  // 4. result
+  if (done) h += divider("concord", "c4", "Result", 4, 4, `${dur(end - r.t0)} in CONCORD`) + verdictCard(r);
+  out.steps.push({ id:"c4", label:"Result", state:done ? "done" : "todo", sub:done ? (r.cancel ? "aborted" : r.result.outcome.toLowerCase().replace("_", " ")) : "…" });
+  out.html = h; return out;
+}
+function boardHtml(r) {
+  const ag = agentsOf(r), tau = r.init?.tau ?? 0.6, rs = rounds(r), reps = rs.filter(x => x.k > 0).length, best = rs.filter(x => x.s).pop();
+  const label = c => c.seed ? `${ini(c.by)} option` : `Round ${c.round}`;
+  const rows = r.cands.slice(0, 12).map(c => {
+    const st = stats(r, c.id);
+    return `<tr><td class="o" title="${esc(c.id)}">${esc(label(c))}</td>${st.ns.map((v, i) => `<td><i title="${esc(pretty(ag[i]))}: ${fmt(v)}" style="background:${v === null ? "var(--fog)" : heat(v, tau)}">${v === null ? "" : v.toFixed(2).replace(/^0/, "")}</i></td>`).join("")}</tr>`;
+  }).join("");
+  const end = r.result?.ts || r.cancel?.ts, t = (end ?? (r.msgs.length ? r.msgs[r.msgs.length - 1].ts : r.t0)) - r.t0;
+  return `<aside class="board" aria-label="Scoreboard"><h4>Scoreboard</h4>${r.cands.length ? `<table><thead><tr><th></th>${ag.map(a => `<th title="${esc(pretty(a))}">${esc(ini(a))}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>` : `<div class="none">Scores appear as agents rate.</div>`}
+    <div class="kv"><span>Bar</span><b>${tau.toFixed(2)}</b></div><div class="kv"><span>Lowest on best</span><b>${fmt(best?.s?.floor)}</b></div><div class="kv"><span>Repair rounds</span><b>${reps} of ${r.init?.budget ?? 0}</b></div><div class="kv"><span>CONCORD time</span><b>${r.pending ? "…" : dur(t)}</b></div></aside>`;
+}
+function chatHtml(r, ctx) {
+  const A = ctx.accordMsgs.length ? accordChat(r, ctx) : null, C = concordChat(r);
+  const segs = steps => `<div class="segs">${steps.map(s => `<span class="${s.state}" title="${esc(s.label)}"></span>`).join("")}</div>`;
+  const aDone = A && A.steps.every(s => s.state === "done"), cDone = C.steps.every(s => s.state === "done");
+  const prog = `<div class="progress">${A ? `<div class="prot accord"><span class="nm">ACCORD</span>${segs(A.steps)}<span>${aDone ? "intent locked" : "in progress"}</span></div>` : `<div class="prot accord"><span class="nm">ACCORD</span><span>off for this run</span></div>`}
+    <div class="prot concord"><span class="nm">CONCORD</span>${segs(C.steps)}<span>${cDone ? (r.cancel ? "stopped" : r.result.outcome === "SUCCESS" ? "agreed" : "no agreement") : "waiting"}</span></div></div>`;
+  const link = kind => s => `<a class="${kind} ${s.state}" href="#${s.id}"><i></i>${esc(s.label)}</a>`;
+  const rail = `<nav class="rail" aria-label="Phases">${A ? `<h4>ACCORD</h4>${A.steps.map(link("accord")).join("")}<div class="gap"></div>` : ""}<h4>CONCORD</h4>${C.steps.map(link("concord")).join("")}</nav>`;
+  const q = modMsg(`Question: <q style="quotes:none">${esc(title(r))}</q>${r.pending ? "" : `<button type="button" data-open="question">Full question</button>`}`);
+  return `${prog}<div class="chatlayout">${rail}<div class="chat" id="chat">${q}${A ? A.html : ""}${C.html}</div>${boardHtml(r)}</div>`;
+}
+
+/* ================= page ================= */
+let view = "chat";
+function pendingRun() {
+  const lastInit = Math.max(0, ...[...runs.values()].map(x => x.initSeq || 0)), msgs = accordMsgs.filter(a => a.seq > lastInit);
+  const opens = msgs.filter(a => a.kind === "request" && a.phase === "convene"); if (!opens.length) return null;
+  const task = (opens[opens.length - 1].body.match(/TASK:\s*([\s\S]*?)\n\nSPECIALISTS:/) || [])[1] || "A question is being prepared";
+  return { id:"pending", pending:true, t0:msgs[0].ts, initSeq:null, anchors:{}, cands:[], raw:{}, result:null, cancel:null, msgs:[],
+    init:{ from:"bridge", context:task.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&"), x_reject:"", x_ideal:"", participants:[...new Set(msgs.map(m => m.agent))], tau:0.6, budget:0 } };
+}
 function render() {
-  renderAccord();
-  const sel = $("run"), keep = selected;
-  sel.innerHTML = [...runs.keys()].map(id => `<option value="${id}" ${id===keep?"selected":""}>${id.slice(0,8)}</option>`).join("");
-  if (!selected && runs.size) selected = [...runs.keys()].pop();
-  sel.value = selected || "";
-  const r = runs.get(selected); if (!r) return;
-  const o = $("outcome");
-  const outcome = r.cancel ? "ABORTED" : r.result?.outcome || "running";
-  o.textContent = outcome; o.className = "pill " + ({ SUCCESS:"ok", BEST_EFFORT:"warn", ABORTED:"bad" }[outcome] || "");
-  const i = r.init;
-  $("meta").innerHTML = i ? `<b>${esc(i.context)}</b><br>
-    <span class="mut">initiator</span> ${esc(i.from)} · <span class="mut">participants</span> ${esc(i.participants.join(", "))} ·
-    <span class="mut">τ</span> ${esc(i.tau)} · <span class="mut">repair budget</span> ${esc(i.budget)} · <span class="mut">eps</span> ${esc(i.eps)}<br>
-    <span class="mut">worst outcome:</span> ${esc(i.x_reject)}<br><span class="mut">best outcome:</span> ${esc(i.x_ideal)}` : "no init yet";
-  if (r.result) $("meta").innerHTML += `<br><b>Result</b> ${esc(r.result.outcome)} · winner <code>${esc(r.result.winner)}</code> · reported by ${esc(r.result.by)}`;
-  if (r.cancel) $("meta").innerHTML += `<br><b class="bad">Cancelled</b> ${esc(r.cancel.reason)} ${esc(r.cancel.agent || "")}`;
-  const agents = i ? i.participants : Object.keys(r.raw);
-  const tau = parseFloat(i?.tau || "0.6");
-  let h = `<table><tr><th>candidate</th><th>by</th>${agents.map(a => `<th class="num">${esc(a)}</th>`).join("")}<th class="num">floor</th></tr>`;
-  for (const c of r.cands) {
-    const ns = agents.map(a => norm(r, a, c.id)), known = ns.filter(x => x !== null);
-    const floor = known.length === agents.length ? Math.min(...known) : null;
-    const win = r.result?.winner === c.id;
-    h += `<tr class="${win ? "inc" : ""}"><td><code>${esc(c.id)}</code><div>${esc(c.text)}</div>
-      <details><summary>rationale</summary>${esc(c.rationale)}</details></td><td>${esc(c.by)}</td>`;
-    h += agents.map((a, k) => {
-      const n = ns[k], w = r.raw[a]?.[c.id]?.why;
-      return `<td class="num ${n === null ? "mut" : n >= tau ? "ok" : "bad"}">${n === null ? "…" : n.toFixed(2)}${w ? `<details><summary>why</summary><div class="why">${esc(w)}</div></details>` : ""}</td>`;
-    }).join("");
-    h += `<td class="num ${floor === null ? "mut" : floor >= tau ? "ok" : "bad"}">${floor === null ? "…" : floor.toFixed(2)}</td></tr>`;
+  const pend = pendingRun(), list = [...runs.values()].filter(x => x.init).concat(pend ? [pend] : []);
+  if (!list.length) return;
+  if (!picked || !list.find(x => x.id === selected)) selected = list[list.length - 1].id;
+  $("run").innerHTML = list.slice().reverse().map(r => `<option value="${r.id}" ${r.id === selected ? "selected" : ""}>${r.t0 ? clock(r.t0) : "?"}: ${esc(title(r).slice(0, 56) || r.id.slice(0, 8))}</option>`).join("");
+  document.querySelectorAll(".vt button").forEach(b => b.setAttribute("aria-selected", b.dataset.view === view));
+  const r = list.find(x => x.id === selected); if (!r) return;
+  const ctx = ctxOf(r), live = !(r.result || r.cancel), y = window.scrollY, atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 160;
+  const dKey = d => (d.closest(".bubble")?.querySelector(".who")?.textContent || d.closest("section")?.querySelector("h2")?.textContent || "") + "|" + (d.querySelector("summary")?.textContent || "");
+  const openKeys = new Set(), seen = {};
+  document.querySelectorAll("#main details").forEach(d => { const k = dKey(d); seen[k] = (seen[k] || 0) + 1; if (d.open) openKeys.add(k + "#" + seen[k]); });
+  $("main").innerHTML = view === "chat" ? chatHtml(r, ctx) : (r.pending ? `<p class="empty">The agents are agreeing on the intent. The summary appears once the decision starts.</p>` : widgets(r, ctx));
+  const seen2 = {}; document.querySelectorAll("#main details").forEach(d => { const k = dKey(d); seen2[k] = (seen2[k] || 0) + 1; if (openKeys.has(k + "#" + seen2[k])) d.open = true; });
+  if (view === "chat" && live && atBottom) window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, y);
+  if (openKey && r.init && !r.pending) {
+    const dlg = $("dlg"), body = $("dbody"), top = body.scrollTop, dy = dlg.scrollTop;
+    const opened = new Set([...body.querySelectorAll("details")].map((d, i) => (d.querySelector("summary")?.textContent || "") + "#" + i).filter((k, i) => body.querySelectorAll("details")[i].open));
+    body.innerHTML = detailFor(r, ctx, openKey);
+    body.querySelectorAll("details").forEach((d, i) => { if (opened.has((d.querySelector("summary")?.textContent || "") + "#" + i)) d.open = true; });
+    $("dtitle").textContent = "";
+    if (!dlg.open) dlg.showModal();
+    dlg.scrollTop = dy; body.scrollTop = top;
   }
-  $("grid").innerHTML = r.cands.length ? h + "</table>" : "no candidates yet";
-  $("log").innerHTML = r.msgs.map(m => `<div class="msg"><b>${esc(m.from)}</b> <span class="pill">${esc(m.tag.replace("concord-",""))}</span>
-    <span class="mut">#${m.seq} ${new Date(m.ts*1000).toLocaleTimeString()}</span><details><summary>raw</summary><pre>${esc(m.text)}</pre></details></div>`).join("");
 }
-
-$("run").addEventListener("change", e => { selected = e.target.value; render(); });
-let last = 0;
+function openDetail(key) { if (key === "accord" || key === "concord") { if (tabPick[key] === null) tabPick[key] = 0; } openKey = key; $("dbody").innerHTML = ""; render(); }
+function closeDetail() { openKey = null; if ($("dlg").open) $("dlg").close(); }
+$("dlg").addEventListener("close", () => { openKey = null; });
+$("dlg").addEventListener("click", e => { if (e.target === $("dlg")) closeDetail(); });
+$("run").addEventListener("change", e => { selected = e.target.value; picked = true; tabPick.accord = tabPick.concord = null; closeDetail(); render(); window.scrollTo(0, 0); });
+document.addEventListener("click", e => {
+  const vb = e.target.closest(".vt button"); if (vb) { view = vb.dataset.view; render(); window.scrollTo(0, 0); return; }
+  const tab = e.target.closest("button[role=tab][data-kind]"); if (tab) { tabPick[tab.dataset.kind] = parseInt(tab.dataset.i, 10); render(); return; }
+  if (e.target.closest("[data-close]")) { closeDetail(); return; }
+  const o = e.target.closest("[data-open]"); if (o) openDetail(o.dataset.open);
+});
+let last = 0, queued = false;
+const schedule = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; render(); }, 60); } };   // not requestAnimationFrame: it pauses in background tabs
 function connect() {
   const es = new EventSource("stream?after=" + last);
-  es.onopen = () => { $("conn").textContent = "live"; };
-  es.onmessage = ev => { const m = JSON.parse(ev.data); last = m.seq; ingest(m); selected ||= null; render(); };
-  es.onerror = () => { $("conn").textContent = "reconnecting…"; es.close(); setTimeout(connect, 2000); };
+  es.onopen = () => { $("conn").className = "live on"; $("conn").lastChild.textContent = "live"; };
+  es.onmessage = ev => { const m = JSON.parse(ev.data); last = m.seq; ingest(m); schedule(); };
+  es.onerror = () => { $("conn").className = "live"; $("conn").lastChild.textContent = "reconnecting"; es.close(); setTimeout(connect, 2000); };
 }
 connect();
 </script>

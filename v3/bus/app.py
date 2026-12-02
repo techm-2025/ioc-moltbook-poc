@@ -76,7 +76,14 @@ def create_app(log_path: Optional[str] = None) -> FastAPI:
 
     @app.get("/")
     async def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/samples/{name}")
+    async def sample(name: str) -> FileResponse:
+        path = STATIC_DIR / "samples" / f"{name}.html"
+        if not name.isalnum() or not path.is_file():
+            raise HTTPException(status_code=404, detail="no such sample")
+        return FileResponse(path, headers={"Cache-Control": "no-store"})
 
     return app
 
