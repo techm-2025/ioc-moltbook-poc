@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CONCORD negotiation viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1419; --card:#1a212b; --line:#2b3542; --fg:#e6edf3; --mut:#8b98a8; --ok:#3fb950; --warn:#d29922; --bad:#f85149; --acc:#58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:12px 20px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  select, button { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
+  main { padding:16px 20px; display:grid; gap:16px; max-width:1200px; margin:auto; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); margin:0 0 8px; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { border-bottom:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
+  th { color:var(--mut); font-weight:600; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); } .mut { color:var(--mut); }
+  .inc { outline:2px solid var(--acc); outline-offset:-2px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; background:var(--line); font-size:12px; }
+  .msg { border-left:3px solid var(--line); padding:4px 10px; margin:6px 0; }
+  .msg b { color:var(--acc); } .msg pre { white-space:pre-wrap; margin:4px 0 0; color:var(--mut); font:12px/1.4 ui-monospace,monospace; }
+  details summary { cursor:pointer; color:var(--mut); }
+  .why { color:var(--mut); font-size:12px; margin-top:2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CONCORD negotiation</h1>
+  <label>Run <select id="run"></select></label>
+  <span id="outcome" class="pill">no run</span>
+  <span id="conn" class="mut">connecting…</span>
+</header>
+<main>
+  <section><h2>Run</h2><div id="meta" class="mut">waiting for a concord-init…</div></section>
+  <section><h2>Candidates and normalised scores (floor = lowest)</h2><div id="grid" class="mut">—</div></section>
+  <section><h2>Message log (as broadcast)</h2><div id="log"></div></section>
+</main>
+<script>
+"use strict";
+// Everything is derived in the browser from the broadcast messages: the bus stores raw text only.
+const runs = new Map();           // run_id -> {init, anchors:{agent:{rej,ideal}}, cands:[{id,by,text,rationale}], raw:{agent:{cid:{raw,why}}}, result, cancel, msgs:[]}
+let selected = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+
+function parseDoc(text) {
+  const m = text.match(/<concord-[a-z-]+[\s\S]*<\/concord-[a-z-]+\s*>/);
+  if (!m) return null;
+  const doc = new DOMParser().parseFromString(m[0], "application/xml");
+  return doc.querySelector("parsererror") ? null : doc.documentElement;
+}
+const q = (el, sel) => el.querySelector(sel)?.textContent ?? "";
+const run = id => { if (!runs.has(id)) runs.set(id, { id, init:null, anchors:{}, cands:[], raw:{}, result:null, cancel:null, msgs:[] }); return runs.get(id); };
+
+function ingest(m) {
+  const el = parseDoc(m.text);
+  if (!el) return;
+  let el2 = el;
+  if (el.tagName === "concord-resend") { const inner = [...el.children].find(c => c.tagName.startsWith("concord-")); if (!inner) return; el2 = inner; }
+  const rid = el2.getAttribute("run_id") || el.getAttribute("run_id"); if (!rid) return;
+  const r = run(rid), tag = el2.tagName, from = el2.getAttribute("from");
+  r.msgs.push({ seq:m.seq, from:m.from, tag, ts:m.ts, text:m.text });
+  if (tag === "concord-init" && !r.init) {
+    r.init = { from, context:q(el2,"context"), x_reject:q(el2,"x_reject"), x_ideal:q(el2,"x_ideal"),
+      participants:[...el2.querySelectorAll("participants > agent")].map(a => a.textContent),
+      tau:q(el2,"satisfaction_threshold") || "0.6", budget:q(el2,"budget") || "8", eps:q(el2,"eps") || "0.05" };
+  } else if (tag === "concord-init-reply" || tag === "concord-repair") {
+    if (tag === "concord-init-reply") r.anchors[from] = { rej:parseFloat(q(el2,"raw_reject")), ideal:parseFloat(q(el2,"raw_ideal")) };
+    const p = el2.querySelector("proposal"); if (!p) return;
+    const cid = p.getAttribute("id");
+    if (!r.cands.find(c => c.id === cid)) r.cands.push({ id:cid, by:from, text:q(p,"candidate"), rationale:q(p,"rationale") });
+    (r.raw[from] ||= {})[cid] = { raw:parseFloat(q(p,"score > raw")), why:q(p,"score > reasoning") };
+  } else if (tag === "concord-score") {
+    el2.querySelectorAll("score").forEach(s => { (r.raw[from] ||= {})[s.getAttribute("candidate_id")] = { raw:parseFloat(q(s,"raw")), why:q(s,"reasoning") }; });
+  } else if (tag === "concord-result" && !r.result) {
+    r.result = { outcome:q(el2,"outcome"), winner:q(el2,"winning_candidate_id"), by:from };
+  } else if (tag === "concord-cancel" && !r.cancel) {
+    r.cancel = { reason:el2.getAttribute("reason"), agent:el2.getAttribute("agent"), by:from };
+  }
+}
+
+function norm(r, agent, cid) {
+  const a = r.anchors[agent], s = r.raw[agent]?.[cid];
+  if (!a || !s || isNaN(s.raw) || a.ideal === a.rej) return null;
+  return Math.min(1, Math.max(0, (s.raw - a.rej) / (a.ideal - a.rej)));
+}
+
+function render() {
+  const sel = $("run"), keep = selected;
+  sel.innerHTML = [...runs.keys()].map(id => `<option value="${id}" ${id===keep?"selected":""}>${id.slice(0,8)}</option>`).join("");
+  if (!selected && runs.size) selected = [...runs.keys()].pop();
+  sel.value = selected || "";
+  const r = runs.get(selected); if (!r) return;
+  const o = $("outcome");
+  const outcome = r.cancel ? "ABORTED" : r.result?.outcome || "running";
+  o.textContent = outcome; o.className = "pill " + ({ SUCCESS:"ok", BEST_EFFORT:"warn", ABORTED:"bad" }[outcome] || "");
+  const i = r.init;
+  $("meta").innerHTML = i ? `<b>${esc(i.context)}</b><br>
+    <span class="mut">initiator</span> ${esc(i.from)} · <span class="mut">participants</span> ${esc(i.participants.join(", "))} ·
+    <span class="mut">τ</span> ${esc(i.tau)} · <span class="mut">repair budget</span> ${esc(i.budget)} · <span class="mut">eps</span> ${esc(i.eps)}<br>
+    <span class="mut">worst outcome:</span> ${esc(i.x_reject)}<br><span class="mut">best outcome:</span> ${esc(i.x_ideal)}` : "no init yet";
+  if (r.result) $("meta").innerHTML += `<br><b>Result</b> ${esc(r.result.outcome)} · winner <code>${esc(r.result.winner)}</code> · reported by ${esc(r.result.by)}`;
+  if (r.cancel) $("meta").innerHTML += `<br><b class="bad">Cancelled</b> ${esc(r.cancel.reason)} ${esc(r.cancel.agent || "")}`;
+  const agents = i ? i.participants : Object.keys(r.raw);
+  const tau = parseFloat(i?.tau || "0.6");
+  let h = `<table><tr><th>candidate</th><th>by</th>${agents.map(a => `<th class="num">${esc(a)}</th>`).join("")}<th class="num">floor</th></tr>`;
+  for (const c of r.cands) {
+    const ns = agents.map(a => norm(r, a, c.id)), known = ns.filter(x => x !== null);
+    const floor = known.length === agents.length ? Math.min(...known) : null;
+    const win = r.result?.winner === c.id;
+    h += `<tr class="${win ? "inc" : ""}"><td><code>${esc(c.id)}</code><div>${esc(c.text)}</div>
+      <details><summary>rationale</summary>${esc(c.rationale)}</details></td><td>${esc(c.by)}</td>`;
+    h += agents.map((a, k) => {
+      const n = ns[k], w = r.raw[a]?.[c.id]?.why;
+      return `<td class="num ${n === null ? "mut" : n >= tau ? "ok" : "bad"}">${n === null ? "…" : n.toFixed(2)}${w ? `<details><summary>why</summary><div class="why">${esc(w)}</div></details>` : ""}</td>`;
+    }).join("");
+    h += `<td class="num ${floor === null ? "mut" : floor >= tau ? "ok" : "bad"}">${floor === null ? "…" : floor.toFixed(2)}</td></tr>`;
+  }
+  $("grid").innerHTML = r.cands.length ? h + "</table>" : "no candidates yet";
+  $("log").innerHTML = r.msgs.map(m => `<div class="msg"><b>${esc(m.from)}</b> <span class="pill">${esc(m.tag.replace("concord-",""))}</span>
+    <span class="mut">#${m.seq} ${new Date(m.ts*1000).toLocaleTimeString()}</span><details><summary>raw</summary><pre>${esc(m.text)}</pre></details></div>`).join("");
+}
+
+$("run").addEventListener("change", e => { selected = e.target.value; render(); });
+let last = 0;
+function connect() {
+  const es = new EventSource("stream?after=" + last);
+  es.onopen = () => { $("conn").textContent = "live"; };
+  es.onmessage = ev => { const m = JSON.parse(ev.data); last = m.seq; ingest(m); selected ||= null; render(); };
+  es.onerror = () => { $("conn").textContent = "reconnecting…"; es.close(); setTimeout(connect, 2000); };
+}
+connect();
+</script>
+</body>
+</html>

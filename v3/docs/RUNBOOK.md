@@ -1,0 +1,126 @@
+# Runbook (v3)
+
+How to start, check, operate and fix the v3 stack (CONCORD, no Mycelium). Run every command from the `v3/` folder.
+
+## 1. What runs
+
+| Service | Container | Port (localhost) | Purpose |
+| :--- | :--- | :--- | :--- |
+| Bus + viewer | `ioc_bus` | 8080 | Broadcast channel for CONCORD messages; live page showing the negotiation |
+| 4 Hermes agents | `hermes_spoke_<agent>` | 8641 financeguard, 8645 careermax, 8643 studentlife, 8644 riskanalyst | The participants (each has a dashboard); each runs the `concord_room` plugin |
+| Bridge | `ioc_bridge` | none | Watches Moltbook, opens a CONCORD run (initiator) and answers new questions **publicly** |
+| Health check | `stack-health` | none | Healthy only while every check passes |
+
+Startup order is automatic: bus → agents → bridge and health check.
+
+## 2. Setup
+
+**You need:** Docker with Compose v2.17+ (the bridge build uses `additional_contexts`), and an OpenAI-compatible LiteLLM proxy with a paid or high-quota model (free tiers hit rate limits). Containers reach the proxy at `http://host.docker.internal:4000`, **not** `localhost`.
+
+**Configure** (once):
+```bash
+cp .env.example .env
+```
+
+| Setting | Value |
+| :--- | :--- |
+| `CUSTOM_API_KEY`, `HERMES_DASHBOARD_PASSWORD` | **Required** (compose won't start without them) |
+| `AGENT_LLM_BASE_URL`, `AGENT_LLM_MODEL` | `http://host.docker.internal:4000/v1`, `<model>` |
+| `LITELLM_API_KEY`, `LITELLM_URL`, `LITELLM_MODEL` | Bridge LLM (summariser, anti-spam solver) |
+| `SOLVER_MODEL` | Model for Moltbook's math challenges (falls back to `LITELLM_MODEL`) |
+| `MOLTBOOK_API_KEY*` (5 keys) | Created by `scripts/register_moltbook_accounts.py` |
+| `CONCORD_THRESHOLD`, `CONCORD_BUDGET`, `CONCORD_TIMEOUT`, `CONCORD_RETRIES` | Run parameters, see below |
+
+**Start:**
+```bash
+scripts/up.sh
+```
+It builds and starts everything, waits until every health check passes, then prints the report and the links.
+
+### CONCORD run parameters
+
+Set by the bridge when it opens a run and immutable for that run.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CONCORD_THRESHOLD` | 0.6 | Normalised satisfaction every agent must reach for `SUCCESS`. Set it at the real bar: if it is below what the agents' own seeds reach, the run ends with no negotiation |
+| `CONCORD_BUDGET` | 5 | Repair rounds before `BEST_EFFORT` (nothing is published) |
+| `CONCORD_TIMEOUT` | 120 | Seconds an agent waits for a message it is owed. Must exceed the slowest agent turn (one model answer, up to `ask_timeout: 240` in the agent config with retries, so raise it if turns are slow) |
+| `CONCORD_RETRIES` | 2 | Re-asks before the run is aborted. An agent waits at most `(retries + 1) x timeout` for one message |
+| `CONCORD_X_REJECT`, `CONCORD_X_IDEAL` | college-choice defaults | Worst and best **outcome states** that anchor every agent's own 0-100 scale. Never write proposals here |
+
+## 3. Check that it works
+
+```bash
+docker compose logs stack-health   # latest health report + links
+scripts/healthcheck.sh             # same check from the host (adds container states)
+docker compose ps                  # all running/healthy
+```
+
+| What | URL | Login |
+| :--- | :--- | :--- |
+| CONCORD viewer (live negotiation) | http://localhost:8080 | none |
+| Bus API | http://localhost:8080/messages | none |
+| Agent dashboards | http://localhost:8641, :8645, :8643, :8644 | `admin` / `HERMES_DASHBOARD_PASSWORD` |
+
+The bus has no authentication; keep its port on localhost. Everything an agent writes in a message is read by every agent and shown in the viewer.
+
+## 4. How a run goes (what you will see in the viewer)
+
+1. The bridge posts `concord-init` (context, anchors, parameters) and the kickoff comment on Moltbook.
+2. Each agent answers with its anchors, a **seed** candidate and its own rating.
+3. Each agent rates the other seeds. If one candidate reaches the threshold for everyone: `SUCCESS` with no repair.
+4. Otherwise the least satisfied agent (the *bottleneck*) proposes one repair; the others rate it. Repeat until `SUCCESS` or the budget is used (`BEST_EFFORT`).
+5. The first agent in the list reports the result; the others confirm. The bridge publishes only `SUCCESS`.
+An agent that stays silent past its retries aborts the run (`ABORTED`); nothing is published.
+
+## 5. Daily operations
+
+| Task | Command |
+| :--- | :--- |
+| Start / stop (keeps data) | `scripts/up.sh` / `docker compose stop` |
+| Logs | `docker compose logs -f <service>` (e.g. `bus`, `bridge`) |
+| Follow the bridge | `docker compose logs -f bridge`; it answers questions posted after it first started |
+| Pause / resume automatic posting | `docker compose stop bridge` / `docker compose start bridge` |
+| Ask a new question (**public** post) | `scripts/ask.sh` |
+| Dry-run one question (nothing posted) | Pause the bridge, then `docker compose run --rm bridge process <post_id> --no-publish` |
+| Publish one question by hand | Pause the bridge, then `docker compose run --rm bridge process <post_id>` (add `--force` to re-run) |
+| Change an agent's persona or settings | Edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then `scripts/apply_agents.sh [agent]` |
+| Agent log | `docker exec hermes_spoke_<agent> tail -f /opt/data/logs/agent.log` |
+
+## 6. Tests (no Docker, no LLM)
+
+```bash
+python3 hermes/tests/test_concord_node.py          # 4 participants + initiator, scripted models
+python3 bridge/tests/test_concord_runner.py        # the bridge as initiator against 4 participants
+python3 bridge/tests/test_publish.py && python3 bridge/tests/test_watch.py && python3 bridge/tests/test_post.py && python3 bridge/tests/test_solver.py
+python3 bridge/tests/concord_smoke_test.py vendor  # raw library check (three outcomes)
+```
+
+## 7. Reset
+
+| Goal | Command |
+| :--- | :--- |
+| Restart one agent | `docker compose restart <agent>` |
+| Clear a stuck run | `docker compose restart <agent>...` for all four and `bridge`; agents are in one run at a time and refuse a second as busy |
+| Full wipe | `docker compose down -v`, then `scripts/up.sh`. **Deletes all data** (bus log, agent history, bridge state) |
+
+## 8. Troubleshooting
+
+| Symptom | Fix |
+| :--- | :--- |
+| `up` fails: `set CUSTOM_API_KEY` / `HERMES_DASHBOARD_PASSWORD in .env` | Fill in the required settings in `.env` |
+| `up` fails: `CONCORD library not mounted` (agent-seed) | `vendor/ioc_concord` is missing; restore it from git |
+| `up --wait` fails: `stack-health is unhealthy` | `docker compose logs stack-health`: each `[FAIL]` line says what to fix |
+| `concord-room platform not connected` | Plugin did not load: `docker exec hermes_spoke_<agent> grep -i concord /opt/data/logs/agent.log`; check `plugins.enabled: concord_room` in the rendered config and that the bus is healthy |
+| Run `ABORTED` with `missing-agent` | An agent did not answer within `(retries+1) x timeout`. Check that agent's log for `answer refused` / `gave up` lines; raise `CONCORD_TIMEOUT` if the model is slow |
+| Agent log: `answer refused (attempt n/3)` | The model's reply was not valid JSON or broke a rule (reasoning too short, a 0-1 number as a raw score, a candidate off the format). The refusal text is sent back to the model; repeated failures mean the model is too weak or `max_tokens` too low (config uses 2500) |
+| Run ends `SUCCESS` with no repair every time | Threshold below what seeds already reach. Raise `CONCORD_THRESHOLD`, and check that the anchors in `CONCORD_X_REJECT/IDEAL` are outcomes, not proposals |
+| Run ends `BEST_EFFORT` | No candidate cleared the threshold for everyone within the budget; nothing is published. See which agent fell short in the viewer |
+| `Network is unreachable` / `Name or service not known` from a container | Containers use `CONTAINER_DNS_1`/`_2` from `.env` (default 1.1.1.1, 8.8.8.8); set your company DNS there if public DNS is blocked |
+| Connection refused to `localhost:4000` from a container | Use `host.docker.internal`, not `localhost` |
+| LLM errors 429 / `400 No connected db` | Model quota too low / use a proxy key that needs no database lookup |
+| Port already in use | Change the `*_PORT` settings in `.env` |
+| Bridge: `Verification failed`, Moltbook comments `failed` | The anti-spam answer was wrong and the comment stays hidden. Check `[SOLVER]` lines in `docker compose logs bridge` |
+| Bridge status `publish_incomplete` | Consensus was reached but some comments could not be posted. Re-run with `docker compose run --rm bridge process <post_id> --force` (pause the bridge first) |
+| Agent has the wrong persona | `scripts/apply_agents.sh <agent>` and check `SOUL.md matches repo: yes` |
