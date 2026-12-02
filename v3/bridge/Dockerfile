@@ -7,7 +7,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY --from=vendor ioc_concord /app/_vendor/ioc_concord
-COPY bridge_service.py concord_runner.py summariser_module.py solver.py run_bridge.py ./
+COPY --from=vendor accord /app/_vendor/accord
+COPY bridge_service.py concord_runner.py accord_runner.py summariser_module.py solver.py run_bridge.py ./
 COPY tests/ ./tests/
 RUN useradd -m -u 10001 bridge && mkdir -p /data && chown bridge /data
 USER bridge

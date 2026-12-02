@@ -12,7 +12,7 @@ Nous Research, agentskills.io); nothing below has been tested.
 | :-- | :-- |
 | ACCORD (shared intent, 5 phases CONVENE→FRAME→GROUND→VERIFY→LOCK, outputs an Intent Contract) and CONCORD (bottleneck-agent repair rounds until a satisfaction floor, outputs a certificate) are L9 protocols above A2A/MCP/SLIM. They are **not** a transport, room or memory. | high |
 | CONCORD has a normative A2A binding: media type `application/vnd.ioc-project.concord+xml`, participants advertise a `concord-participant` AgentCard skill, replies use `INPUT_REQUIRED`. | high (media type 2-1) |
-| IOC's adoption mode 1: add protocol skills to existing agents, in-agent (model decides to invoke) or via AgentBridge (deterministic, preferred). | high |
+| IOC's adoption mode 1: add protocol skills to existing agents, in-agent (model decides to invoke) or via AgentBridge. CORRECTION: AgentBridge (agntcy/shadi) is a transport and process launcher for separate agent processes, not an IOC-preferred 'deterministic' option; the earlier 'preferred' wording was wrong. | high |
 | Hermes loads agentskills.io `SKILL.md` folders from `~/.hermes/skills/` or `skills.external_dirs`; progressive disclosure. Hermes is an MCP client (`mcp_servers`). | high / medium |
 | **Not found:** an IOC Python SDK, standalone orchestrator/initiator, or Hermes-ready skills. Repo `github.com/ioc-project/cognition-protocols` was not confirmed. Native Hermes A2A support is unverified. | gap |
 | AgentBridge has no Hermes adapter (only `generic-stdio` etc.) and its docs don't mention ACCORD/CONCORD. | medium |
@@ -66,7 +66,7 @@ already consumes (messages + plan) so publishing code barely changes.
   the protocol knowledge. *Recommended for the PoC.*
 - **B. A2A:** run each Hermes behind an A2A server (needs a wrapper; Hermes native A2A is
   unverified) and use the official CONCORD A2A binding.
-- **C. AgentBridge `generic-stdio`:** IOC-preferred, but untested with Hermes.
+- **C. AgentBridge `generic-stdio`:** a launcher/transport built for coding-agent harnesses; not used in v3 (the bus plus plugin does the job).
 
 **Phase 4 – Cutover.** Remove `mycelium/` from compose, delete the Mycelium plugin,
 run the existing e2e (NYU vs ASU question; v2 reports ~1.5 min to consensus as baseline).

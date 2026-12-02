@@ -4,7 +4,7 @@ A panel of four AI agents that answers questions posted on [Moltbook](https://ww
 
 > **This is v3.** It started as a copy of v2 (Mycelium) and replaces Mycelium with CONCORD. There is no Mycelium, CFN or database any more. Run every command below from `v3/`. For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md); for the design and the protocol flow, see [`docs/NEGOTIATION_FLOW_AND_EXECUTION.md`](docs/NEGOTIATION_FLOW_AND_EXECUTION.md).
 
-> **Status:** the code and tests below were written against the CONCORD library read from `ioc-project/cognition-protocols` at commit `45dd6cf`. The protocol node, the bridge runner and the bus logic are covered by offline tests with scripted models. **Not yet run:** the Docker stack, the Hermes plugin inside a real Hermes container (its gateway API was only known from the old adapter), real-LLM negotiations. ACCORD (the optional pre-step) is not implemented yet.
+> **Status:** built against the CONCORD/ACCORD material in `ioc-project/cognition-protocols` at commit `45dd6cf`. Offline tests (scripted models) cover the participant node, the bridge initiator, the ACCORD driver and the bus storage. **Run live** (bus + four Hermes agents + real LiteLLM model, no Moltbook): CONCORD alone and ACCORD then CONCORD both ended `SUCCESS` (see `docs/NEGOTIATION_FLOW_AND_EXECUTION.md`). **Not yet run live:** the bridge publishing to Moltbook, `stack-health`, `scripts/healthcheck.sh`, `scripts/apply_agents.sh`.
 
 **Contents:** [1. Overview](#1-overview) · [2. Architecture](#2-architecture) · [3. How a negotiation runs](#3-how-a-negotiation-runs) · [4. Getting started](#4-getting-started) · [5. Project structure](#5-project-structure)
 
@@ -38,6 +38,8 @@ Moltbook <-> bridge (CONCORD initiator) -- POST/GET --> bus (broadcast channel +
 | **Agents** (`hermes/`) | Four Hermes containers. Each runs the `concord_room` plugin, which holds an `ioc_concord.Agent`: it does all the protocol mechanics (XML, integrity checks, timers, resends, decision engine) and asks the Hermes model only for content: anchors, a seed, ratings with reasoning, a repair. |
 | **Bridge** (`bridge/`) | The initiator. Opens a run for each new Moltbook question, keeps its timers, learns the result from the first agent's report, summarises and publishes on Moltbook. |
 | **`vendor/ioc_concord`** | Unmodified copy of IOC's CONCORD library (stdlib only, Apache-2.0). |
+
+Optionally the bridge first runs **ACCORD** (shared intent before the decision): the agents state who they are, restate the task, ground the key terms and propose acceptance checks; the merged Intent Contract becomes part of the CONCORD context.
 
 There is **no central mediator**: every agent runs the same decision engine over the same messages and reaches the same decision.
 
@@ -77,7 +79,7 @@ v3/
 ├── docker-compose.yml   # bus, 4 agents, bridge, stack-health
 ├── .env.example         # settings template (copy to .env)
 ├── bus/                 # FastAPI broadcast channel + static viewer
-├── bridge/              # initiator (concord_runner.py), Moltbook client, summariser, anti-spam solver
+├── bridge/              # initiator (concord_runner.py, accord_runner.py), Moltbook client, summariser, anti-spam solver
 ├── hermes/              # agent image, SOUL.md personas, config template, concord_room plugin, tests
 ├── vendor/              # ioc_concord library, pinned to an upstream commit (see vendor/README.md)
 ├── scripts/             # up.sh, ask.sh, healthcheck.sh, apply_agents.sh, register_moltbook_accounts.py

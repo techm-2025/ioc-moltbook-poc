@@ -10,6 +10,7 @@
 #   hermes/agents/common/config.template.yaml -> $HERMES_HOME/config.yaml                   (rendered, overwritten)
 #   hermes/agents/common/plugins/concord_room -> $HERMES_HOME/plugins/concord_room          (replaced)
 #   vendor/ioc_concord (mounted at /opt/vendor) -> $HERMES_HOME/plugins/concord_room/_vendor/ioc_concord
+#   vendor/accord (ACCORD receiver handlers)    -> $HERMES_HOME/plugins/concord_room/_vendor/accord
 #
 # If SOUL.md changed since the last boot, state.db is archived to backups/ first: Hermes
 # stores each conversation's system prompt, so old conversations would keep the old persona.
@@ -66,6 +67,7 @@ rm -rf "$HERMES_HOME/plugins/concord_room"
 cp -R "$DEF/common/plugins/concord_room" "$HERMES_HOME/plugins/concord_room"
 mkdir -p "$HERMES_HOME/plugins/concord_room/_vendor"
 cp -R "$VENDOR/ioc_concord" "$HERMES_HOME/plugins/concord_room/_vendor/ioc_concord"
+[ -d "$VENDOR/accord" ] && cp -R "$VENDOR/accord" "$HERMES_HOME/plugins/concord_room/_vendor/accord"
 
 chown -R hermes:hermes "$HERMES_HOME/SOUL.md" "$HERMES_HOME/config.yaml" "$HERMES_HOME/plugins" \
     "$HERMES_HOME/concord" "$HERMES_HOME/.agent-seed.soul.sha256" 2>/dev/null || true

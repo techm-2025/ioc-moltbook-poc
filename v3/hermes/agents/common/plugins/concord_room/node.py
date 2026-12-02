@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -33,6 +34,11 @@ from ioc_concord.guidance import (  # noqa: E402
 )
 from ioc_concord.store import FileStore  # noqa: E402
 
+try:
+    from . import accord  # when loaded as a package (Hermes)
+except ImportError:  # pragma: no cover - flat import in tests
+    import accord  # type: ignore
+
 logger = logging.getLogger("concord_room.node")
 
 MAX_ATTEMPTS = 3          # refusals in a row before the task is left to the timers
@@ -42,7 +48,9 @@ ANSWER_FORMATS = {
         '{"raw_reject": <number 0-100>, "raw_ideal": <number 0-100, above raw_reject>, "candidate": "<your proposal>", '
         '"rationale": "<text>", "raw": <number 0-100, your rating of your own proposal>, "reasoning": "<text>"}'),
     "score": (
-        'ANSWER FORMAT: reply with ONE JSON object and nothing else, with one entry per candidate listed above:\n'
+        'ANSWER FORMAT: rate the DECISION each candidate recommends against YOUR criteria, using the scenario facts; do not '
+        'mark a candidate down because its wording or reasons concern other roles. Reply with ONE JSON object and nothing else, '
+        'with one entry per candidate listed above:\n'
         '{"scores": [{"id": "<candidate id exactly as printed>", "raw": <number 0-100>, "reasoning": "<text>"}]}'),
     "repair": (
         'ANSWER FORMAT: reply with ONE JSON object and nothing else, with exactly these fields:\n'
@@ -87,11 +95,18 @@ class ConcordNode:
         self._briefed: set = set()             # runs whose standing context was already given
         self._ended: set = set()
         self._pending_steps: List[Any] = []
+        self._bg: set = set()                  # background ACCORD answers
         self.reports: Dict[str, dict] = {}     # run_id -> report at the end, for tests and logs
 
     # ------------------------------------------------------------------ input
 
     async def on_message(self, text: str) -> None:
+        req = accord.parse_request(text, self.me)
+        if req is not None:                    # an ACCORD phase request addressed to this agent
+            task = asyncio.create_task(self._answer_accord(*req))
+            self._bg.add(task)
+            task.add_done_callback(self._bg.discard)
+            return
         async with self._lock:
             step = self.agent.receive(text)
             self._inbox.extend(step.accepted)
@@ -117,6 +132,24 @@ class ConcordNode:
                 self._ended.add(run_id)
                 self.reports[run_id] = rep
                 logger.info("%s: run %s over: %s", self.me, run_id[:8], render_end(self.me, rep).splitlines()[0])
+
+    # ------------------------------------------------------------------ ACCORD
+
+    async def _answer_accord(self, req_id: str, request: str) -> None:
+        """Answer one ACCORD phase request: the model writes the JSON, code adds the delivery line and the envelope."""
+        state = re.search(r'state="([^"]+)"', request)
+        chat = "accord-" + (state.group(1) if state else req_id)
+        prompt = accord.build_prompt(self.me, request)
+        for attempt in range(1, self._max_attempts + 1):
+            data = extract_json(await self._ask(prompt, chat))
+            if data is not None:
+                await self._broadcast(accord.wrap_reply(
+                    self.me, req_id, accord.build_reply(request, json.dumps(data, ensure_ascii=False))))
+                return
+            logger.warning("%s: ACCORD %s: no JSON object in the reply (attempt %d/%d)", self.me, req_id, attempt, self._max_attempts)
+            prompt = ("refused: your reply had no JSON object. Nothing was sent.\nNEXT: reply with ONE JSON object in the shape "
+                      "the handler for this request specifies, and nothing else.\n\n" + accord.build_prompt(self.me, request))
+        logger.error("%s: ACCORD %s: gave up; the initiator's timeout will decide", self.me, req_id)
 
     # ------------------------------------------------------------------ loops
 

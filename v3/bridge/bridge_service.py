@@ -17,6 +17,7 @@ from http import HTTPStatus
 
 from summariser_module import summarize_for_moltbook
 from concord_runner import ConcordRunner, HttpBus
+from accord_runner import AccordRunner, render_contract
 
 try:
     # solver.py: LLM decoding of Moltbook's obfuscated math challenges + rule-based cross-check.
@@ -85,6 +86,24 @@ class BridgeConfig:
     concord_budget: int = 5                  # repair rounds before BEST_EFFORT
     concord_timeout_seconds: int = 120       # must exceed the slowest agent turn
     concord_retries: int = 2
+    # ACCORD (optional pre-step): the agents first establish shared intent (roster, problem frame, glossary, acceptance
+    # checks); the locked Intent Contract goes into the CONCORD `context`. Off by default.
+    accord_enabled: bool = False
+    accord_state_path: str = "accord_state.json"
+    accord_reply_timeout_seconds: int = 300
+    accord_key_terms: Tuple[str, ...] = ("out-of-pocket cost", "scholarship renewal", "job placement", "campus life")
+    accord_required_knowledge: Tuple[str, ...] = (
+        "Total yearly out-of-pocket cost of each option after scholarships and aid",
+        "Scholarship renewal conditions and the emergency fund or safety net available",
+        "Internship access and job placement outcomes of each option",
+        "Campus life, community and student wellbeing at each option",
+    )
+    accord_objective_clauses: Tuple[str, ...] = (
+        "The student can afford the chosen option every year without heavy debt",
+        "The chosen option gives realistic internship and job prospects",
+        "The chosen option supports the student's campus life and wellbeing",
+        "Scholarship terms and a safety net protect the student if something goes wrong",
+    )
     concord_x_reject: str = ("the student ends up with heavy debt, no internship or job prospects, no support or community "
                              "on campus, and loses the scholarship or has no safety net when something goes wrong")
     concord_x_ideal: str = ("the student has little or no debt, strong internship and job placement, a supportive campus "
@@ -527,6 +546,10 @@ class MoltbookConcordBridge:
         self.concord = ConcordRunner(
             HttpBus(cfg.bus_url), cfg.agent_handles, me=cfg.concord_sender_id,
             state_path=cfg.concord_state_path, overall_timeout=cfg.negotiation_timeout_seconds)
+        self.accord = (AccordRunner(HttpBus(cfg.bus_url), cfg.agent_handles, state_path=cfg.accord_state_path,
+                                    me=cfg.concord_sender_id, reply_timeout=cfg.accord_reply_timeout_seconds,
+                                    overall_timeout=cfg.negotiation_timeout_seconds)
+                       if cfg.accord_enabled else None)
 
     def ensure_submolt(self) -> Dict[str, Any]:
         data = self.moltbook.ensure_submolt(
@@ -552,14 +575,31 @@ class MoltbookConcordBridge:
         raise ValueError(f"No topic found with id: {post_id}")
 
     def negotiate(self, topic: Dict[str, Any], on_started=None) -> Dict[str, Any]:
-        """Open a CONCORD run for `topic` and block until it ends. Returns the payload the summariser reads;
-        only `status == "session_complete"` (outcome SUCCESS) is published."""
+        """ACCORD (optional) then CONCORD for `topic`; blocks until the run ends. Returns the payload the summariser
+        reads; only `status == "session_complete"` (CONCORD outcome SUCCESS) is published."""
         cfg = self.cfg
-        return self.concord.run(
-            topic, build_concord_context(topic, cfg), cfg.concord_x_reject, cfg.concord_x_ideal,
+        context = build_concord_context(topic, cfg)
+        accord_info: Optional[Dict[str, Any]] = None
+        callback = on_started
+        if self.accord is not None:
+            if on_started:
+                on_started(f"accord-{int(time.time())}")      # kickoff comment goes up before the (long) ACCORD phase
+                callback = None
+            accord_info = self.accord.run(context, cfg.accord_key_terms, cfg.accord_required_knowledge,
+                                          cfg.accord_objective_clauses)
+            if accord_info["status"] != "locked":
+                return {"topic": topic, "protocol": "ACCORD", "status": "accord_failed_no_public_summary",
+                        "plan": None, "messages": [], "expected_agents": list(cfg.agent_handles),
+                        "session": {"state": "ACCORD_FAILED", "reason": accord_info.get("error")}, "context": context}
+            context += "\n\nIntent agreed by the agents before negotiating (ACCORD):\n" + render_contract(accord_info["contract"])
+        payload = self.concord.run(
+            topic, context, cfg.concord_x_reject, cfg.concord_x_ideal,
             params={"satisfaction_threshold": cfg.concord_satisfaction_threshold, "B": cfg.concord_budget,
                     "timeout": cfg.concord_timeout_seconds, "retries": cfg.concord_retries},
-            on_started=on_started)
+            on_started=callback)
+        if accord_info is not None:
+            payload["accord_contract"] = accord_info["contract"]
+        return payload
 
     def process_topic(self, topic: Dict[str, Any]) -> Dict[str, Any]:
         post_id = str(topic["id"])
@@ -896,6 +936,14 @@ def make_config_from_env() -> BridgeConfig:
         concord_budget=int(env_or("CONCORD_BUDGET", defaults.concord_budget)),
         concord_timeout_seconds=int(env_or("CONCORD_TIMEOUT", defaults.concord_timeout_seconds)),
         concord_retries=int(env_or("CONCORD_RETRIES", defaults.concord_retries)),
+        accord_enabled=os.getenv("ACCORD_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
+        accord_state_path=env_or("ACCORD_STATE_PATH", defaults.accord_state_path),
+        accord_reply_timeout_seconds=int(env_or("ACCORD_REPLY_TIMEOUT", defaults.accord_reply_timeout_seconds)),
+        accord_key_terms=tuple(t.strip() for t in os.getenv("ACCORD_KEY_TERMS", "").split(",") if t.strip()) or defaults.accord_key_terms,
+        accord_required_knowledge=tuple(t.strip() for t in os.getenv("ACCORD_REQUIRED_KNOWLEDGE", "").split("|") if t.strip())
+        or defaults.accord_required_knowledge,
+        accord_objective_clauses=tuple(t.strip() for t in os.getenv("ACCORD_OBJECTIVE_CLAUSES", "").split("|") if t.strip())
+        or defaults.accord_objective_clauses,
         concord_x_reject=os.getenv("CONCORD_X_REJECT") or defaults.concord_x_reject,
         concord_x_ideal=os.getenv("CONCORD_X_IDEAL") or defaults.concord_x_ideal,
         state_path=env_or("BRIDGE_STATE_PATH", defaults.state_path),

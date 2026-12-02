@@ -36,6 +36,7 @@
 </header>
 <main>
   <section><h2>Run</h2><div id="meta" class="mut">waiting for a concord-init…</div></section>
+  <section id="accordSec" style="display:none"><h2>ACCORD: shared intent (request / reply per phase)</h2><div id="accord"></div></section>
   <section><h2>Candidates and normalised scores (floor = lowest)</h2><div id="grid" class="mut">—</div></section>
   <section><h2>Message log (as broadcast)</h2><div id="log"></div></section>
 </main>
@@ -56,7 +57,20 @@ function parseDoc(text) {
 const q = (el, sel) => el.querySelector(sel)?.textContent ?? "";
 const run = id => { if (!runs.has(id)) runs.set(id, { id, init:null, anchors:{}, cands:[], raw:{}, result:null, cancel:null, msgs:[] }); return runs.get(id); };
 
+const accordMsgs = [];
+function ingestAccord(m) {
+  const t = m.text.trim(), r = t.match(/^<accord-(request|reply) (?:to|from)="([^"]+)" id="([^"]+)">\n([\s\S]*)\n<\/accord-\1>$/);
+  if (!r) return false;
+  accordMsgs.push({ seq:m.seq, ts:m.ts, kind:r[1], agent:r[2], id:r[3], body:r[4] });
+  return true;
+}
+function renderAccord() {
+  $("accordSec").style.display = accordMsgs.length ? "" : "none";
+  $("accord").innerHTML = accordMsgs.map(a => `<div class="msg"><b>${esc(a.agent)}</b> <span class="pill">${a.kind}</span>
+    <span class="mut">${esc(a.id)} #${a.seq}</span><details><summary>text</summary><pre>${esc(a.body)}</pre></details></div>`).join("");
+}
 function ingest(m) {
+  if (ingestAccord(m)) return;
   const el = parseDoc(m.text);
   if (!el) return;
   let el2 = el;
@@ -90,6 +104,7 @@ function norm(r, agent, cid) {
 }
 
 function render() {
+  renderAccord();
   const sel = $("run"), keep = selected;
   sel.innerHTML = [...runs.keys()].map(id => `<option value="${id}" ${id===keep?"selected":""}>${id.slice(0,8)}</option>`).join("");
   if (!selected && runs.size) selected = [...runs.keys()].pop();

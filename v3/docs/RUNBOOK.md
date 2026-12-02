@@ -37,6 +37,17 @@ scripts/up.sh
 ```
 It builds and starts everything, waits until every health check passes, then prints the report and the links.
 
+### ACCORD (optional pre-step)
+
+`ACCORD_ENABLED=1` makes the bridge first run ACCORD: the agents agree on the intent *before* anyone negotiates. Five request/response
+phases (CONVENE, FRAME x2, GROUND, VERIFY; CLARIFY only when two glossary entries almost match), about 20 extra model calls per topic.
+The bridge drives the upstream merge script (`vendor/accord/accord_initiator.py`, deterministic) over the bus; each agent answers only
+its own requests, and the plugin echoes the `<accord-delivery>` line itself, so the model writes only JSON. The locked Intent Contract
+(problem frame with how many agents stated each atom, glossary, acceptance checks, flagged items) is added to the CONCORD `context`.
+If an agent does not answer within `ACCORD_REPLY_TIMEOUT` (one re-send) or keeps giving an invalid reply, ACCORD fails and **nothing is published**.
+`ACCORD_KEY_TERMS`, `ACCORD_REQUIRED_KNOWLEDGE` and `ACCORD_OBJECTIVE_CLAUSES` describe the topic family (defaults: college choice);
+the agents copy required-knowledge items verbatim into what they `hold`, so word them as things the specialists can actually know.
+
 ### CONCORD run parameters
 
 Set by the bridge when it opens a run and immutable for that run.
@@ -93,6 +104,8 @@ An agent that stays silent past its retries aborts the run (`ABORTED`); nothing 
 ```bash
 python3 hermes/tests/test_concord_node.py          # 4 participants + initiator, scripted models
 python3 bridge/tests/test_concord_runner.py        # the bridge as initiator against 4 participants
+python3 bridge/tests/test_accord_runner.py         # ACCORD (real merge script) and ACCORD -> CONCORD, scripted models
+python3 bus/tests/test_bus_core.py
 python3 bridge/tests/test_publish.py && python3 bridge/tests/test_watch.py && python3 bridge/tests/test_post.py && python3 bridge/tests/test_solver.py
 python3 bridge/tests/concord_smoke_test.py vendor  # raw library check (three outcomes)
 ```
@@ -113,6 +126,8 @@ python3 bridge/tests/concord_smoke_test.py vendor  # raw library check (three ou
 | `up` fails: `CONCORD library not mounted` (agent-seed) | `vendor/ioc_concord` is missing; restore it from git |
 | `up --wait` fails: `stack-health is unhealthy` | `docker compose logs stack-health`: each `[FAIL]` line says what to fix |
 | `concord-room platform not connected` | Plugin did not load: `docker exec hermes_spoke_<agent> grep -i concord /opt/data/logs/agent.log`; check `plugins.enabled: concord_room` in the rendered config and that the bus is healthy |
+| Log: `ACCORD failed: <agent> did not answer the <phase> request` | The agent's model is too slow or its plugin did not load; see its `agent.log`. Raise `ACCORD_REPLY_TIMEOUT`, or set `ACCORD_ENABLED=` to skip ACCORD |
+| Log: `ACCORD failed: ... could not give a valid <phase> reply` | The model keeps answering outside the JSON shape of that phase; the refusal text names the missing keys |
 | Run `ABORTED` with `missing-agent` | An agent did not answer within `(retries+1) x timeout`. Check that agent's log for `answer refused` / `gave up` lines; raise `CONCORD_TIMEOUT` if the model is slow |
 | Agent log: `answer refused (attempt n/3)` | The model's reply was not valid JSON or broke a rule (reasoning too short, a 0-1 number as a raw score, a candidate off the format). The refusal text is sent back to the model; repeated failures mean the model is too weak or `max_tokens` too low (config uses 2500) |
 | Run ends `SUCCESS` with no repair every time | Threshold below what seeds already reach. Raise `CONCORD_THRESHOLD`, and check that the anchors in `CONCORD_X_REJECT/IDEAL` are outcomes, not proposals |

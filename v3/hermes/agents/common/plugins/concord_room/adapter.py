@@ -12,6 +12,7 @@ Config (platforms.concord-room.extra in config.yaml):
     agent:     careermax                 # this agent's CONCORD id ([A-Za-z0-9_-], <= 64)
     store_dir: /opt/data/concord         # node state, so a restart resumes a run
     ask_timeout: 240                     # seconds to wait for one model answer
+    non_json_grace: 8                    # a reply without JSON is handed to the node (to be refused) after this long
 """
 from __future__ import annotations
 
@@ -43,6 +44,7 @@ class ConcordRoomAdapter(BasePlatformAdapter):
         self._me = str(extra.get("agent") or "")
         self._store_dir = str(extra.get("store_dir") or "/opt/data/concord")
         self._ask_timeout = float(extra.get("ask_timeout") or 240)
+        self._grace = float(extra.get("non_json_grace") or 8)   # seconds a non-JSON reply waits for a JSON one
         self._http: Optional[aiohttp.ClientSession] = None
         self._node: Optional[ConcordNode] = None
         self._tasks: list[asyncio.Task] = []
@@ -150,8 +152,15 @@ class ConcordRoomAdapter(BasePlatformAdapter):
                    metadata: Optional[Dict[str, Any]] = None) -> SendResult:
         """Hermes delivers the agent's reply here. Only a reply with a JSON object answers the pending task."""
         fut = self._pending.get(chat_id)
-        if fut is not None and not fut.done() and extract_json(content) is not None:
-            fut.set_result(content)
+        if fut is not None and not fut.done():
+            if extract_json(content) is not None:
+                fut.set_result(content)
+            elif content.strip():
+                # No JSON: usually progress chatter, but also what Hermes returns when the model's stream was cut
+                # (e.g. "runaway repetition loop"). Give a real answer a few seconds to follow, then hand this over
+                # so the node refuses it and re-asks now instead of waiting out `ask_timeout`.
+                asyncio.get_running_loop().call_later(
+                    self._grace, lambda f=fut, c=content: f.done() or f.set_result(c))
         return SendResult(success=True, message_id=str(uuid.uuid4()))
 
     async def get_chat_info(self, chat_id: str) -> Dict[str, Any]:

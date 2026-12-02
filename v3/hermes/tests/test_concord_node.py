@@ -57,6 +57,50 @@ class FakeModel:
         return json.dumps({"candidate": self.repair_text, "rationale": "Repair: " + WHY, "raw": self.repair_raw, "reasoning": WHY})
 
 
+class AccordFakeModel(FakeModel):
+    """FakeModel that also answers ACCORD phase requests with canned, valid JSON (the lens decides what each agent holds)."""
+
+    LENS = {"financeguard": "cost", "careermax": "careers", "studentlife": "campus", "riskanalyst": "risk"}
+
+    def __init__(self, *a, accord_bad_first=0, **kw):
+        super().__init__(*a, **kw)
+        self.accord_prompts = []
+        self.accord_bad_first = accord_bad_first
+
+    @staticmethod
+    def _json_after(label, text):
+        m = re.search(label + r":\s*(\[\]|\[.*?\n\])", text, re.S)
+        return json.loads(m.group(1)) if m else []
+
+    async def __call__(self, prompt, run_id):
+        if "ACCORD receiver handlers" not in prompt:
+            return await super().__call__(prompt, run_id)
+        self.accord_prompts.append(prompt)
+        if self.accord_bad_first > 0:
+            self.accord_bad_first -= 1
+            return "I would be glad to help, but here is prose instead."
+        req = prompt.split("=== Request ===", 1)[1]
+        me, lens = self.name, self.LENS[self.name]
+        if "CONVENE_REQUEST" in req:
+            out = {"agent": me, "roles": [lens + " specialist"], "capabilities": ["assess " + lens], "access_scopes": [lens + " data"],
+                   "holdings_summary": "knows about " + lens}
+        elif "FRAME_REQUEST" in req:
+            out = {"agent": me, "atoms": [{"text": "Choose between NYU and Arizona State University", "type": "objective"},
+                                          {"text": f"Judge the options on {lens} only", "type": "constraint"}]}
+        elif "GROUND_REQUEST" in req:
+            terms = self._json_after("KEY_TERMS", req)
+            out = {"agent": me, "units": {t: "US dollars per year" for t in terms}}
+        elif "CLARIFY_REQUEST" in req:
+            out = {"agent": me, "term": "term", "extended_definition": "a fuller definition", "distinguishing_context": "used in " + lens}
+        else:  # VERIFY_REQUEST
+            required = self._json_after("REQUIRED_KNOWLEDGE", req)
+            clauses = self._json_after("OBJECTIVE_CLAUSES", req)
+            idx = list(self.LENS).index(me)
+            holds = required[idx:idx + 1]
+            out = {"agent": me, "holds": holds, "checks": [{"criterion": f"{lens} evidence is stated for both options", "covers": clauses[idx:idx + 1]}]}
+        return json.dumps(out)
+
+
 class Net:
     """In-memory broadcast: every message reaches every other node, in order."""
 

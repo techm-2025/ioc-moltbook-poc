@@ -187,3 +187,32 @@ JSON replies worked without a refusal being needed. Still not run live: the brid
 `scripts/healthcheck.sh`, `scripts/apply_agents.sh`.
 Observed: repairs that re-propose a rejected candidate waste budget; consider telling the bottleneck so in the repair prompt
 (the library's guidance already says a reworded copy of a scored candidate is not new).
+
+### Live run with ACCORD (2026-12-02)
+
+`scripts/dry_run_concord.py --accord`, same four agents and topic, no Moltbook. ACCORD: 24 requests and 24 replies (convene, frame x2,
+ground, clarify, verify), every reply accepted by the vendored merge script on the first attempt (delivery-line echo done by code),
+contract `INTENT-LOCKED`: 17 frame atoms, 4 glossary terms, 4 acceptance checks. Flags raised by ACCORD itself: *fragile_frame: all 17
+atoms are unverified singletons* (the agents' differently worded atoms never matched under `ACCORD_EMBEDDING=off`, difflib similarity) and
+two ambiguous glossary terms (campus life, out-of-pocket cost). CONCORD then ended `SUCCESS` after 3 repair rounds, 388 s in total
+(all ACCORD + CONCORD), winner `r3-riskanalyst` (ASU, contingent on a remote internship and a funded contingency for losing the scholarship);
+lowest normalised score 0.73 (careermax).
+Problems seen: (1) RiskAnalyst's model (`gemini-2.5-flash`) hit a "runaway repetition loop" for ~2 min on its first CONCORD answer, which
+exceeded the 120 s CONCORD timeout: peers asked for it again (`concord-error` / `concord-resend`, the protocol's own recovery) and the run
+recovered; the adapter now hands a non-JSON reply to the node after 8 s (`non_json_grace`) instead of waiting out `ask_timeout`.
+(2) FinanceGuard's seed said ASU costs "$15,000 out-of-pocket ($40,000 all-in minus a $25,000 scholarship)": the scenario's $40k was
+already net of the scholarship, so a model misreading entered the shared debate (ratings of others then repeated it). ACCORD did not catch it:
+its contract carries no numbers. Phrase scenario figures unambiguously, or add a required-knowledge item for them.
+
+### Through the real bridge, `process <post_id> --no-publish` (2026-12-02), topic "Purdue in-state vs UCLA scholarship"
+
+Three runs, nothing posted (only Moltbook reads), ACCORD on:
+1. Topic text as posted (no figures): `BEST_EFFORT`. CareerMax rated everything 0 ("critical data ... missing") for 5 rounds; ACCORD had flagged
+   every frame atom as a singleton. CONCORD cannot converge when an agent has no facts to rate on: give the bridge figures (`SCENARIO_FACTS`).
+2. With labelled TEST facts: `BEST_EFFORT` again, a different cause: CareerMax gave every candidate except its own the floor rating because
+   their wording did not mention careers (even candidates recommending Purdue, which it preferred itself). Fix: all four SOUL.md files and the
+   score prompt now say to rate the DECISION a candidate recommends against your criteria, not whether the text mentions your lens.
+3. Same facts, after the fix: `SUCCESS` on the seeds (0 repair rounds), all four agents at >= 0.83; ACCORD locked (17 frame atoms, 4 glossary
+   terms, 4 checks, 4 `ambiguous_term` flags); the bridge's summariser produced the root comment and the four per-agent replies
+   (status `rerun_complete_not_published`; `scripts/show_state.py` prints them). The test figures are invented, so none of this should be published.
+Earlier statement corrected: AgentBridge is not "IOC-preferred" (see the correction in the migration plan).
