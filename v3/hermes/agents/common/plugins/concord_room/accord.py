@@ -69,6 +69,16 @@ def _handlers() -> str:
     raise FileNotFoundError("accord-receiver.SKILL.md not found (vendor/accord)")
 
 
+FRAME_NOTE = (
+    "\n\n=== Frame guidance (this deployment) ===\n"
+    "The frame is the shared statement of the TASK: what is asked, the options, the fixed figures and the constraints. Your own "
+    "priorities and what you would recommend belong to your role, not to the frame, so leave them out. Copy every figure and name "
+    "exactly as the task states it, and do not compute new figures. List the options and figures YOUR role relies on, even if "
+    "another point in CURRENT_FRAME already says the same: when it does, reuse its wording word for word instead of rewording "
+    "it (agreement between agents is what makes a point trustworthy). Add a separate point only for something only your role "
+    "can know.\n")
+
+
 def build_prompt(me: str, request: str) -> str:
     """What the model reads for one request: the handlers, the request, and the one thing it must return."""
     body = _DELIVERY.sub("", request).strip()
@@ -78,7 +88,7 @@ def build_prompt(me: str, request: str) -> str:
         "changes: the `<accord-delivery>` line is added to your reply by the system, so do NOT write it; and reply with ONE "
         "JSON object and nothing else.\n\n"
         "=== ACCORD receiver handlers ===\n" + _handlers() + "\n=== end of handlers ===\n\n"
-        "=== Request ===\n" + body)
+        + (FRAME_NOTE if "FRAME_REQUEST" in body else "") + "=== Request ===\n" + body)
 
 
 def build_reply(request: str, model_json: str) -> str:

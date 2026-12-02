@@ -48,6 +48,12 @@ If an agent does not answer within `ACCORD_REPLY_TIMEOUT` (one re-send) or keeps
 `ACCORD_KEY_TERMS`, `ACCORD_REQUIRED_KNOWLEDGE` and `ACCORD_OBJECTIVE_CLAUSES` describe the topic family (defaults: college choice);
 the agents copy required-knowledge items verbatim into what they `hold`, so word them as things the specialists can actually know.
 
+**Comparing task points by meaning (optional).** `ACCORD_EMBEDDING=litellm` makes ACCORD decide whether two points or definitions say the same thing with
+the proxy's embedding model (`ACCORD_EMBEDDING_MODEL`, default `azure/text-embedding-3-small`) instead of plain text matching, so the same fact in different words
+merges. `ACCORD_SIM_MERGE` / `ACCORD_SIM_CLARIFY` (0.70 / 0.65) set the glossary thresholds for it. The bridge's `LITELLM_API_KEY` must be allowed to use that model;
+if the call is refused, the bridge logs one `[ACCORD] accord_embed: embeddings unavailable` line per step and ACCORD continues on text matching. Note that Docker Compose
+prefers a `LITELLM_API_KEY` exported in your shell over the one in `.env`, so an exported key without embedding access causes exactly that warning.
+
 ### CONCORD run parameters
 
 Set by the bridge when it opens a run and immutable for that run.

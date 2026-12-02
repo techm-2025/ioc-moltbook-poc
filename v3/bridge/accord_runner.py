@@ -98,8 +98,13 @@ class AccordRunner:
     def _cli(self, *args: str) -> Dict[str, Any]:
         env = dict(os.environ, ACCORD_EMBEDDING=os.environ.get("ACCORD_EMBEDDING", "off"))
         os.makedirs(os.path.dirname(self.state_path) or ".", exist_ok=True)
-        proc = subprocess.run([self.python, self.script, "--state", self.state_path, *args], capture_output=True, text=True,
-                              env=env, timeout=120)
+        cmd = [self.python, self.script, "--state", self.state_path, *args]
+        if env["ACCORD_EMBEDDING"].lower() == "litellm":          # same script, similarity from the proxy's embedding model
+            cmd = [self.python, os.path.join(os.path.dirname(os.path.abspath(__file__)), "accord_embed.py"), *cmd[1:]]
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120)
+        for line in (proc.stderr or "").splitlines():
+            if line.startswith("accord_embed:"):                   # the embedding endpoint failed and text matching was used
+                print(f"[ACCORD] {line}", flush=True)
         try:
             out = json.loads(proc.stdout)
         except json.JSONDecodeError:
@@ -122,6 +127,9 @@ class AccordRunner:
         spec = importlib.util.spec_from_file_location("accord_initiator_vendored", self.script)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
+        if os.environ.get("ACCORD_EMBEDDING", "off").lower() == "litellm":      # same similarity as the subprocess calls
+            import accord_embed
+            accord_embed.install(mod)
         with mod.locked_state(Path(self.state_path)) as st:
             left = sorted({str(c.get("term")) for c in st.get("clarify_terms") or []})
             st["clarify_terms"] = []

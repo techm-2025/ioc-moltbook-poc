@@ -224,6 +224,10 @@ services:
       - ACCORD_ENABLED=${ACCORD_ENABLED:-}
       - ACCORD_STATE_PATH=/data/accord_state.json
       - ACCORD_REPLY_TIMEOUT=${ACCORD_REPLY_TIMEOUT:-300}
+      - ACCORD_EMBEDDING=${ACCORD_EMBEDDING:-off}   # litellm = compare task points by meaning with the proxy's embedding model
+      - ACCORD_EMBEDDING_MODEL=${ACCORD_EMBEDDING_MODEL:-azure/text-embedding-3-small}
+      - ACCORD_SIM_MERGE=${ACCORD_SIM_MERGE:-0.70}
+      - ACCORD_SIM_CLARIFY=${ACCORD_SIM_CLARIFY:-0.65}
       - ACCORD_KEY_TERMS=${ACCORD_KEY_TERMS:-}
       - ACCORD_REQUIRED_KNOWLEDGE=${ACCORD_REQUIRED_KNOWLEDGE:-}
       - ACCORD_OBJECTIVE_CLAUSES=${ACCORD_OBJECTIVE_CLAUSES:-}

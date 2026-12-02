@@ -216,5 +216,13 @@ class ConcordNodeTests(unittest.TestCase):
             self.assertEqual(len(with_heading), 1, m.name)
 
 
+class AccordPromptTests(unittest.TestCase):
+    def test_frame_guidance_only_on_frame_requests(self):
+        import accord
+        os.environ.setdefault("ACCORD_VENDOR_DIR", os.path.join(V3, "vendor", "accord"))
+        self.assertIn("Frame guidance", accord.build_prompt("a", "FRAME_REQUEST\nTASK: x"))
+        self.assertNotIn("Frame guidance", accord.build_prompt("a", "VERIFY_REQUEST\nTASK: x"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
