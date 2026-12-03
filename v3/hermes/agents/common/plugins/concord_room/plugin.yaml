@@ -1,0 +1,11 @@
+# Hermes platform plugin: a CONCORD participant.
+#
+# Staged into $HERMES_HOME/plugins/concord_room/ by hermes/agent-seed.sh on every boot; Hermes loads it
+# when `plugins.enabled` lists concord_room in config.yaml. Registers the `concord-room` platform: the
+# agent listens to the CONCORD bus, runs the protocol node (ioc_concord) and asks Hermes only for content.
+name: concord_room
+version: 0.1.0
+description: >-
+  CONCORD participant. Reads the broadcast bus, runs the ioc_concord node, and has the Hermes agent write
+  anchors, seeds, ratings and repairs. Registers the ``concord-room`` platform adapter.
+kind: platform

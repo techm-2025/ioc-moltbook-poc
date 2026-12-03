@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sample: negotiation as a chat</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --fog:#EDF0F3; --paper:#fff; --ink:#1C2733; --soft:#55616F; --faint:#8793A1; --rule:#D8DEE5; --good:#1B7F5C; --warn:#A8620A; --bad:#B3402F; --focus:#2F5BD3; --accord:#3E5C9A; --concord:#7A4E8C;
+    --fg:#1F7A6D; --cm:#4A5DB8; --sl:#B26A00; --ra:#8A3A68;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif; --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  * { box-sizing:border-box; } html { background:var(--fog); }
+  body { margin:0; font:15px/1.5 var(--sans); color:var(--ink); font-variant-numeric:tabular-nums; }
+  button, select, input { font:inherit; } :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+
+  /* sample-only toolbar */
+  .toolbar { background:#1C2733; color:#fff; padding:8px 16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:13px; }
+  .toolbar b { margin-right:6px; } .toolbar button { background:transparent; color:#fff; border:1px solid #55616F; border-radius:99px; padding:5px 12px; cursor:pointer; }
+  .toolbar button[aria-pressed="true"] { background:#fff; color:#1C2733; border-color:#fff; }
+  .toolbar small { color:#AAB4C0; margin-left:auto; }
+
+  .app { max-width:1180px; margin:0 auto; padding:0 16px; }
+  header.top { display:flex; align-items:center; gap:12px; padding:14px 0 8px; flex-wrap:wrap; }
+  header.top h1 { font:600 15px var(--sans); margin:0; } .sel { background:var(--paper); border:1px solid var(--rule); border-radius:6px; padding:5px 10px; color:var(--soft); font-size:13px; }
+  .live { margin-left:auto; display:inline-flex; gap:6px; align-items:center; color:var(--soft); font-size:13px; } .live i { width:8px; height:8px; border-radius:50%; background:var(--good); }
+
+  /* pinned progress */
+  .progress { position:sticky; top:0; z-index:20; background:var(--fog); padding:8px 0 10px; border-bottom:1px solid var(--rule); display:flex; gap:22px; flex-wrap:wrap; }
+  .prot { display:flex; align-items:center; gap:10px; font-size:13px; color:var(--soft); }
+  .prot .nm { font-weight:600; } .prot.accord .nm { color:var(--accord); } .prot.concord .nm { color:var(--concord); }
+  .steps { display:flex; gap:4px; } .steps span { height:8px; width:34px; border-radius:4px; background:var(--rule); } .steps span.done { background:var(--c); } .steps span.now { background:var(--warn); }
+  .accord { --c:var(--accord); } .concord { --c:var(--concord); }
+
+  .layout { display:grid; grid-template-columns:150px minmax(0,1fr) 270px; gap:22px; margin-top:16px; align-items:start; }
+  body.B .layout, body.C .layout { grid-template-columns:minmax(0,760px); justify-content:center; }
+  body.B .rail, body.B .board, body.C .rail, body.C .board { display:none; }
+  body:not(.C) .scrub { display:none; }
+  @media (max-width:980px) { .layout { grid-template-columns:minmax(0,1fr); } .rail, .board { display:none; } }
+
+  .rail { position:sticky; top:62px; font-size:13.5px; } .rail h4, .board h4 { margin:0 0 8px; font:600 12.5px var(--sans); color:var(--faint); }
+  .rail a { display:flex; gap:8px; align-items:center; padding:5px 0; color:var(--soft); text-decoration:none; } .rail a i { width:10px; height:10px; border-radius:50%; border:2px solid var(--rule); flex:none; }
+  .rail a.done i { background:var(--c); border-color:var(--c); } .rail a.now i { border-color:var(--warn); } .rail a.now { color:var(--ink); font-weight:600; } .rail .gap { height:14px; }
+
+  .board { position:sticky; top:62px; background:var(--paper); border:1px solid var(--rule); border-radius:12px; padding:14px 14px 12px; font-size:13px; }
+  .board table { border-collapse:separate; border-spacing:3px; width:100%; } .board th { font:600 11.5px var(--sans); color:var(--faint); text-align:center; } .board td.o { font:12px ui-monospace,Menlo,monospace; color:var(--soft); }
+  .board td i { display:block; height:22px; border-radius:4px; text-align:center; font:600 11.5px/22px var(--sans); color:#16322A; }
+  .board .kv { display:flex; justify-content:space-between; padding:6px 0; border-top:1px solid var(--rule); margin-top:8px; } .board .kv b { font-weight:600; }
+
+  /* chat */
+  .chat { display:flex; flex-direction:column; gap:12px; padding-bottom:90px; min-width:0; }
+  .divider { display:flex; align-items:center; gap:12px; margin:26px 0 4px; font-size:13.5px; color:var(--soft); scroll-margin-top:70px; }
+  .divider::before, .divider::after { content:""; flex:1; height:1px; background:var(--rule); }
+  .divider b { color:var(--c); font-weight:600; } .divider span { color:var(--faint); }
+  .mod { align-self:center; max-width:560px; text-align:center; color:var(--soft); font-size:14px; background:transparent; }
+  .mod q { quotes:none; } .mod .tag { display:inline-block; font-size:12px; background:var(--paper); border:1px solid var(--rule); border-radius:99px; padding:1px 9px; margin-right:6px; color:var(--faint); }
+  .msg { display:grid; grid-template-columns:36px minmax(0,1fr); gap:10px; max-width:690px; }
+  .av { width:36px; height:36px; border-radius:50%; display:grid; place-items:center; color:#fff; font:600 13px var(--sans); margin-top:2px; }
+  .bubble { background:var(--paper); border:1px solid var(--rule); border-radius:4px 14px 14px 14px; padding:10px 14px 11px; }
+  .bubble .who { display:flex; gap:10px; align-items:baseline; font-weight:600; font-size:14px; } .bubble .who small { color:var(--faint); font-weight:400; }
+  .bubble p { margin:4px 0 0; } .bubble ul { margin:4px 0 0; padding-left:18px; } .bubble li { margin:2px 0; }
+  .bubble .quote { font:400 17px/1.4 var(--serif); margin:6px 0 2px; }
+  .bubble details { margin-top:6px; } .bubble summary { cursor:pointer; color:var(--soft); font-size:13px; } .bubble details p { color:var(--soft); font-size:13.5px; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 2px; } .chip { font-size:12.5px; padding:3px 9px; border-radius:99px; background:var(--fog); color:var(--soft); } .chip b { color:var(--ink); }
+  .chip.good { background:#DDF1E8; color:#0E5C40; } .chip.bad { background:#F7DCD7; color:#8A2E20; } .chip.warn { background:#FBE9CC; color:#7A4506; }
+  .typing { display:inline-flex; gap:4px; padding:4px 0; } .typing i { width:7px; height:7px; border-radius:50%; background:var(--faint); }
+  @media (prefers-reduced-motion:no-preference) { .typing i { animation:blink 1.2s infinite; } .typing i:nth-child(2) { animation-delay:.18s; } .typing i:nth-child(3) { animation-delay:.36s; } }
+  @keyframes blink { 0%,60%,100% { opacity:.25; } 30% { opacity:1; } }
+  .recap { align-self:stretch; max-width:690px; margin-left:46px; border-left:3px solid var(--c); background:var(--paper); border-radius:0 10px 10px 0; padding:9px 14px; font-size:14px; }
+  .recap b { color:var(--ink); } .recap span { color:var(--soft); }
+  .verdict { max-width:690px; margin-left:46px; background:var(--paper); border:1px solid var(--rule); border-left:6px solid var(--good); border-radius:12px; padding:20px 24px; }
+  .verdict .st { display:inline-block; background:#DDF1E8; color:#0E5C40; font:600 13px var(--sans); border-radius:99px; padding:4px 10px; } .verdict .big { font:400 24px/1.3 var(--serif); margin:10px 0 6px; } .verdict p { color:var(--soft); margin:0 0 12px; }
+  .vgrid { display:grid; grid-template-columns:repeat(4,1fr); gap:10px 16px; border-top:1px solid var(--rule); padding-top:12px; } .vgrid div b { display:block; font:600 20px var(--sans); } .vgrid span { font-size:13px; display:flex; gap:6px; align-items:center; }
+  .vgrid .dot { width:9px; height:9px; border-radius:50%; } @media (max-width:560px) { .vgrid { grid-template-columns:repeat(2,1fr); } }
+
+  .scrub { position:fixed; left:0; right:0; bottom:0; background:var(--paper); border-top:1px solid var(--rule); padding:10px 16px; z-index:30; }
+  .scrub .in { max-width:760px; margin:0 auto; display:flex; align-items:center; gap:14px; } .scrub button { width:36px; height:36px; border-radius:50%; border:1px solid var(--rule); background:var(--fog); cursor:pointer; }
+  .scrub input { flex:1; accent-color:var(--concord); } .scrub .t { font-size:13px; color:var(--soft); min-width:92px; text-align:right; }
+  .scrub .marks { max-width:760px; margin:2px auto 0; padding-left:50px; display:flex; font-size:12px; color:var(--faint); } .scrub .marks span:first-child { color:var(--accord); } .scrub .marks span:last-child { margin-left:auto; color:var(--concord); }
+  [data-t].hidden { display:none !important; }
+</style>
+</head>
+<body class="A">
+<div class="toolbar"><b>Samples</b>
+  <button type="button" aria-pressed="true" data-v="A">A. Chat + live scoreboard</button>
+  <button type="button" aria-pressed="false" data-v="B">B. Chat + phase bar</button>
+  <button type="button" aria-pressed="false" data-v="C">C. Chat + replay</button>
+  <small>Sample content from the real Purdue test run (hypothetical figures). Nothing here is live.</small></div>
+
+<div class="app">
+  <header class="top"><h1>Panel negotiation</h1><span class="sel">01:05 AM: [TEST] Purdue in-state vs UCLA scholarship ▾</span><span class="live"><i></i>live</span></header>
+  <div class="progress"><div class="prot accord"><span class="nm">ACCORD</span><div class="steps"><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span></div><span>locked in 39 s</span></div>
+    <div class="prot concord"><span class="nm">CONCORD</span><div class="steps"><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span></div><span>agreed in 23 s</span></div></div>
+
+  <div class="layout">
+    <nav class="rail" aria-label="Phases"><h4>ACCORD</h4>
+      <a class="accord done" href="#a1"><i></i>CONVENE</a><a class="accord done" href="#a2"><i></i>FRAME</a><a class="accord done" href="#a3"><i></i>GROUND</a><a class="accord done" href="#a4"><i></i>VERIFY</a><a class="accord done" href="#a5"><i></i>LOCK</a>
+      <div class="gap"></div><h4>CONCORD</h4>
+      <a class="concord done" href="#c1"><i></i>INITIALIZE</a><a class="concord done" href="#c2"><i></i>SCORE</a><a class="concord done" href="#c3"><i></i>REPAIR</a><a class="concord done" href="#c4"><i></i>STOP</a></nav>
+
+    <main class="chat" id="chat">
+      <div class="mod" data-t="0"><span class="tag">Moderator</span>Question: <q>Purdue in-state vs UCLA with a $20,000 scholarship?</q></div>
+
+      <div class="divider accord" id="a1" data-t="1"><b>ACCORD</b> step 1 of 5 · CONVENE <span>5 s</span></div>
+      <div class="mod" data-t="1"><span class="tag">Moderator</span>Before deciding, say who you are and what you can check.</div>
+      <div class="msg" data-t="3"><div class="av" style="background:var(--fg)">FG</div><div class="bubble"><div class="who">FinanceGuard <small>+3 s</small></div><p>Affordability analyst. I can check yearly cost, debt and out-of-pocket spending.</p></div></div>
+      <div class="msg" data-t="4"><div class="av" style="background:var(--cm)">CM</div><div class="bubble"><div class="who">CareerMax <small>+4 s</small></div><p>Career analyst. I can check placement, internships and alumni access.</p></div></div>
+      <div class="msg" data-t="5"><div class="av" style="background:var(--ra)">RA</div><div class="bubble"><div class="who">RiskAnalyst <small>+5 s</small></div><p>Downside analyst. I can check scholarship renewal terms and safety nets.</p></div></div>
+
+      <div class="divider accord" id="a2" data-t="6"><b>ACCORD</b> step 2 of 5 · FRAME <span>16 s</span></div>
+      <div class="mod" data-t="6"><span class="tag">Moderator</span>Restate the task in your own words.</div>
+      <div class="msg" data-t="12"><div class="av" style="background:var(--sl)">SL</div><div class="bubble"><div class="who">StudentLife <small>+6 s</small></div><ul><li>Pick the option that supports daily life and wellbeing</li><li>Scholarship pressure can hurt wellbeing</li></ul></div></div>
+      <div class="msg" data-t="14"><div class="av" style="background:var(--fg)">FG</div><div class="bubble"><div class="who">FinanceGuard <small>+8 s</small></div><ul><li>Minimise yearly cost and debt</li><li>Compare $28,000 against $48,000 after the scholarship</li></ul></div></div>
+      <div class="recap accord" data-t="22"><b>12 task points</b> <span>stated; none yet by more than one agent</span></div>
+
+      <div class="divider accord" id="a3" data-t="23"><b>ACCORD</b> step 3 of 5 · GROUND <span>8 s</span></div>
+      <div class="mod" data-t="23"><span class="tag">Moderator</span>Define these terms as you use them: out-of-pocket cost, scholarship renewal, job placement, campus life.</div>
+      <div class="msg" data-t="27"><div class="av" style="background:var(--ra)">RA</div><div class="bubble"><div class="who">RiskAnalyst <small>+4 s</small></div><ul><li><b>scholarship renewal</b>: conditions and the likelihood of keeping aid each year</li><li><b>out-of-pocket cost</b>: not applicable</li></ul></div></div>
+      <div class="msg" data-t="29"><div class="av" style="background:var(--cm)">CM</div><div class="bubble"><div class="who">CareerMax <small>+6 s</small></div><ul><li><b>job placement</b>: percentage, 0 to 100</li><li><b>scholarship renewal</b>: renewable or not, plus conditions</li></ul></div></div>
+      <div class="recap accord" data-t="31"><b>4 of 4 terms</b> <span>were defined differently; the contract keeps them flagged</span></div>
+
+      <div class="divider accord" id="a4" data-t="32"><b>ACCORD</b> step 4 of 5 · VERIFY <span>6 s</span></div>
+      <div class="msg" data-t="36"><div class="av" style="background:var(--cm)">CM</div><div class="bubble"><div class="who">CareerMax <small>+4 s</small></div><p>I hold the internship and placement knowledge. My check:</p><div class="chips"><span class="chip">Option presents employment and internship data</span></div></div></div>
+      <div class="divider accord" id="a5" data-t="39"><b>ACCORD</b> step 5 of 5 · LOCK <span>done</span></div>
+      <div class="recap accord" data-t="39"><b>Intent locked.</b> <span>12 task points · 4 terms · 4 checks. Left open: every point was stated by one agent only.</span></div>
+
+      <div class="divider concord" id="c1" data-t="41"><b>CONCORD</b> step 1 of 4 · INITIALIZE + PROPOSE <span>11 s</span></div>
+      <div class="mod" data-t="41"><span class="tag">Moderator</span>Each of you: propose the option that suits your role, and rate it.</div>
+      <div class="msg" data-t="46"><div class="av" style="background:var(--fg)">FG</div><div class="bubble"><div class="who">FinanceGuard <small>+5 s</small></div><p class="quote">“Purdue, for its lower annual cost and stable financial commitment.”</p><div class="chips"><span class="chip good">own score <b>0.94</b></span></div><details><summary>Reasoning</summary><p>$28,000 a year against $48,000 after the scholarship, with no renewal condition to lose.</p></details></div></div>
+      <div class="msg" data-t="48"><div class="av" style="background:var(--cm)">CM</div><div class="bubble"><div class="who">CareerMax <small>+7 s</small></div><p class="quote">“Purdue, for its 90 percent placement and strong engineering internships.”</p><div class="chips"><span class="chip good">own score <b>0.94</b></span></div></div></div>
+      <div class="msg" data-t="50"><div class="av" style="background:var(--sl)">SL</div><div class="bubble"><div class="who">StudentLife <small>+9 s</small></div><p class="quote">“Purdue, for its strong community and stable environment.”</p><div class="chips"><span class="chip good">own score <b>0.94</b></span></div></div></div>
+      <div class="msg" data-t="52"><div class="av" style="background:var(--ra)">RA</div><div class="bubble"><div class="who">RiskAnalyst <small>+11 s</small></div><p class="quote">“Purdue, for its financial stability and no renewal risk.”</p><div class="chips"><span class="chip good">own score <b>0.94</b></span></div></div></div>
+
+      <div class="divider concord" id="c2" data-t="53"><b>CONCORD</b> step 2 of 4 · SCORE <span>12 s</span></div>
+      <div class="mod" data-t="53"><span class="tag">Moderator</span>Rate each other's options from your own role.</div>
+      <div class="msg" data-t="58"><div class="av" style="background:var(--fg)">FG</div><div class="bubble"><div class="who">FinanceGuard <small>+5 s</small></div><div class="chips"><span class="chip good">CareerMax <b>0.94</b></span><span class="chip good">StudentLife <b>0.88</b></span><span class="chip good">RiskAnalyst <b>0.94</b></span></div><details><summary>Why</summary><p>Every option picks Purdue, so debt and yearly cost are the same for all three.</p></details></div></div>
+      <div class="msg" data-t="59" data-until="64"><div class="av" style="background:var(--ra)">RA</div><div class="bubble"><div class="who">RiskAnalyst</div><div class="typing" aria-label="RiskAnalyst is typing"><i></i><i></i><i></i></div></div></div>
+      <div class="msg" data-t="64"><div class="av" style="background:var(--ra)">RA</div><div class="bubble"><div class="who">RiskAnalyst <small>+11 s</small></div><div class="chips"><span class="chip good">FinanceGuard <b>0.94</b></span><span class="chip good">CareerMax <b>0.94</b></span><span class="chip good">StudentLife <b>0.94</b></span></div><details><summary>Why</summary><p>All three recommend Purdue, which has no renewal risk and the lowest fixed cost.</p></details></div></div>
+      <div class="recap concord" data-t="65"><b>12 of 12 ratings in.</b> <span>Lowest score 0.88; the bar is 0.60.</span></div>
+
+      <div class="divider concord" id="c3" data-t="66"><b>CONCORD</b> step 3 of 4 · SELECT + REPAIR <span>none needed</span></div>
+      <div class="mod" data-t="66"><span class="tag">Moderator</span>Nobody is below the bar, so no repair round is needed.</div>
+
+      <div class="divider concord" id="c4" data-t="68"><b>CONCORD</b> step 4 of 4 · STOP <span>62 s in total</span></div>
+      <div class="verdict" data-t="70"><span class="st">Agreed</span><div class="big">Purdue, for its strong student community and stable environment.</div><p>All four agents rate it at 0.94 or higher; the bar was 0.60.</p>
+        <div class="vgrid"><div><b>0.94</b><span><i class="dot" style="background:var(--fg)"></i>FinanceGuard</span></div><div><b>0.94</b><span><i class="dot" style="background:var(--cm)"></i>CareerMax</span></div><div><b>0.94</b><span><i class="dot" style="background:var(--sl)"></i>StudentLife</span></div><div><b>0.94</b><span><i class="dot" style="background:var(--ra)"></i>RiskAnalyst</span></div></div></div>
+    </main>
+
+    <aside class="board" aria-label="Live scoreboard"><h4>Scoreboard</h4>
+      <table><thead><tr><th></th><th>FG</th><th>CM</th><th>SL</th><th>RA</th></tr></thead><tbody>
+        <tr><td class="o">seed-fg</td><td><i style="background:#9AD9BC">0.94</i></td><td><i style="background:#9AD9BC">0.94</i></td><td><i style="background:#B9E5CF">0.88</i></td><td><i style="background:#9AD9BC">0.94</i></td></tr>
+        <tr><td class="o">seed-cm</td><td><i style="background:#9AD9BC">0.94</i></td><td><i style="background:#9AD9BC">0.94</i></td><td><i style="background:#B9E5CF">0.88</i></td><td><i style="background:#9AD9BC">0.94</i></td></tr>
+        <tr><td class="o">seed-sl</td><td><i style="background:#9AD9BC">0.94</i></td><td><i style="background:#9AD9BC">0.94</i></td><td><i style="background:#9AD9BC">0.94</i></td><td><i style="background:#9AD9BC">0.94</i></td></tr>
+        <tr><td class="o">seed-ra</td><td><i style="background:#9AD9BC">0.94</i></td><td><i style="background:#9AD9BC">0.94</i></td><td><i style="background:#B9E5CF">0.88</i></td><td><i style="background:#9AD9BC">0.94</i></td></tr></tbody></table>
+      <div class="kv"><span>Bar</span><b>0.60</b></div><div class="kv"><span>Lowest</span><b>0.88</b></div><div class="kv"><span>Repair rounds</span><b>0 of 5</b></div><div class="kv"><span>Time</span><b>62 s</b></div></aside>
+  </div>
+</div>
+
+<div class="scrub" aria-label="Replay"><div class="in"><button type="button" id="play" aria-label="Play">▶</button><input id="range" type="range" min="0" max="70" value="70" aria-label="Replay position"><span class="t" id="tt">1:10 / 1:10</span></div>
+  <div class="marks"><span>ACCORD</span><span>CONCORD</span></div></div>
+
+<script>
+const body = document.body, items = [...document.querySelectorAll("[data-t]")], range = document.getElementById("range"), tt = document.getElementById("tt");
+document.querySelectorAll(".toolbar button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".toolbar button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  body.className = b.dataset.v; show(b.dataset.v === "C" ? +range.value : 999);
+}));
+const fmt = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+function show(t) { items.forEach(el => el.classList.toggle("hidden", +el.dataset.t > t || (el.dataset.until && t >= +el.dataset.until))); tt.textContent = fmt(Math.min(t, 70)) + " / 1:10"; }
+range.addEventListener("input", () => show(+range.value));
+let timer = null; document.getElementById("play").addEventListener("click", e => {
+  if (timer) { clearInterval(timer); timer = null; e.target.textContent = "▶"; return; }
+  if (+range.value >= 70) range.value = 0; e.target.textContent = "❚❚";
+  timer = setInterval(() => { range.value = +range.value + 1; show(+range.value); window.scrollTo(0, document.body.scrollHeight); if (+range.value >= 70) { clearInterval(timer); timer = null; e.target.textContent = "▶"; } }, 450);
+});
+</script>
+</body>
+</html>

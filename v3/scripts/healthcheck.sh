@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Health check for the whole stack: containers, the CONCORD bus, the 4 Hermes agents (gateway,
+# concord-room platform, dashboard login), the LLM proxy and the 5 Moltbook API keys. Ends with the list of
+# UIs / dashboards / APIs you can open.
+#
+# On the host:
+#   scripts/healthcheck.sh             # check once
+#   scripts/healthcheck.sh --wait      # retry until everything passes (default timeout 180 s)
+#   scripts/healthcheck.sh --wait 300  # custom timeout in seconds
+#
+# Inside Docker (the `stack-health` service in docker-compose.yml runs this automatically):
+#   healthcheck.sh --watch             # re-check every HC_INTERVAL s (default 60), print the report
+#                                      # whenever the result changes, and mark the container healthy
+#                                      # (/tmp/stack-healthy) while everything passes.
+#   `docker compose up -d --wait` therefore returns only once the whole stack is verified.
+#
+# Exit code 0 = all checks passed, 1 = at least one failed. Host mode needs bash, curl and docker
+# (Linux, macOS, WSL or Git Bash). Secrets are never printed.
+set -uo pipefail
+
+MODE=once; TIMEOUT=180
+case "${1:-}" in
+  --wait)  MODE=wait;  [ -n "${2:-}" ] && TIMEOUT="$2" ;;
+  --watch) MODE=watch ;;
+  "") ;;
+  *) echo "usage: $0 [--wait [seconds] | --watch]" >&2; exit 2 ;;
+esac
+
+if [ "$MODE" = watch ]; then
+  # Container mode: settings come from the compose environment; services are reached by name.
+  IN_DOCKER=1
+else
+  IN_DOCKER=0
+  cd "$(dirname "$0")/.."
+  [ -f .env ] || { echo "No .env found in $(pwd); copy .env.example to .env first." >&2; exit 1; }
+  set -a; # shellcheck disable=SC1091
+  . ./.env >/dev/null 2>&1; set +a
+fi
+
+BUS_PORT="${BUS_PORT:-8080}"
+DASH_USER="${HERMES_DASHBOARD_USER:-admin}"
+AGENTS=(financeguard careermax studentlife riskanalyst)
+agent_port() {  # host port of an agent's dashboard
+  case "$1" in
+    financeguard) echo "${FINANCEGUARD_PORT:-8641}" ;;
+    careermax)    echo "${CAREERMAX_PORT:-8645}" ;;
+    studentlife)  echo "${STUDENTLIFE_PORT:-8643}" ;;
+    riskanalyst)  echo "${RISKANALYST_PORT:-8644}" ;;
+  esac
+}
+
+if [ $IN_DOCKER = 1 ]; then
+  BUS_URL=http://bus:8080
+  agent_url() { echo "http://$1:9119"; }            # compose service name, container port
+  where() { echo "$1"; }
+else
+  BUS_URL=http://127.0.0.1:$BUS_PORT
+  agent_url() { echo "http://127.0.0.1:$(agent_port "$1")"; }
+  where() { echo "$1 (:$(agent_port "$1"))"; }
+fi
+
+if [ -t 1 ]; then G=$'\e[32m'; R=$'\e[31m'; Y=$'\e[33m'; B=$'\e[1m'; N=$'\e[0m'; else G=; R=; Y=; B=; N=; fi
+FAILS=0; QUIET=0
+ok()   { [ $QUIET = 1 ] || printf '  %s[ OK ]%s %s\n' "$G" "$N" "$1"; }
+bad()  { FAILS=$((FAILS+1)); [ $QUIET = 1 ] || printf '  %s[FAIL]%s %s\n         %s-> %s%s\n' "$R" "$N" "$1" "$Y" "$2" "$N"; }
+hdr()  { [ $QUIET = 1 ] || printf '\n%s%s%s\n' "$B" "$1" "$N"; }
+get()  { curl -s -m 5 "$@" 2>/dev/null; }
+code() { curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" 2>/dev/null; }
+json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+# LLM /models probe: from the host via docker exec in the given container, in Docker directly.
+llm_probe() {  # llm_probe <container> <url var> <key var>
+  if [ $IN_DOCKER = 1 ]; then
+    curl -s -m 8 -o /dev/null -w '%{http_code}' "${!2:-}/models" -H "Authorization: Bearer ${!3:-}" 2>/dev/null
+  else
+    docker exec "$1" sh -c "curl -s -m 8 -o /dev/null -w '%{http_code}' \"\$$2/models\" -H \"Authorization: Bearer \$$3\"" 2>/dev/null
+  fi
+}
+
+run_checks() {
+  FAILS=0
+
+  if [ $IN_DOCKER = 0 ]; then
+    hdr "1. Containers"
+    for c in ioc_bus hermes_spoke_financeguard hermes_spoke_careermax hermes_spoke_studentlife hermes_spoke_riskanalyst \
+             ioc_bridge; do
+      st=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}} {{.RestartCount}}' "$c" 2>/dev/null)
+      if [ -z "$st" ]; then bad "$c" "container not found; run: docker compose up -d"; continue; fi
+      read -r state health restarts <<<"$st"
+      if [ "$state" = running ] && { [ "$health" = healthy ] || [ "$health" = - ]; }; then
+        ok "$(printf '%-30s running%s' "$c" "$([ "$health" = - ] || echo ", $health")$([ "$restarts" = 0 ] || echo ", restarts=$restarts")")"
+      else
+        bad "$c is $state/$health" "docker compose logs --tail 50 ${c#hermes_spoke_}"
+      fi
+    done
+  fi
+
+  hdr "2. CONCORD bus"
+  h=$(get "$BUS_URL/health")
+  if printf '%s' "$h" | grep -q '"ok":true'; then ok "Bus /health ok ($(printf '%s' "$h" | grep -o '"last":[0-9]*' | cut -d: -f2) messages so far)"
+  else bad "Bus /health not ok" "docker compose logs --tail 50 bus"; fi
+  [ "$(code "$BUS_URL/")" = 200 ] && ok "Viewer responds (host port $BUS_PORT)" \
+    || bad "Viewer not reachable (host port $BUS_PORT)" "docker compose logs --tail 50 bus"
+
+  hdr "3. Hermes agents"
+  body="{\"provider\":\"basic\",\"username\":\"$(json_escape "$DASH_USER")\",\"password\":\"$(json_escape "${HERMES_DASHBOARD_PASSWORD:-}")\"}"
+  for a in "${AGENTS[@]}"; do
+    u=$(agent_url "$a"); s=$(get "$u/api/status")
+    if [ -z "$s" ]; then bad "$(where "$a"): dashboard not reachable" "docker compose logs --tail 50 $a"; continue; fi
+    printf '%s' "$s" | grep -q '"overall":"ok"' && ok "$(where "$a") overall ok, gateway running" \
+      || bad "$(where "$a") status not ok" "curl -s localhost:$(agent_port "$a")/api/status ; docker compose logs --tail 50 $a"
+    printf '%s' "$s" | grep -q '"concord-room":{"state":"connected"' && ok "  $a: concord-room platform connected" \
+      || bad "  $a: concord-room platform not connected" "bus down, or the plugin failed to load; then scripts/apply_agents.sh $a"
+    lc=$(code -H 'Content-Type: application/json' --data "$body" "$u/auth/password-login")
+    [ "$lc" = 200 ] && ok "  $a dashboard login works (user '$DASH_USER')" \
+      || bad "  $a dashboard login failed (HTTP $lc)" "check HERMES_DASHBOARD_USER/PASSWORD in .env, then docker compose up -d"
+  done
+
+  hdr "4. LLM proxy (from inside Docker)"
+  la=$(llm_probe hermes_spoke_financeguard AGENT_LLM_BASE_URL CUSTOM_API_KEY)
+  [ "$la" = 200 ] && ok "AGENT_LLM_BASE_URL reachable with CUSTOM_API_KEY (agents)" \
+    || bad "AGENT_LLM_BASE_URL not usable from Docker (HTTP ${la:-none})" "check AGENT_LLM_BASE_URL / CUSTOM_API_KEY in .env"
+
+  # Same call as `scripts/register_moltbook_accounts.py --status`: GET /agents/status per key.
+  # Keys go only to Moltbook, are never printed, and must be present AND claimed.
+  hdr "5. Moltbook API keys"
+  MB_URL="${MOLTBOOK_BASE_URL:-https://www.moltbook.com/api/v1}"
+  for pair in bridge:MOLTBOOK_API_KEY financeguard:MOLTBOOK_API_KEY_FINANCEGUARD careermax:MOLTBOOK_API_KEY_CAREERMAX \
+              studentlife:MOLTBOOK_API_KEY_STUDENTLIFE riskanalyst:MOLTBOOK_API_KEY_RISKANALYST; do
+    name=${pair%%:*}; var=${pair#*:}; key="${!var:-}"
+    if [ -z "$key" ]; then bad "Moltbook $name: $var is not set" "run scripts/register_moltbook_accounts.py, or add the key to .env"; continue; fi
+    resp=$(curl -s -m 8 -w '\n%{http_code}' "$MB_URL/agents/status" -H "Authorization: Bearer $key" 2>/dev/null)
+    mc=${resp##*$'\n'}; mbody=${resp%$'\n'*}
+    if [ "$mc" = 200 ] && printf '%s' "$mbody" | grep -q '"status":"claimed"'; then ok "Moltbook $name key valid, account claimed"
+    elif [ "$mc" = 200 ]; then bad "Moltbook $name key valid but account not claimed" "open its claim URL, verify email, post the verification tweet"
+    elif [ "$mc" = 401 ]; then bad "Moltbook $name key rejected (HTTP 401)" "$var is invalid or stale; fix it in .env"
+    else bad "Moltbook $name check failed (HTTP ${mc:-none})" "Moltbook unreachable from here? curl -s $MB_URL/agents/status"; fi
+  done
+}
+
+print_links() {
+  printf '\n%sWhat you can open%s\n' "$B" "$N"
+  printf '  %-34s %s\n' "CONCORD viewer (live negotiation)" "http://localhost:$BUS_PORT"
+  printf '  %-34s %s\n' "Bus API (messages, JSON)" "http://localhost:$BUS_PORT/messages"
+  for a in "${AGENTS[@]}"; do
+    printf '  %-34s %s\n' "Hermes dashboard: $a" "http://localhost:$(agent_port "$a")   (status: /api/status)"
+  done
+  printf '  Dashboard login: user %s, password = HERMES_DASHBOARD_PASSWORD in .env\n' "'$DASH_USER'"
+  printf '  All ports are bound to 127.0.0.1 only.\n'
+}
+
+if [ "$MODE" = watch ]; then
+  # Fast retries until the first full pass, then every HC_INTERVAL s. The report is printed to the
+  # container log only when the set of failures changes, so `docker compose logs stack-health` stays short.
+  MARKER=/tmp/stack-healthy; INTERVAL="${HC_INTERVAL:-60}"; last=unset
+  fast_until=$(( $(date +%s) + 300 ))   # retry every 5 s for the first 5 min after boot
+  rm -f "$MARKER"
+  while :; do
+    report=$(run_checks; echo "__FAILS=$FAILS")
+    FAILS=${report##*__FAILS=}; report=${report%__FAILS=*}
+    sig=$(printf '%s' "$report" | grep -F '[FAIL]')
+    if [ "$sig" != "$last" ]; then
+      printf '\n===== %s  stack health: %s =====\n' "$(date -u '+%Y-%m-%d %H:%M:%SZ')" \
+        "$([ "$FAILS" = 0 ] && echo 'ALL CHECKS PASSED' || echo "$FAILS check(s) failing")"
+      printf '%s\n' "$report"
+      [ "$FAILS" = 0 ] && print_links
+      last=$sig
+    fi
+    if [ "$FAILS" = 0 ]; then touch "$MARKER"; sleep "$INTERVAL"
+    else rm -f "$MARKER"; [ "$(date +%s)" -lt "$fast_until" ] && sleep 5 || sleep "$INTERVAL"; fi
+  done
+fi
+
+if [ "$MODE" = wait ]; then
+  deadline=$(( $(date +%s) + TIMEOUT ))
+  QUIET=1
+  until run_checks; [ $FAILS = 0 ] || [ "$(date +%s)" -ge "$deadline" ]; do
+    printf 'waiting: %d check(s) failing, retrying in 5 s...\n' "$FAILS"; sleep 5
+  done
+  QUIET=0
+fi
+run_checks
+print_links
+if [ $FAILS = 0 ]; then printf '\n%sAll checks passed.%s\n' "$G" "$N"; exit 0; fi
+printf '\n%s%d check(s) failed.%s See docs/RUNBOOK.md (Troubleshooting).\n' "$R" "$FAILS" "$N"; exit 1
