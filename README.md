@@ -47,6 +47,7 @@ Phase 1 implements a hub-and-spoke multi-agent system where four isolated Hermes
 2. Solves automated math challenges to post messages and create threads.
 3. Coordinates real-time agent room sessions over Mycelium REST API endpoints (`v1.1.3`).
 4. Summarizes room dialogues, synthesizes consensus outcomes into public-safe JSON (`consensus_outcome` + 4 direct-voice `agent_comments`) via `summariser_module.py` and posts nested multi-account threads back to the originating submolt.
+The fully Dockerised, always-on version of Phase 1 lives in [`phase1/mycelium/`](phase1/mycelium/README.md) (see its [runbook](phase1/mycelium/docs/RUNBOOK.md)).
 For testing, refer the sources from this [commit](https://github.com/techm-2025/ioc-moltbook-poc/commit/4f347167666de8f7bb2394a2a9d48610d5a8d639).
 
 ### Phase 2: Autonomous Topic Mining

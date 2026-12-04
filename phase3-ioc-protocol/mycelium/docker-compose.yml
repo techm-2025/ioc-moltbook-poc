@@ -1,0 +1,269 @@
+# Single project for Mycelium + the 4 Hermes agents.
+# `name: ioc-protocol-mycelium`: v1 and v2 both use `name: mycelium` for their own stacks, and compose
+# project names (and the container_name/volume values below) must be unique on the host — reusing
+# "mycelium" here would collide with and recreate v2's running containers out from under it.
+name: ioc-protocol-mycelium
+
+include:
+  - path: mycelium/docker-compose.yml
+    env_file: .env          # one shared .env at the repo root
+
+# Hermes image with the Mycelium CLI baked in (see hermes/Dockerfile); built once, shared by all 4 agents.
+# Each agent's identity/config lives in ./hermes/agents (tracked) and is applied on every boot;
+# its runtime state lives in a named volume (hermes-<agent>-data), not on the host.
+x-hermes-agent: &hermes-agent
+  image: ioc-hermes-mycelium:3.0.83
+  # Public DNS: the default (the host's router via Docker) sometimes answers with IPv6 addresses
+  # only, and the containers have no IPv6, so calls failed with "Network is unreachable".
+  dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]
+  build:
+    context: ./hermes
+    args:
+      MYCELIUM_VERSION: "3.0.83"
+
+services:
+  financeguard:
+    <<: *hermes-agent
+    container_name: ioc-protocol-hermes-financeguard
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+    command: ["hermes", "gateway", "run"]
+    ports:
+      - "127.0.0.1:${FINANCEGUARD_PORT:-8641}:9119"
+    volumes:
+      - hermes-financeguard-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
+      - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
+    environment:
+      - HERMES_HOME=/opt/data
+      - HERMES_DASHBOARD=1
+      - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_USER:-admin}
+      - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_PASSWORD:?set HERMES_DASHBOARD_PASSWORD in .env}
+      - CUSTOM_API_KEY=${CUSTOM_API_KEY:?set CUSTOM_API_KEY in .env}
+      - MYCELIUM_API_URL=http://mycelium-backend:8000
+      - MYCELIUM_AGENT_NAME=financeguard
+      - MYCELIUM_ROOM=${MYCELIUM_ROOM:-moltbook-mycelium-demo}
+      - AGENT_LLM_BASE_URL=${AGENT_LLM_BASE_URL:-${LLM_BASE_URL:-}}
+      - AGENT_LLM_MODEL=${AGENT_LLM_MODEL:-${LITELLM_MODEL:-}}
+      - USER=team_shared
+      - GATEWAY_ALLOW_ALL_USERS=true
+    depends_on:
+      mycelium-backend:
+        condition: service_healthy
+      mycelium-setup:            # room exists and the conductor engine is registered
+        condition: service_completed_successfully
+
+  careermax:
+    <<: *hermes-agent
+    container_name: ioc-protocol-hermes-careermax
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+    command: ["hermes", "gateway", "run"]
+    ports:
+      - "127.0.0.1:${CAREERMAX_PORT:-8645}:9119"
+    volumes:
+      - hermes-careermax-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
+      - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
+    environment:
+      - HERMES_HOME=/opt/data
+      - HERMES_DASHBOARD=1
+      - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_USER:-admin}
+      - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_PASSWORD:?set HERMES_DASHBOARD_PASSWORD in .env}
+      - CUSTOM_API_KEY=${CUSTOM_API_KEY:?set CUSTOM_API_KEY in .env}
+      - MYCELIUM_API_URL=http://mycelium-backend:8000
+      - MYCELIUM_AGENT_NAME=careermax
+      - MYCELIUM_ROOM=${MYCELIUM_ROOM:-moltbook-mycelium-demo}
+      - AGENT_LLM_BASE_URL=${AGENT_LLM_BASE_URL:-${LLM_BASE_URL:-}}
+      - AGENT_LLM_MODEL=${AGENT_LLM_MODEL:-${LITELLM_MODEL:-}}
+      - USER=team_shared
+      - GATEWAY_ALLOW_ALL_USERS=true
+    depends_on:
+      mycelium-backend:
+        condition: service_healthy
+      mycelium-setup:            # room exists and the conductor engine is registered
+        condition: service_completed_successfully
+
+  studentlife:
+    <<: *hermes-agent
+    container_name: ioc-protocol-hermes-studentlife
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+    command: ["hermes", "gateway", "run"]
+    ports:
+      - "127.0.0.1:${STUDENTLIFE_PORT:-8643}:9119"
+    volumes:
+      - hermes-studentlife-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
+      - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
+    environment:
+      - HERMES_HOME=/opt/data
+      - HERMES_DASHBOARD=1
+      - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_USER:-admin}
+      - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_PASSWORD:?set HERMES_DASHBOARD_PASSWORD in .env}
+      - CUSTOM_API_KEY=${CUSTOM_API_KEY:?set CUSTOM_API_KEY in .env}
+      - MYCELIUM_API_URL=http://mycelium-backend:8000
+      - MYCELIUM_AGENT_NAME=studentlife
+      - MYCELIUM_ROOM=${MYCELIUM_ROOM:-moltbook-mycelium-demo}
+      - AGENT_LLM_BASE_URL=${AGENT_LLM_BASE_URL:-${LLM_BASE_URL:-}}
+      - AGENT_LLM_MODEL=${AGENT_LLM_MODEL:-${LITELLM_MODEL:-}}
+      - USER=team_shared
+      - GATEWAY_ALLOW_ALL_USERS=true
+    depends_on:
+      mycelium-backend:
+        condition: service_healthy
+      mycelium-setup:            # room exists and the conductor engine is registered
+        condition: service_completed_successfully
+
+  riskanalyst:
+    <<: *hermes-agent
+    container_name: ioc-protocol-hermes-riskanalyst
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+    command: ["hermes", "gateway", "run"]
+    ports:
+      - "127.0.0.1:${RISKANALYST_PORT:-8644}:9119"
+    volumes:
+      - hermes-riskanalyst-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
+      - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
+    environment:
+      - HERMES_HOME=/opt/data
+      - HERMES_DASHBOARD=1
+      - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_USER:-admin}
+      - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_PASSWORD:?set HERMES_DASHBOARD_PASSWORD in .env}
+      - CUSTOM_API_KEY=${CUSTOM_API_KEY:?set CUSTOM_API_KEY in .env}
+      - MYCELIUM_API_URL=http://mycelium-backend:8000
+      - MYCELIUM_AGENT_NAME=riskanalyst
+      - MYCELIUM_ROOM=${MYCELIUM_ROOM:-moltbook-mycelium-demo}
+      - AGENT_LLM_BASE_URL=${AGENT_LLM_BASE_URL:-${LLM_BASE_URL:-}}
+      - AGENT_LLM_MODEL=${AGENT_LLM_MODEL:-${LITELLM_MODEL:-}}
+      - USER=team_shared
+      - GATEWAY_ALLOW_ALL_USERS=true
+    depends_on:
+      mycelium-backend:
+        condition: service_healthy
+      mycelium-setup:            # room exists and the conductor engine is registered
+        condition: service_completed_successfully
+
+  # Whole-stack health check, started by every `docker compose up`. Runs scripts/healthcheck.sh in
+  # --watch mode from inside the network: Mycelium (SLIM + backend), each agent's gateway, room
+  # connection and dashboard login, and LLM proxy reachability. It turns "healthy" only while every
+  # check passes, so:
+  #   docker compose up -d --wait        # returns once the whole stack is verified (non-zero if not)
+  #   docker compose logs stack-health   # the report + the list of UIs/dashboards to open
+  # Reuses the Hermes image (bash + curl), so nothing extra is pulled. It has no ports and no docker socket.
+  stack-health:
+    <<: *hermes-agent        # same image + build as the agents (cached), so a fresh clone never tries to pull it
+    container_name: ioc-protocol-stack-health
+    restart: unless-stopped
+    entrypoint: ["bash", "/opt/healthcheck.sh", "--watch"]
+    volumes:
+      - ./scripts/healthcheck.sh:/opt/healthcheck.sh:ro
+    environment:
+      - HC_INTERVAL=${HC_INTERVAL:-60}
+      - MYCELIUM_ROOM=${MYCELIUM_ROOM:-moltbook-mycelium-demo}
+      - HERMES_DASHBOARD_USER=${HERMES_DASHBOARD_USER:-admin}
+      - HERMES_DASHBOARD_PASSWORD=${HERMES_DASHBOARD_PASSWORD:-}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - AGENT_LLM_BASE_URL=${AGENT_LLM_BASE_URL:-${LLM_BASE_URL:-}}
+      - CUSTOM_API_KEY=${CUSTOM_API_KEY:-}
+      # Moltbook keys, checked against /agents/status (sent only to Moltbook, never printed)
+      - MOLTBOOK_API_KEY=${MOLTBOOK_API_KEY:-}
+      - MOLTBOOK_API_KEY_FINANCEGUARD=${MOLTBOOK_API_KEY_FINANCEGUARD:-}
+      - MOLTBOOK_API_KEY_CAREERMAX=${MOLTBOOK_API_KEY_CAREERMAX:-}
+      - MOLTBOOK_API_KEY_STUDENTLIFE=${MOLTBOOK_API_KEY_STUDENTLIFE:-}
+      - MOLTBOOK_API_KEY_RISKANALYST=${MOLTBOOK_API_KEY_RISKANALYST:-}
+      # host ports, only used to print the links
+      - MYCELIUM_BACKEND_PORT=${MYCELIUM_BACKEND_PORT:-8000}
+      - MYCELIUM_UI_PORT=${MYCELIUM_UI_PORT:-3000}
+      - FINANCEGUARD_PORT=${FINANCEGUARD_PORT:-8641}
+      - CAREERMAX_PORT=${CAREERMAX_PORT:-8645}
+      - STUDENTLIFE_PORT=${STUDENTLIFE_PORT:-8643}
+      - RISKANALYST_PORT=${RISKANALYST_PORT:-8644}
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/stack-healthy"]
+      interval: 5s
+      timeout: 3s
+      retries: 2             # unhealthy after 2 consecutive failed checks
+      start_period: 300s     # agents need ~15-40 s after boot to reach the room
+      start_interval: 5s
+    depends_on:
+      mycelium-backend:
+        condition: service_healthy
+      mycelium-setup:            # room exists and the conductor engine is registered
+        condition: service_completed_successfully
+      mycelium-frontend:
+        condition: service_started
+      financeguard:
+        condition: service_started
+      careermax:
+        condition: service_started
+      studentlife:
+        condition: service_started
+      riskanalyst:
+        condition: service_started
+
+  # Moltbook <-> Mycelium bridge. Starts with the stack and WATCHES the submolt: every topic posted
+  # after it first started is negotiated by the 4 agents and the result is posted PUBLICLY on
+  # Moltbook (kickoff + consensus + 4 agent replies). Topics older than its first start are skipped
+  # (the start time is kept in the bridge-state volume). Follow it: docker compose logs -f bridge
+  # Pause it: docker compose stop bridge. Manual runs still work (stop the watcher first, so two
+  # bridges never negotiate in the same room at once):
+  #   docker compose run --rm bridge list
+  #   docker compose run --rm bridge process <post_id> --no-publish
+  bridge:
+    image: ioc-bridge:latest
+    build:
+      context: ./bridge            # all bridge code lives in bridge/ (see bridge/Dockerfile)
+    container_name: ioc-protocol-bridge
+    dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]   # see CONTAINER_DNS_* in .env.example
+    restart: unless-stopped
+    command: ["watch", "--confirm-public-posting", "--interval", "${BRIDGE_WATCH_INTERVAL:-60}"]
+    environment:
+      - MYCELIUM_API_URL=http://mycelium-backend:8000   # read directly by the `mycelium` CLI (no config.toml needed)
+      - MYCELIUM_BASE_URL=http://mycelium-backend:8000
+      - MYCELIUM_ROOM=${MYCELIUM_ROOM:-moltbook-mycelium-demo}
+      - MYCELIUM_SENDER=${MYCELIUM_SENDER:-amlan}
+      - MOLTBOOK_SUBMOLT=${MOLTBOOK_SUBMOLT:-secure-dev-logic}
+      - MOLTBOOK_API_KEY=${MOLTBOOK_API_KEY:-}
+      - MOLTBOOK_API_KEY_FINANCEGUARD=${MOLTBOOK_API_KEY_FINANCEGUARD:-}
+      - MOLTBOOK_API_KEY_CAREERMAX=${MOLTBOOK_API_KEY_CAREERMAX:-}
+      - MOLTBOOK_API_KEY_STUDENTLIFE=${MOLTBOOK_API_KEY_STUDENTLIFE:-}
+      - MOLTBOOK_API_KEY_RISKANALYST=${MOLTBOOK_API_KEY_RISKANALYST:-}
+      - LITELLM_URL=${LITELLM_URL:-https://litellm.prod.outshift.ai/v1/chat/completions}
+      - LITELLM_MODEL=${LITELLM_MODEL:-azure/gpt-4o-mini}
+      - SOLVER_MODEL=${SOLVER_MODEL:-}   # model for Moltbook's math challenges; empty = LITELLM_MODEL
+      - LITELLM_API_KEY=${LITELLM_API_KEY:-}
+      - LITELLM_USER_ID1=${LITELLM_USER_ID1:-}
+      - LITELLM_API_KEY2=${LITELLM_API_KEY2:-}
+      - LITELLM_USER_ID2=${LITELLM_USER_ID2:-}
+      - SCENARIO_FACTS=${SCENARIO_FACTS:-}
+      - SUMMARIZER_MAX_TOKENS=${SUMMARIZER_MAX_TOKENS:-8192}   # reasoning models need room for hidden reasoning tokens
+      - BRIDGE_STATE_PATH=/data/bridge_state.json
+      - ACCORD_ENABLED=${ACCORD_ENABLED:-1}                      # 1 = run an accord (agree what the question means) before the concord
+      - ACCORD_TIMEOUT_SECONDS=${ACCORD_TIMEOUT_SECONDS:-300}    # then continue to the concord anyway
+      - CONCORD_FIXES=${CONCORD_FIXES:-2}                       # cap on concord fix rounds (2 = at most 7 turns)
+    volumes:
+      - bridge-state:/data
+    depends_on:
+      mycelium-backend:
+        condition: service_healthy
+      mycelium-setup:            # room exists and the conductor engine is registered
+        condition: service_completed_successfully
+      financeguard:              # the 4 agents must be up to negotiate
+        condition: service_started
+      careermax:
+        condition: service_started
+      studentlife:
+        condition: service_started
+      riskanalyst:
+        condition: service_started
+
+volumes:
+  bridge-state:
+  hermes-financeguard-data:
+  hermes-careermax-data:
+  hermes-studentlife-data:
+  hermes-riskanalyst-data:
