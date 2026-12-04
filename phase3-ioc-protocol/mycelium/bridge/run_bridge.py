@@ -24,7 +24,7 @@ import time
 from datetime import datetime
 from typing import Optional
 
-from bridge_service import MoltbookMyceliumBridge, make_config_from_env, utc_now
+from bridge_service import MoltbookMyceliumBridge, make_config_from_env, utc_now, with_unique_tag
 
 
 def build_bridge() -> MoltbookMyceliumBridge:
@@ -67,7 +67,7 @@ def cmd_post(bridge: MoltbookMyceliumBridge, args: argparse.Namespace) -> int:
     Moltbook has no posting form for people on its website; agents post through the API. This
     also answers the anti-spam challenge, so the post is visible. The running bridge (watch mode)
     then answers it publicly within about a minute."""
-    title = args.title.strip()
+    title = with_unique_tag(args.title)
     if not args.no_timestamp:   # Moltbook may hide repeated identical text
         title = f"{title} (asked {time.strftime('%Y-%m-%d %H:%M')})"
     post_id = bridge.moltbook.create_post(bridge.cfg.submolt_name, title, args.question.strip())

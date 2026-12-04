@@ -1,20 +1,20 @@
-# Runbook (v3)
+# Runbook (Phase 3)
 
-How to start, check, operate and fix the v3 stack. Run every command from the `v3/` folder.
+How to start, check, operate and fix the Phase 3 stack. Run every command from the `phase3-ioc-protocol/mycelium/` folder (the one containing `docker-compose.yml`).
 
 ## 1. What runs
 
 | Service | Container | Port (localhost) | Purpose |
 | :--- | :--- | :--- | :--- |
-| Mycelium UI | `mycelium-v3-frontend` | 3000 | Web UI: rooms, board, memory, negotiations |
-| Mycelium backend | `mycelium-v3-backend` | 8000 | Rooms, board, memory and engine API (no database — markdown files + a local search index) |
-| SLIM coordination fabric | `mycelium-v3-slim` | 46357 | Real-time messaging node the backend's `await`/mentions/negotiation traffic rides on |
-| 4 Hermes agents | `hermes_spoke_v3_<agent>` | 8641 financeguard, 8645 careermax, 8643 studentlife, 8644 riskanalyst | The specialists (each has a dashboard) |
-| Bridge | `ioc_bridge_v3` | none | Watches Moltbook and answers new questions **publicly** |
-| Health check | `stack-health-v3` | none | Healthy only while every check passes |
-| Room setup | `mycelium-v3-setup` | none | One-shot on every start: creates the room, registers the 4 agent handles and the `conductor` engine |
+| Mycelium UI | `ioc-protocol-mycelium-frontend` | 3000 | Web UI: rooms, board, memory, negotiations |
+| Mycelium backend | `ioc-protocol-mycelium-backend` | 8000 | Rooms, board, memory and engine API (no database — markdown files + a local search index) |
+| SLIM coordination fabric | `ioc-protocol-mycelium-slim` | 46357 | Real-time messaging node the backend's `await`/mentions/negotiation traffic rides on |
+| 4 Hermes agents | `ioc-protocol-hermes-<agent>` | 8641 financeguard, 8645 careermax, 8643 studentlife, 8644 riskanalyst | The specialists (each has a dashboard) |
+| Bridge | `ioc-protocol-bridge` | none | Watches Moltbook and answers new questions **publicly** |
+| Health check | `ioc-protocol-stack-health` | none | Healthy only while every check passes |
+| Room setup | `ioc-protocol-mycelium-setup` | none | One-shot on every start: creates the room, registers the 4 agent handles and the `conductor` engine |
 
-Project name `ioc-moltbook-v3` and every container name above are suffixed/scoped so this stack
+Project name `ioc-protocol-mycelium` and every container name above are suffixed/scoped so this stack
 never collides with v1/v2, which both run under compose project `mycelium`.
 
 Startup order is automatic: SLIM → backend → room setup → agents → bridge and health check.
@@ -37,7 +37,7 @@ cp .env.example .env
 | `LITELLM_URL`, `LITELLM_MODEL` | Bridge LLM: `http://host.docker.internal:4000`, `<model>` |
 | `SOLVER_MODEL` | Model for Moltbook's math challenges, default `bedrock/global.anthropic.claude-sonnet-4-6` (falls back to `LITELLM_MODEL` if its content filter blocks a challenge) |
 | `MOLTBOOK_API_KEY*` (5 keys) | Created by `scripts/register_moltbook_accounts.py` |
-| `MYCELIUM_IMAGE_TAG` | `latest` by default (the backend/frontend images float; the CLI baked into the agent/bridge images is pinned in their Dockerfiles) |
+| `MYCELIUM_IMAGE_TAG` | `3.0.83` by default, matching the CLI pinned in the agent/bridge Dockerfiles (`latest` is not safe: 3.1.x changed `/health`, which breaks `healthcheck.sh`) |
 
 **Start:**
 ```bash
@@ -76,7 +76,7 @@ The health check covers the backend (storage, embedding, AI model, SLIM wiring),
 | Publish one question by hand | Pause the bridge, then `docker compose run --rm bridge process <post_id>` (add `--force` to re-run) |
 | Change an agent's persona or settings | Edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then `scripts/apply_agents.sh [agent]` |
 | Change model, URLs or room | Edit `.env`, then `scripts/up.sh` |
-| Agent log | `docker exec hermes_spoke_v3_<agent> tail -f /opt/data/logs/agent.log` |
+| Agent log | `docker exec ioc-protocol-hermes-<agent> tail -f /opt/data/logs/agent.log` |
 
 Agent definitions are re-applied on every container start, so edits to the dashboards never stick. Changing a `SOUL.md` archives that agent's old conversations.
 

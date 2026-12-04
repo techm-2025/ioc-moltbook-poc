@@ -1,5 +1,5 @@
 # Mycelium stack (no `mycelium` CLI needed in these containers). Included by
-# ../docker-compose.yml, whose `name: ioc-moltbook-v3` scopes this project separately from v1/v2
+# ../docker-compose.yml, whose `name: ioc-protocol-mycelium` scopes this project separately from v1/v2
 # (which both use `name: mycelium`) so the two stacks' containers and volumes never collide. It
 # can also be run alone with `--env-file ../.env`.
 #
@@ -43,7 +43,7 @@ services:
     # Pinned: the node's link-negotiation handshake must match the `slim-bindings`
     # wheel the backend uses. Mixing versions fails the handshake outright.
     image: ghcr.io/agntcy/slim:${SLIM_IMAGE_TAG:-2.1.0}
-    container_name: mycelium-v3-slim
+    container_name: ioc-protocol-mycelium-slim
     restart: unless-stopped
     command: ["/slim", "--config", "/slim-config.yaml"]
     configs:
@@ -55,8 +55,8 @@ services:
   # One-shot: a fresh named volume is root-owned, but the backend runs as uid 1000
   # (user "mycelium"), so it cannot create ~/.mycelium/rooms without this.
   mycelium-data-init:
-    image: ghcr.io/mycelium-io/mycelium-backend:${MYCELIUM_IMAGE_TAG:-latest}
-    container_name: mycelium-v3-data-init
+    image: ghcr.io/mycelium-io/mycelium-backend:${MYCELIUM_IMAGE_TAG:-3.0.83}
+    container_name: ioc-protocol-mycelium-data-init
     user: root
     entrypoint: ["sh", "-c", "chown -R 1000:0 /data && chmod -R g+rwX /data"]
     restart: "no"
@@ -64,8 +64,8 @@ services:
       - mycelium-data:/data
 
   mycelium-backend:
-    image: ghcr.io/mycelium-io/mycelium-backend:${MYCELIUM_IMAGE_TAG:-latest}
-    container_name: mycelium-v3-backend
+    image: ghcr.io/mycelium-io/mycelium-backend:${MYCELIUM_IMAGE_TAG:-3.0.83}
+    container_name: ioc-protocol-mycelium-backend
     restart: unless-stopped
     depends_on:
       mycelium-data-init:
@@ -97,8 +97,8 @@ services:
   # `conductor` engine it negotiates through. Idempotent. The Hermes agents wait for it
   # to complete successfully.
   mycelium-setup:
-    image: ghcr.io/mycelium-io/mycelium-backend:${MYCELIUM_IMAGE_TAG:-latest}
-    container_name: mycelium-v3-setup
+    image: ghcr.io/mycelium-io/mycelium-backend:${MYCELIUM_IMAGE_TAG:-3.0.83}
+    container_name: ioc-protocol-mycelium-setup
     restart: "no"
     entrypoint: ["sh", "/opt/ioc/setup-room.sh"]
     environment:
@@ -112,8 +112,8 @@ services:
         condition: service_healthy
 
   mycelium-frontend:
-    image: ghcr.io/mycelium-io/mycelium-frontend:${MYCELIUM_IMAGE_TAG:-latest}
-    container_name: mycelium-v3-frontend
+    image: ghcr.io/mycelium-io/mycelium-frontend:${MYCELIUM_IMAGE_TAG:-3.0.83}
+    container_name: ioc-protocol-mycelium-frontend
     restart: unless-stopped
     environment:
       MYCELIUM_INTERNAL_API_URL: http://mycelium-backend:8000

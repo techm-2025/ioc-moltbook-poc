@@ -1,8 +1,8 @@
 # Single project for Mycelium + the 4 Hermes agents.
-# `name: ioc-moltbook-v3`: v1 and v2 both use `name: mycelium` for their own stacks, and compose
+# `name: ioc-protocol-mycelium`: v1 and v2 both use `name: mycelium` for their own stacks, and compose
 # project names (and the container_name/volume values below) must be unique on the host — reusing
 # "mycelium" here would collide with and recreate v2's running containers out from under it.
-name: ioc-moltbook-v3
+name: ioc-protocol-mycelium
 
 include:
   - path: mycelium/docker-compose.yml
@@ -24,7 +24,7 @@ x-hermes-agent: &hermes-agent
 services:
   financeguard:
     <<: *hermes-agent
-    container_name: hermes_spoke_v3_financeguard
+    container_name: ioc-protocol-hermes-financeguard
     restart: unless-stopped
     tty: true
     stdin_open: true
@@ -55,7 +55,7 @@ services:
 
   careermax:
     <<: *hermes-agent
-    container_name: hermes_spoke_v3_careermax
+    container_name: ioc-protocol-hermes-careermax
     restart: unless-stopped
     tty: true
     stdin_open: true
@@ -86,7 +86,7 @@ services:
 
   studentlife:
     <<: *hermes-agent
-    container_name: hermes_spoke_v3_studentlife
+    container_name: ioc-protocol-hermes-studentlife
     restart: unless-stopped
     tty: true
     stdin_open: true
@@ -117,7 +117,7 @@ services:
 
   riskanalyst:
     <<: *hermes-agent
-    container_name: hermes_spoke_v3_riskanalyst
+    container_name: ioc-protocol-hermes-riskanalyst
     restart: unless-stopped
     tty: true
     stdin_open: true
@@ -155,7 +155,7 @@ services:
   # Reuses the Hermes image (bash + curl), so nothing extra is pulled. It has no ports and no docker socket.
   stack-health:
     <<: *hermes-agent        # same image + build as the agents (cached), so a fresh clone never tries to pull it
-    container_name: stack-health-v3
+    container_name: ioc-protocol-stack-health
     restart: unless-stopped
     entrypoint: ["bash", "/opt/healthcheck.sh", "--watch"]
     volumes:
@@ -217,7 +217,7 @@ services:
     image: ioc-bridge:latest
     build:
       context: ./bridge            # all bridge code lives in bridge/ (see bridge/Dockerfile)
-    container_name: ioc_bridge_v3
+    container_name: ioc-protocol-bridge
     dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]   # see CONTAINER_DNS_* in .env.example
     restart: unless-stopped
     command: ["watch", "--confirm-public-posting", "--interval", "${BRIDGE_WATCH_INTERVAL:-60}"]
@@ -242,6 +242,9 @@ services:
       - SCENARIO_FACTS=${SCENARIO_FACTS:-}
       - SUMMARIZER_MAX_TOKENS=${SUMMARIZER_MAX_TOKENS:-8192}   # reasoning models need room for hidden reasoning tokens
       - BRIDGE_STATE_PATH=/data/bridge_state.json
+      - ACCORD_ENABLED=${ACCORD_ENABLED:-1}                      # 1 = run an accord (agree what the question means) before the concord
+      - ACCORD_TIMEOUT_SECONDS=${ACCORD_TIMEOUT_SECONDS:-300}    # then continue to the concord anyway
+      - CONCORD_FIXES=${CONCORD_FIXES:-2}                       # cap on concord fix rounds (2 = at most 7 turns)
     volumes:
       - bridge-state:/data
     depends_on:

@@ -53,13 +53,13 @@ agent_port() {  # host port of an agent's dashboard
 }
 
 if [ $IN_DOCKER = 1 ]; then
-  BACKEND_URL=http://mycelium-v3-backend:8000
-  UI_URL=http://mycelium-v3-frontend:3000
+  BACKEND_URL=http://ioc-protocol-mycelium-backend:8000
+  UI_URL=http://ioc-protocol-mycelium-frontend:3000
   agent_url() { echo "http://$1:9119"; }            # compose service name, container port
   where() { echo "$1"; }
   # The frontend refuses requests whose Host isn't loopback/an IP (ui.public_host) — a container
-  # DNS name like mycelium-v3-frontend gets HTTP 421. Resolve to its IP for the healthcheck only.
-  ui_check_url() { ip=$(getent hosts mycelium-v3-frontend 2>/dev/null | awk '{print $1}'); echo "http://${ip:-mycelium-v3-frontend}:3000"; }
+  # DNS name like ioc-protocol-mycelium-frontend gets HTTP 421. Resolve to its IP for the healthcheck only.
+  ui_check_url() { ip=$(getent hosts ioc-protocol-mycelium-frontend 2>/dev/null | awk '{print $1}'); echo "http://${ip:-ioc-protocol-mycelium-frontend}:3000"; }
 else
   BACKEND_URL=http://127.0.0.1:$BACKEND_PORT
   UI_URL=http://127.0.0.1:$UI_PORT
@@ -90,9 +90,9 @@ run_checks() {
 
   if [ $IN_DOCKER = 0 ]; then
     hdr "1. Containers"
-    for c in mycelium-v3-slim mycelium-v3-backend mycelium-v3-frontend \
-             hermes_spoke_v3_financeguard hermes_spoke_v3_careermax hermes_spoke_v3_studentlife hermes_spoke_v3_riskanalyst \
-             ioc_bridge_v3; do
+    for c in ioc-protocol-mycelium-slim ioc-protocol-mycelium-backend ioc-protocol-mycelium-frontend \
+             ioc-protocol-hermes-financeguard ioc-protocol-hermes-careermax ioc-protocol-hermes-studentlife ioc-protocol-hermes-riskanalyst \
+             ioc-protocol-bridge; do
       st=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}} {{.RestartCount}}' "$c" 2>/dev/null)
       if [ -z "$st" ]; then bad "$c" "container not found; run: docker compose up -d"; continue; fi
       read -r state health restarts <<<"$st"
@@ -102,7 +102,7 @@ run_checks() {
         bad "$c is $state/$health" "docker logs --tail 50 $c"
       fi
     done
-    for c in mycelium-v3-data-init mycelium-v3-setup; do
+    for c in ioc-protocol-mycelium-data-init ioc-protocol-mycelium-setup; do
       st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$c" 2>/dev/null)
       [ "$st" = "exited 0" ] && ok "$(printf '%-30s exited 0 (one-shot, expected)' "$c")" \
                              || bad "$c: ${st:-missing}" "docker logs $c"
@@ -154,10 +154,10 @@ run_checks() {
   done
 
   hdr "4. LLM proxy (from inside Docker)"
-  lb=$(llm_probe mycelium-v3-backend LLM_BASE_URL LLM_API_KEY)
+  lb=$(llm_probe ioc-protocol-mycelium-backend LLM_BASE_URL LLM_API_KEY)
   [ "$lb" = 200 ] && ok "LLM_BASE_URL reachable with LLM_API_KEY (backend)" \
     || bad "LLM_BASE_URL not usable from Docker (HTTP ${lb:-none})" "check LLM_BASE_URL / LLM_API_KEY; use host.docker.internal, not localhost"
-  la=$(llm_probe hermes_spoke_v3_financeguard AGENT_LLM_BASE_URL CUSTOM_API_KEY)
+  la=$(llm_probe ioc-protocol-hermes-financeguard AGENT_LLM_BASE_URL CUSTOM_API_KEY)
   [ "$la" = 200 ] && ok "AGENT_LLM_BASE_URL reachable with CUSTOM_API_KEY (agents)" \
     || bad "AGENT_LLM_BASE_URL not usable from Docker (HTTP ${la:-none})" "check AGENT_LLM_BASE_URL / CUSTOM_API_KEY in .env"
 

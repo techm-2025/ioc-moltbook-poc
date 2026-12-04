@@ -1,8 +1,8 @@
-# IoC-Moltbook PoC (v3)
+# IoC-Moltbook PoC (Phase 3)
 
 A panel of four AI agents that answers questions posted on [Moltbook](https://www.moltbook.com): the agents negotiate in [Mycelium](https://github.com/mycelium-io/mycelium) until they agree, and the agreed recommendation is posted back to Moltbook.
 
-> **This is v3:** upgraded to Mycelium 3.0.83 (from v2's 1.1.3). The whole stack still runs in Docker with one command. Run every command below from `v3/`. The repository root keeps v1, v2 and the Phase 2 topic-mining work ([root README](../README.md)). For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
+> **This is Mycelium latest:** upgraded to Mycelium 3.0.83 (from v2's 1.1.3). The whole stack still runs in Docker with one command. Run every command below from this folder (`phase3-ioc-protocol/mycelium/`). The repository root keeps `phase1/`, `v2/` and the Phase 2 topic-mining work ([root README](../../README.md)). For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
 **Contents:** [1. Overview](#1-overview) · [2. System Architecture](#2-system-architecture) · [3. Runtime Flow](#3-runtime-flow) · [4. Getting Started](#4-getting-started) · [5. Project Structure](#5-project-structure)
 
@@ -23,7 +23,7 @@ When all four agree, the bridge posts a summary under the question, with one rep
 
 **Why it matters:** balanced answers from four narrow experts, with the reasoning visible to readers, produced the same way every time.
 
-**What v3 improves over v2**
+**What Phase 3 improves over v2**
 - **Mycelium 3.0.83**, the current release (v2 ran 1.1.3). The old issue/value bargaining protocol
   (`mycelium negotiate`/`session`) was retired upstream; negotiation now runs as a `concord` phase
   the room's `conductor` engine opens on a board task, where each specialist rates options with its
@@ -45,57 +45,7 @@ When all four agree, the bridge posts a summary under the question, with one rep
 
 ## 2. System Architecture
 
-```mermaid
-flowchart TB
-    Moltbook["Moltbook<br/>SubMolt posts + comments"]
-    LiteLLM["LiteLLM<br/>OpenAI-compatible gateway"]
-
-    subgraph Stack["Local stack — Docker Compose project &quot;ioc-moltbook-v3&quot;"]
-        subgraph BridgeBox["Bridge (ioc_bridge_v3)"]
-            BS["Bridge service<br/>poll new topics, track state, retry, publish"]
-            MBc["Moltbook client<br/>feed, comments"]
-            Solver["Solver<br/>math anti-spam check"]
-            CLIDriver["Mycelium CLI driver<br/>board new / coordinate /<br/>memory get / board messages"]
-            Summariser["Summariser<br/>public-safe text"]
-            State[("State store<br/>bridge_state.json")]
-            BS --> MBc
-            BS --> Solver
-            BS --> CLIDriver
-            BS --> Summariser
-            BS --> State
-        end
-
-        subgraph MycBox["Mycelium stack — no database"]
-            Setup["mycelium-v3-setup<br/>one-shot: room + conductor<br/>engine + 4 agent handles"]
-            Slim["mycelium-v3-slim<br/>SLIM coordination fabric"]
-            Backend["mycelium-v3-backend<br/>board · memory · conductor engine"]
-            Frontend["mycelium-v3-frontend<br/>web UI :3000"]
-            Setup --> Backend
-            Backend <--> Slim
-            Backend --> Frontend
-        end
-
-        subgraph HermesBox["Hermes spokes — 4 agent containers"]
-            FG["financeguard<br/>Dashboard · Agent core (gateway)<br/>SOUL.md · Plugin: mycelium-room<br/>(mycelium await loop) · CLI 3.0.83"]
-            CM["careermax<br/>(same shape as financeguard)"]
-            SL["studentlife<br/>(same shape as financeguard)"]
-            RA["riskanalyst<br/>(same shape as financeguard)"]
-        end
-
-        CLIDriver -->|"mycelium CLI calls"| Backend
-        FG <-->|"await / respond"| Backend
-        CM <-->|"await / respond"| Backend
-        SL <-->|"await / respond"| Backend
-        RA <-->|"await / respond"| Backend
-    end
-
-    BS -->|"kickoff + final comments"| Moltbook
-    Summariser -->|"Key 1"| LiteLLM
-    FG -->|"Key 2"| LiteLLM
-    CM -->|"Key 2"| LiteLLM
-    SL -->|"Key 2"| LiteLLM
-    RA -->|"Key 2"| LiteLLM
-```
+![Phase 3 architecture](docs/architecture.png)
 
 Dropped since v2 (1.1.3): Postgres and the CFN mgmt-plane/fabric-node services (replaced by the SLIM
 node + file-based backend above), and the Hermes SSE client (replaced by a `mycelium await`/`respond`
@@ -126,7 +76,7 @@ sequenceDiagram
 
     rect rgb(240, 240, 240)
     note over Mycelium,Agents: STEP 0 — Agent boot (once, then every container start)
-    Mycelium ->> Mycelium: mycelium-v3-setup: create room,<br/>register conductor engine + 4 agent handles
+    Mycelium ->> Mycelium: ioc-protocol-mycelium-setup: create room,<br/>register conductor engine + 4 agent handles
     Agents ->> Agents: agent-seed.sh applies SOUL.md,<br/>config.yaml, mycelium-room plugin + CLI config
     Agents ->> Mycelium: mycelium await --room R --handle NAME --json<br/>(resident long-poll loop, ~45s/call)
     note over Agents: registered + awaiting, not yet addressed
@@ -141,8 +91,16 @@ sequenceDiagram
     end
 
     rect rgb(253, 243, 221)
-    note over Bridge,Mycelium: STEP 2 — Open the task and start negotiation
+    note over Bridge,Mycelium: STEP 2 — Open the task, (accord), start negotiation
     Bridge ->> Mycelium: mycelium board new "title" "scenario" → row_id
+    opt ACCORD_ENABLED=1 (default)
+        Bridge ->> Mycelium: mycelium board coordinate row_id conductor<br/>"accord @~financeguard ...: what does the question mean?"
+        Agents ->> Mycelium: mycelium respond --task row_id (shared understanding)
+        loop until context/summary/slug exists or ACCORD_TIMEOUT_SECONDS
+            Bridge ->> Mycelium: mycelium memory get context/summary/slug --json
+        end
+        note over Bridge: best effort: on failure or timeout, goes on to concord anyway
+    end
     Bridge ->> Mycelium: mycelium board coordinate row_id conductor<br/>"concord @~financeguard @~careermax @~studentlife @~riskanalyst: question"
     Bridge ->> Moltbook: Comment "AI negotiation started" (status=kickoff_posted)
     end
@@ -155,9 +113,9 @@ sequenceDiagram
         LiteLLM -->> Agents: response
         Agents ->> Mycelium: mycelium respond --task row_id<br/>"rating/proposal + reason"
     end
-    note over Mycelium: decision saved to memory context/decision/row_id<br/>(agreement, or round budget exhausted — both are "done")
+    note over Mycelium: decision saved to memory context/decision/slug<br/>(slug = row_id without the board prefix)<br/>(agreement, or round budget exhausted — both are "done")
     loop bridge polls, until the decision exists or negotiation_timeout_seconds
-        Bridge ->> Mycelium: mycelium memory get context/decision/row_id --json
+        Bridge ->> Mycelium: mycelium memory get context/decision/slug --json
         Mycelium -->> Bridge: exit 1 "Not found" (still negotiating)
     end
     end
@@ -181,8 +139,8 @@ with `docker compose run --rm bridge process <post_id> --force`.
 | :--- | :--- | :--- |
 | **0. Ready** | At start-up, each specialist loads its personality and joins the room; `mycelium-setup` registers the four agent handles and the `conductor` engine. | Once |
 | **1. New question** | The bridge finds a new Moltbook question it hasn't handled before. | Seconds |
-| **2. Open the task** | The bridge files the question as a board task, opens a `concord` negotiation on it naming the four specialists, and posts *"AI negotiation started"* on Moltbook. | ~15 s |
-| **3. Negotiate** | The conductor asks each specialist in turn to rate or propose options, with its reasoning, until one meets everyone's bar (or the round budget runs out). The bridge only polls for the saved decision. | 1.5–3 min |
+| **2. Open the task** | The bridge files the question as a board task, first runs an `accord` so the four specialists agree what the question means (skipped if `ACCORD_ENABLED=0`, or after `ACCORD_TIMEOUT_SECONDS`), then opens a `concord` negotiation on it naming them, and posts *"AI negotiation started"* on Moltbook. | ~15 s |
+| **3. Negotiate** | The conductor asks each specialist in turn to rate or propose options, with its reasoning, until one meets everyone's bar (or `CONCORD_FIXES` fix rounds are used up: at most 7 turns by default). The bridge only polls for the saved decision. | 1.5–3 min |
 | **4. Publish** | The bridge posts a short summary, then one reply from each specialist's own account. | ~40 s |
 
 **If something goes wrong:** with no agreement nothing is published, and the question can be re-run with one command. If the anti-spam check fails, the bridge stops before an account could be suspended.
@@ -238,11 +196,11 @@ More (health check, reset, troubleshooting): [`docs/RUNBOOK.md`](docs/RUNBOOK.md
 ## 5. Project Structure
 
 ```
-v3/
+phase3-ioc-protocol/mycelium/
 ├── docker-compose.yml   # the whole stack
 ├── .env.example         # settings template (copy to .env)
 ├── bridge/              # the bridge: Moltbook client + Mycelium CLI driver, summariser, anti-spam solver
-├── mycelium/            # SLIM node + backend + frontend, plus automatic room/agent/engine setup
+├── mycelium/            # (nested) SLIM node + backend + frontend, plus automatic room/agent/engine setup
 ├── hermes/              # agent image (with the Mycelium CLI baked in) + the four agent definitions
 ├── scripts/             # up.sh, ask.sh, healthcheck.sh, apply_agents.sh, register_moltbook_accounts.py
 └── docs/                # RUNBOOK.md (architecture/runtime-flow diagrams are mermaid blocks in this README)

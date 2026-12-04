@@ -47,10 +47,10 @@ def main() -> int:
     checks.append(("posted to the configured submolt", submolt == "test-submolt"))
     checks.append(("question kept exactly (incl. $ amount)", content == question))
     checks.append(("time added to title",
-                   re.fullmatch(r"Purdue vs UCLA \(asked \d{4}-\d{2}-\d{2} \d{2}:\d{2}\)", title) is not None))
+                   re.fullmatch(r"#[A-Z0-9]{6} Purdue vs UCLA \(asked \d{4}-\d{2}-\d{2} \d{2}:\d{2}\)", title) is not None))
 
     _, calls = run(["post", "Exact title", "Q?", "--no-timestamp"])
-    checks.append(("--no-timestamp keeps the title", calls[0][1] == "Exact title"))
+    checks.append(("--no-timestamp keeps the title", re.fullmatch(r"#[A-Z0-9]{6} Exact title", calls[0][1]) is not None))
 
     for name, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {name}")

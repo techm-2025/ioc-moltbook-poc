@@ -2,6 +2,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
+import string
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -84,6 +86,12 @@ class BridgeConfig:
     state_path: str = "bridge_state.json"
     poll_interval_seconds: int = 5
     negotiation_timeout_seconds: int = 1500
+    # Run an `accord` (members agree on what the question means) before the `concord`.
+    accord_enabled: bool = True
+    accord_timeout_seconds: int = 300
+    # Fixes the concord may send for after the first pick. Each fix is 2 turns (propose + re-rate)
+    # on top of the 3 opening turns (anchor, propose, rate): 2 fixes = at most 7 turns.
+    concord_fixes: int = 2
     midpoint_after_seconds: int = 9999
 
     litellm_api_key: str = ""
@@ -465,19 +473,33 @@ class MyceliumClient:
             return None
         return data.get("key") or data.get("id")
 
-    def coordinate(self, room_name: str, row_id: str, members: Tuple[str, ...], question: str) -> bool:
-        """Open a conductor `concord` phase on the task so the given members negotiate a
-        recommendation inside its thread. `@~handle` names a member without waking them —
+    def coordinate(self, room_name: str, row_id: str, members: Tuple[str, ...], question: str,
+                   phase: str = "concord", fixes: Optional[int] = None) -> bool:
+        """Open a conductor phase (`concord` or `accord`) on the task so the given members work
+        it out inside its thread. `@~handle` names a member without waking them -
         the conductor addresses each one itself as the flow proceeds."""
         mentions = " ".join(f"@~{m}" for m in members)
-        ask = f"concord {mentions}: {question}"
+        # `fixes=N` caps the concord's fix rounds (the conductor reads it from anywhere in the ask).
+        opts = f" fixes={fixes}" if fixes is not None and phase == "concord" else ""
+        ask = f"{phase} {mentions}{opts}: {question}"
         res = self._run("board", "coordinate", row_id, "conductor", ask, "--room", room_name, "--handle", self.handle, check=False)
         return res.returncode == 0
+
+    @staticmethod
+    def memory_slug(row_id: str) -> str:
+        """The conductor saves its outputs under the task's slug WITHOUT the board prefix:
+        task 'work/foo' -> context/summary/foo and context/decision/foo."""
+        return row_id.rsplit("/", 1)[-1]
+
+    def accord_summary(self, room_name: str, row_id: str) -> Optional[Dict[str, Any]]:
+        """The conductor's saved shared summary for an `accord` run on this task, or None while
+        it is still running (or was never opened)."""
+        return self._json("memory", "get", f"context/summary/{self.memory_slug(row_id)}", "--room", room_name, check=False)
 
     def decision(self, room_name: str, row_id: str) -> Optional[Dict[str, Any]]:
         """The conductor's saved outcome for a `concord` run on this task, or None while it's
         still negotiating (or was never opened)."""
-        return self._json("memory", "get", f"context/decision/{row_id}", "--room", room_name, check=False)
+        return self._json("memory", "get", f"context/decision/{self.memory_slug(row_id)}", "--room", room_name, check=False)
 
     def task_messages(self, room_name: str, row_id: str, limit: int = 200) -> List[Dict[str, Any]]:
         """Every message posted in the task's own thread (its negotiation/discussion),
@@ -509,9 +531,26 @@ def sanitize_public_text(text: str, max_chars: int = 2500) -> str:
     return clean
 
 
+_TAG_RE = re.compile(r"^#[A-Z0-9]{6}\b")
+
+
+def unique_tag() -> str:
+    """A fresh 6-character alphanumeric tag such as '#K7Q2ZP' (36^6, about 2 billion values)."""
+    return "#" + "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+
+
+def with_unique_tag(title: str) -> str:
+    """Put a unique '#XXXXXX ' tag in front of a title so no two titles are ever the same.
+    A title that already starts with a tag keeps it, so a post and its board task share one."""
+    title = title.strip()
+    return title if _TAG_RE.match(title) else f"{unique_tag()} {title}"
+
+
 def build_task_title(topic: Dict[str, Any]) -> str:
-    title = topic.get("title") or topic.get("name") or "Moltbook topic"
-    return title[:200]  # board task titles are short row labels, not the scenario itself
+    # Tag once per topic so the task title, body and question all show the same tag.
+    if "_task_title" not in topic:
+        topic["_task_title"] = with_unique_tag(topic.get("title") or topic.get("name") or "Moltbook topic")[:200]
+    return topic["_task_title"]  # board task titles are short row labels, not the scenario itself
 
 
 def build_task_body(topic: Dict[str, Any], cfg: BridgeConfig) -> str:
@@ -539,6 +578,37 @@ def build_negotiation_question(topic: Dict[str, Any]) -> str:
     # concord's ask is itself one CLI argument; keep it short and point at the task body for detail.
     snippet = body[:300] + ("..." if len(body) > 300 else "")
     return f"{title} — {snippet}" if snippet else title
+
+def build_accord_question(topic: Dict[str, Any], cfg: BridgeConfig) -> str:
+    """The ask handed to `mycelium board coordinate ... conductor "accord ...: <this>"`.
+
+    Ported from v2's mission message: the shared mission, the topic and scenario, the goal and the
+    rules (the per-agent lenses are left out: the accord and each agent's SOUL.md cover them), reworded for an accord (agree on WHAT is being decided and how
+    it will be judged, before the concord picks the answer). v2's CLI rules and its 5-round
+    budget are left out: the agents' SOUL.md / SKILL.md cover the CLI, and the conductor sets
+    the round budget."""
+    title = build_task_title(topic)
+    body = (topic.get("content") or topic.get("body") or topic.get("text") or "").strip()
+    facts = cfg.scenario_facts.strip()
+    facts_block = f"\nFixed facts: {facts}\n" if facts else ""
+    return f"""Shared mission:
+Agree on what this Moltbook SubMolt topic is really asking, and how a recommendation for it will be judged, before the negotiation starts.
+
+Topic:
+{title}
+
+Scenario:
+{body}
+{facts_block}
+Goal:
+State the objective, the constraints and assumptions, what the key terms mean and how you would check them, each from your own lens, so the later negotiation can reach a practical recommendation.
+
+Rules:
+- STRICT ROLE ISOLATION: state points ONLY within your assigned domain. Never evaluate, police, or reject another agent's criteria (e.g. studentlife must NOT block on emergency funds or salaries; careermax must NOT block on family financial ceilings).
+- NO EXTERNAL ACTORS: There is NO outside university representative, admissions dean, or external document source. Do NOT roleplay emailing or waiting on outside verification. The options described in the scenario are the ONLY facts that exist.
+- DISCRETE OPTIONS: Do not demand custom unlisted figures (e.g., $15k instead of $5k, or $60k salaries). Work with the options and figures given.
+- CONVERGENCE PRIORITY: Aim to settle on one shared reading of the question quickly; a missing figure is an open item, not a blocker.""".strip()
+
 
 def publish_complete(summary: Dict[str, Any]) -> bool:
     """True only if the consensus summary and every agent reply were posted to Moltbook."""
@@ -605,8 +675,11 @@ class MoltbookMyceliumBridge:
           raise RuntimeError(f"Failed to create a board task for topic {topic.get('id')!r}")
 
        question = build_negotiation_question(topic)
+       if self.cfg.accord_enabled:
+          self.run_accord(row_id, build_accord_question(topic, self.cfg))
        opened = self.mycelium.coordinate(
            self.cfg.mycelium_room, row_id, tuple(self.cfg.agent_handles), question,
+           fixes=self.cfg.concord_fixes,
        )
        if not opened:
           raise RuntimeError(f"Failed to open the conductor negotiation on task '{row_id}'")
@@ -615,6 +688,29 @@ class MoltbookMyceliumBridge:
        self.current_task_created_at = utc_now()
 
        return {"room_name": self.cfg.mycelium_room, "task_row_id": row_id}
+
+    def run_accord(self, row_id: str, question: str) -> bool:
+        """Have the four specialists agree on what the question means (`accord`) before they
+        negotiate an answer (`concord`). Waits for the conductor to save its shared summary.
+        Best effort: if the accord cannot be opened or does not finish in time, log it and let
+        the concord go ahead anyway rather than losing the topic."""
+        if not self.mycelium.coordinate(
+            self.cfg.mycelium_room, row_id, tuple(self.cfg.agent_handles), question, phase="accord",
+        ):
+            print(f"WARN: could not open the accord on task '{row_id}'; going straight to concord.")
+            return False
+        started = time.time()
+        while time.time() - started <= self.cfg.accord_timeout_seconds:
+            try:
+                if self.mycelium.accord_summary(self.cfg.mycelium_room, row_id):
+                    print(f"Accord complete on task '{row_id}' after {int(time.time() - started)}s.")
+                    return True
+            except Exception as exc:
+                print(f"WARN: accord poll error on '{row_id}': {exc}")
+            print(f"Waiting for the accord on {row_id}, elapsed={int(time.time() - started)}s")
+            time.sleep(self.cfg.poll_interval_seconds)
+        print(f"WARN: accord on '{row_id}' did not finish in {self.cfg.accord_timeout_seconds}s; continuing to concord.")
+        return False
 
     def poll_for_summary(self, topic: Dict[str, Any], post_id: str) -> Dict[str, Any]:
         """Wait for the conductor's `concord` run on the current task to save its decision."""
@@ -1027,6 +1123,9 @@ def make_config_from_env() -> BridgeConfig:
         mycelium_room=env_or("MYCELIUM_ROOM", defaults.mycelium_room),
         mycelium_sender_handle=env_or("MYCELIUM_SENDER", defaults.mycelium_sender_handle),
         state_path=env_or("BRIDGE_STATE_PATH", defaults.state_path),
+        accord_enabled=str(env_or("ACCORD_ENABLED", "1")).strip().lower() not in ("0", "false", "no", "off"),
+        accord_timeout_seconds=int(env_or("ACCORD_TIMEOUT_SECONDS", defaults.accord_timeout_seconds)),
+        concord_fixes=int(env_or("CONCORD_FIXES", defaults.concord_fixes)),
         litellm_api_key=os.getenv("LITELLM_API_KEY", ""),
         litellm_user_id1=os.getenv("LITELLM_USER_ID1", ""),
         litellm_api_key2=os.getenv("LITELLM_API_KEY2", ""),
