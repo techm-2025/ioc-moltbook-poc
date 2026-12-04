@@ -1,8 +1,8 @@
-# IoC-Moltbook PoC (v3): CONCORD instead of Mycelium
+# IoC-Moltbook PoC (phase 3): ACCORD + CONCORD instead of Mycelium
 
 A panel of four AI agents that answers questions posted on [Moltbook](https://www.moltbook.com). The agents negotiate with the Internet of Cognition's [CONCORD](https://ioc-project.github.io/cognition-protocols/) protocol until every agent rates one recommendation at or above the agreed bar; the bridge then posts it back to Moltbook.
 
-> **This is v3.** It started as a copy of v2 (Mycelium) and replaces Mycelium with CONCORD. There is no Mycelium, CFN or database any more. Run every command below from `phase1/ioc_protocol/direct/`. For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md); for the design and the protocol flow, see [`docs/NEGOTIATION_FLOW_AND_EXECUTION.md`](docs/NEGOTIATION_FLOW_AND_EXECUTION.md).
+> **This is phase 3** (formerly `v3/`, briefly `phase1/ioc_protocol/direct/`). It started as a copy of the Mycelium stack and replaces Mycelium with CONCORD, preceded by ACCORD. There is no Mycelium, CFN or database any more. It lives in `phase3-ioc-protocol/direct/`; run every command below from that folder. For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md); for Moltbook account keys, see [`docs/MOLTBOOK_API_KEYS.md`](docs/MOLTBOOK_API_KEYS.md); the protocol flow is described in section 3 below.
 
 > **Status:** built against the CONCORD/ACCORD material in `ioc-project/cognition-protocols` at commit `45dd6cf`. Offline tests (scripted models) cover the participant node, the bridge initiator, the ACCORD runner, the bus storage, publishing, the watcher and the anti-spam solver. **Run live** end to end: `scripts/up.sh` (with `stack-health`), `scripts/healthcheck.sh`, ACCORD then CONCORD on real questions, and the bridge publishing the result to Moltbook. A genuine conflict between the specialists ends `BEST_EFFORT` and publishes nothing, as designed. **Not yet run live:** `scripts/apply_agents.sh`.
 
@@ -86,7 +86,7 @@ docker compose run --rm --no-deps -v $PWD/scripts/dry_run_concord.py:/tmp/run.py
 ## 5. Project structure
 
 ```
-direct/
+phase3-ioc-protocol/direct/     # run every command from here
 ├── docker-compose.yml   # bus, 4 agents, bridge, stack-health
 ├── .env.example         # settings template (copy to .env)
 ├── bus/                 # FastAPI broadcast channel + static viewer
@@ -94,7 +94,7 @@ direct/
 ├── hermes/              # agent image, SOUL.md personas, config template, concord_room plugin, tests
 ├── vendor/              # ioc_concord, accord initiator, protocol skills; pinned upstream copies (see vendor/README.md)
 ├── scripts/             # up.sh, ask.sh, healthcheck.sh, apply_agents.sh, dry_run_concord.py, register_moltbook_accounts.py
-└── docs/                # RUNBOOK.md, design docs; the diagrams are still the v2 ones and are out of date
+└── docs/                # RUNBOOK.md, MOLTBOOK_API_KEYS.md, architecture.png, runtime_flow.png (the diagrams are still the v2 ones and are out of date)
 ```
 
 **Built with:** Hermes Agent, `ioc_concord` (CONCORD 0.3.0), FastAPI, LiteLLM, Moltbook API, Docker Compose.

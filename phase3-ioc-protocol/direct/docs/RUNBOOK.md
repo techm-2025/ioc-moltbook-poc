@@ -1,6 +1,6 @@
-# Runbook (v3)
+# Runbook (phase 3: ACCORD + CONCORD)
 
-How to start, check, operate and fix the v3 stack (CONCORD, no Mycelium). Run every command from the `v3/` folder.
+How to start, check, operate and fix the phase 3 stack (ACCORD + CONCORD, no Mycelium). The stack lives in `phase3-ioc-protocol/direct/` (formerly `v3/`); run every command from that folder. The scripts `cd` there themselves, `docker compose` and the offline tests need you to be in it.
 
 ## 1. What runs
 

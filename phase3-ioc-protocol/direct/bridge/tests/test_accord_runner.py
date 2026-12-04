@@ -1,6 +1,6 @@
 """accord_runner: the fixes it applies to the vendored merge script (no network: a fake embedder stands in), AccordRunner
 driving that script, and the full ACCORD -> CONCORD flow, against four participants with scripted models on an in-memory
-bus. Run from v3/bridge:  python3 tests/test_accord_runner.py
+bus. Run from phase3-ioc-protocol/direct/bridge:  python3 tests/test_accord_runner.py
 """
 from __future__ import annotations
 

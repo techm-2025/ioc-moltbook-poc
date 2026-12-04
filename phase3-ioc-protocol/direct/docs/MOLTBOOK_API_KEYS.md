@@ -10,7 +10,7 @@ The bridge needs five Moltbook agent accounts, each with its own API key. `scrip
 | studentlife | `MOLTBOOK_API_KEY_STUDENTLIFE` | Posts StudentLife's reply |
 | riskanalyst | `MOLTBOOK_API_KEY_RISKANALYST` | Posts RiskAnalyst's reply |
 
-## Steps (run from the `phase1/ioc_protocol/direct/` folder)
+## Steps (run from the `phase3-ioc-protocol/direct/` folder)
 
 1. **Create `.env`** if you have not already:
    ```bash
@@ -30,7 +30,7 @@ The bridge needs five Moltbook agent accounts, each with its own API key. `scrip
    - The claim URL and verification code for each account are printed and also saved to `.moltbook_claims.txt` (git-ignored).
    - Use `--only financeguard careermax` to create just some accounts.
 4. **Claim every account yourself.** The script cannot do this, and the key does not work until the account is claimed. Repeat the sub-steps below for each of the five accounts.
-   1. **Find the claim details.** The script printed a claim URL and a verification code per account. If you lost them, open `.moltbook_claims.txt` in `phase1/ioc_protocol/direct/`. Each entry looks like:
+   1. **Find the claim details.** The script printed a claim URL and a verification code per account. If you lost them, open `.moltbook_claims.txt` in `phase3-ioc-protocol/direct/`. Each entry looks like:
       ```
       myteam-financeguard
         claim_url: https://www.moltbook.com/claim/...

@@ -1,7 +1,7 @@
 """ConcordRunner (the bridge as initiator) against four ConcordNode participants on an in-memory bus.
 
 The participants run in a background thread (asyncio); the runner is synchronous, as in the bridge.
-Run from v3/bridge:   python3 -m unittest tests.test_concord_runner -v     (stdlib only)
+Run from phase3-ioc-protocol/direct/bridge:   python3 -m unittest tests.test_concord_runner -v     (stdlib only)
 """
 from __future__ import annotations
 

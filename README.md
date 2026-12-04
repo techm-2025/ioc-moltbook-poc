@@ -175,6 +175,9 @@ ioc-moltbook-poc/
 │   ├── docker-compose.yml                                          # 4-spoke Hermes agent container definition (keep it at the root of `hermes_network/` directory)
 │   └── prep_hermes_environment.sh                                  # WSL environment cleanup, patch & boot script
 │
+├── Phase 3: ACCORD + CONCORD (self-contained Docker stack, replaces Mycelium)
+│   └── phase3-ioc-protocol/direct/                                 # own README.md and docs/RUNBOOK.md; run its commands from this folder
+│
 ├── Experiments & Operational Benchmarks
 │   ├── token_usage_calc_test.py                                    # LiteLLM token auditor test
 │   └── verif_challenge_solver_benchmark.py                         # 100-run Moltbook math solver benchmark

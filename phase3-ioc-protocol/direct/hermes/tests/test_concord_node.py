@@ -1,10 +1,10 @@
 """Four ConcordNode participants + an initiator over an in-memory broadcast, with scripted "models".
 
-No Hermes, no network, no LLM. Run from v3/:
+No Hermes, no network, no LLM. Run from phase3-ioc-protocol/direct/:
 
     python3 -m unittest hermes.tests.test_concord_node -v      (or: python3 hermes/tests/test_concord_node.py)
 
-Needs only the standard library; ioc_concord comes from v3/vendor (added to sys.path below).
+Needs only the standard library; ioc_concord comes from vendor/ (added to sys.path below).
 """
 from __future__ import annotations
 
