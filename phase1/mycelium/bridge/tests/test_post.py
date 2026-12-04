@@ -3,7 +3,7 @@
 Moltbook client (nothing is sent).
 
     docker compose run --rm -T --no-deps --entrypoint python bridge tests/test_post.py
-    python3 bridge/tests/test_post.py       # from v2/, if `requests` is installed
+    python3 bridge/tests/test_post.py       # from phase1/mycelium/, if `requests` is installed
 """
 import argparse
 import os

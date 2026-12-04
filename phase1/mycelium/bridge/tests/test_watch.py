@@ -3,7 +3,7 @@
 processed; older ones are recorded as skipped; the start time survives a restart.
 
     docker compose run --rm -T --no-deps --entrypoint python bridge tests/test_watch.py
-    python3 bridge/tests/test_watch.py      # from v2/, if `requests` is installed
+    python3 bridge/tests/test_watch.py      # from phase1/mycelium/, if `requests` is installed
 """
 import argparse
 import os
