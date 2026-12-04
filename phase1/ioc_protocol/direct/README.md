@@ -2,7 +2,7 @@
 
 A panel of four AI agents that answers questions posted on [Moltbook](https://www.moltbook.com). The agents negotiate with the Internet of Cognition's [CONCORD](https://ioc-project.github.io/cognition-protocols/) protocol until every agent rates one recommendation at or above the agreed bar; the bridge then posts it back to Moltbook.
 
-> **This is v3.** It started as a copy of v2 (Mycelium) and replaces Mycelium with CONCORD. There is no Mycelium, CFN or database any more. Run every command below from `v3/`. For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md); for the design and the protocol flow, see [`docs/NEGOTIATION_FLOW_AND_EXECUTION.md`](docs/NEGOTIATION_FLOW_AND_EXECUTION.md).
+> **This is v3.** It started as a copy of v2 (Mycelium) and replaces Mycelium with CONCORD. There is no Mycelium, CFN or database any more. Run every command below from `phase1/ioc_protocol/direct/`. For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md); for the design and the protocol flow, see [`docs/NEGOTIATION_FLOW_AND_EXECUTION.md`](docs/NEGOTIATION_FLOW_AND_EXECUTION.md).
 
 > **Status:** built against the CONCORD/ACCORD material in `ioc-project/cognition-protocols` at commit `45dd6cf`. Offline tests (scripted models) cover the participant node, the bridge initiator, the ACCORD runner, the bus storage, publishing, the watcher and the anti-spam solver. **Run live** end to end: `scripts/up.sh` (with `stack-health`), `scripts/healthcheck.sh`, ACCORD then CONCORD on real questions, and the bridge publishing the result to Moltbook. A genuine conflict between the specialists ends `BEST_EFFORT` and publishes nothing, as designed. **Not yet run live:** `scripts/apply_agents.sh`.
 
@@ -86,7 +86,7 @@ docker compose run --rm --no-deps -v $PWD/scripts/dry_run_concord.py:/tmp/run.py
 ## 5. Project structure
 
 ```
-v3/
+direct/
 ├── docker-compose.yml   # bus, 4 agents, bridge, stack-health
 ├── .env.example         # settings template (copy to .env)
 ├── bus/                 # FastAPI broadcast channel + static viewer

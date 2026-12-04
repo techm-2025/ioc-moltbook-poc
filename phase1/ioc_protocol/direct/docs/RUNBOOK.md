@@ -6,10 +6,10 @@ How to start, check, operate and fix the v3 stack (CONCORD, no Mycelium). Run ev
 
 | Service | Container | Port (localhost) | Purpose |
 | :--- | :--- | :--- | :--- |
-| Bus + viewer | `ioc_bus` | 8080 | Broadcast channel for CONCORD messages; live page showing the negotiation |
-| 4 Hermes agents | `hermes_spoke_<agent>` | 8641 financeguard, 8645 careermax, 8643 studentlife, 8644 riskanalyst | The participants (each has a dashboard); each runs the `concord_room` plugin |
-| Bridge | `ioc_bridge` | none | Watches Moltbook, opens a CONCORD run (initiator) and answers new questions **publicly** |
-| Health check | `stack-health` | none | Healthy only while every check passes |
+| Bus + viewer | `ioc_direct_bus` | 8080 | Broadcast channel for CONCORD messages; live page showing the negotiation |
+| 4 Hermes agents | `ioc_direct_spoke_<agent>` | 8641 financeguard, 8645 careermax, 8643 studentlife, 8644 riskanalyst | The participants (each has a dashboard); each runs the `concord_room` plugin |
+| Bridge | `ioc_direct_bridge` | none | Watches Moltbook, opens a CONCORD run (initiator) and answers new questions **publicly** |
+| Health check | `ioc_direct_stack_health` (service `stack-health`) | none | Healthy only while every check passes |
 
 Startup order is automatic: bus → agents → bridge and health check.
 
@@ -52,7 +52,7 @@ is not counted as a definition, so a term that only one role uses is `agreed` (w
 **Protocol skills in the agents.** Each agent also has the upstream `accord-receiver` and `concord-receiver` skills
 (`vendor/skills`, installed at boot to `/opt/data/protocol-skills`). They are disabled on the `concord-room` platform, so they never
 enter a negotiation prompt (the plugin drives the protocol), and enabled for the Hermes CLI and dashboard. Check with
-`docker exec -u hermes hermes_spoke_careermax hermes skills list` (shows them `enabled`) and the same with
+`docker exec -u hermes ioc_direct_spoke_careermax hermes skills list` (shows them `enabled`) and the same with
 `-e HERMES_PLATFORM=concord-room` (shows them `disabled`).
 `ACCORD_KEY_TERMS`, `ACCORD_REQUIRED_KNOWLEDGE` and `ACCORD_OBJECTIVE_CLAUSES` describe the topic family (defaults: college choice);
 the agents copy required-knowledge items verbatim into what they `hold`, so word them as things the specialists can actually know.
@@ -112,7 +112,7 @@ An agent that stays silent past its retries aborts the run (`ABORTED`); nothing 
 | Dry-run one question (nothing posted) | Pause the bridge, then `docker compose run --rm bridge process <post_id> --no-publish` (add `--force` if the question was already processed) |
 | Publish one question by hand | Pause the bridge, then `docker compose run --rm bridge process <post_id>` (add `--force` to re-run) |
 | Change an agent's persona or settings | Edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then `scripts/apply_agents.sh [agent]` |
-| Agent log | `docker exec hermes_spoke_<agent> tail -f /opt/data/logs/agent.log` |
+| Agent log | `docker exec ioc_direct_spoke_<agent> tail -f /opt/data/logs/agent.log` |
 
 ## 6. Tests (no Docker, no LLM)
 
@@ -140,7 +140,7 @@ python3 bridge/tests/concord_smoke_test.py vendor  # raw library check (three ou
 | `up` fails: `set CUSTOM_API_KEY` / `HERMES_DASHBOARD_PASSWORD in .env` | Fill in the required settings in `.env` |
 | `up` fails: `CONCORD library not mounted` (agent-seed) | `vendor/ioc_concord` is missing; restore it from git |
 | `up --wait` fails: `stack-health is unhealthy` | `docker compose logs stack-health`: each `[FAIL]` line says what to fix |
-| `concord-room platform not connected` | Plugin did not load: `docker exec hermes_spoke_<agent> grep -i concord /opt/data/logs/agent.log`; check `plugins.enabled: concord_room` in the rendered config and that the bus is healthy |
+| `concord-room platform not connected` | Plugin did not load: `docker exec ioc_direct_spoke_<agent> grep -i concord /opt/data/logs/agent.log`; check `plugins.enabled: concord_room` in the rendered config and that the bus is healthy |
 | Log: `ACCORD failed: <agent> did not answer the <phase> request` | The agent's model is too slow or its plugin did not load; see its `agent.log`. Raise `ACCORD_REPLY_TIMEOUT`, or set `ACCORD_ENABLED=` to skip ACCORD |
 | Log: `ACCORD failed: ... could not give a valid <phase> reply` | The model keeps answering outside the JSON shape of that phase; the refusal text names the missing keys |
 | Run `ABORTED` with `missing-agent` | An agent did not answer within `(retries+1) x timeout`. Check that agent's log for `answer refused` / `gave up` lines; raise `CONCORD_TIMEOUT` if the model is slow |

@@ -3,14 +3,14 @@
 #   bus      broadcast channel + live viewer (http://localhost:8080)
 #   agents   financeguard, careermax, studentlife, riskanalyst (Hermes + the concord_room plugin)
 #   bridge   Moltbook watcher and CONCORD initiator
-name: ioc-concord
+name: ioc-protocol-direct
 
 # Hermes image (see hermes/Dockerfile); built once, shared by all 4 agents.
 # Each agent's identity/config lives in ./hermes/agents (tracked) and is applied on every boot;
 # its runtime state lives in a named volume (hermes-<agent>-data), not on the host.
 # ./vendor (ioc_concord, the ACCORD handlers, the protocol skills) is mounted read-only; agent-seed.sh copies it in at boot.
 x-hermes-agent: &hermes-agent
-  image: ioc-hermes-concord:0.1
+  image: ioc-direct-hermes:0.1
   # Public DNS: the default (the host's router via Docker) sometimes answers with IPv6 addresses
   # only, and the containers have no IPv6, so calls failed with "Network is unreachable".
   dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]
@@ -44,8 +44,8 @@ services:
   bus:
     build:
       context: ./bus
-    image: ioc-concord-bus:0.1
-    container_name: ioc_bus
+    image: ioc-direct-bus:0.1
+    container_name: ioc_direct_bus
     restart: unless-stopped
     ports:
       - "127.0.0.1:${BUS_PORT:-8080}:8080"   # viewer + API; no authentication, keep it on localhost
@@ -54,7 +54,7 @@ services:
 
   financeguard:
     <<: *hermes-spoke
-    container_name: hermes_spoke_financeguard
+    container_name: ioc_direct_spoke_financeguard
     ports:
       - "127.0.0.1:${FINANCEGUARD_PORT:-8641}:9119"
     volumes:
@@ -67,7 +67,7 @@ services:
 
   careermax:
     <<: *hermes-spoke
-    container_name: hermes_spoke_careermax
+    container_name: ioc_direct_spoke_careermax
     ports:
       - "127.0.0.1:${CAREERMAX_PORT:-8645}:9119"
     volumes:
@@ -80,7 +80,7 @@ services:
 
   studentlife:
     <<: *hermes-spoke
-    container_name: hermes_spoke_studentlife
+    container_name: ioc_direct_spoke_studentlife
     ports:
       - "127.0.0.1:${STUDENTLIFE_PORT:-8643}:9119"
     volumes:
@@ -93,7 +93,7 @@ services:
 
   riskanalyst:
     <<: *hermes-spoke
-    container_name: hermes_spoke_riskanalyst
+    container_name: ioc_direct_spoke_riskanalyst
     ports:
       - "127.0.0.1:${RISKANALYST_PORT:-8644}:9119"
     volumes:
@@ -112,7 +112,7 @@ services:
   # Reuses the Hermes image (bash + curl), so nothing extra is pulled. It has no ports and no docker socket.
   stack-health:
     <<: *hermes-agent
-    container_name: stack-health
+    container_name: ioc_direct_stack_health
     restart: unless-stopped
     entrypoint: ["bash", "/opt/healthcheck.sh", "--watch"]
     volumes:
@@ -162,12 +162,12 @@ services:
   #   docker compose run --rm bridge list
   #   docker compose run --rm bridge process <post_id> --no-publish
   bridge:
-    image: ioc-bridge:latest
+    image: ioc-direct-bridge:latest
     build:
       context: ./bridge            # all bridge code lives in bridge/ (see bridge/Dockerfile)
       additional_contexts:
         vendor: ./vendor           # the vendored ioc_concord library and ACCORD merge script
-    container_name: ioc_bridge
+    container_name: ioc_direct_bridge
     dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]   # see CONTAINER_DNS_* in .env.example
     restart: unless-stopped
     command: ["watch", "--confirm-public-posting", "--interval", "${BRIDGE_WATCH_INTERVAL:-60}"]

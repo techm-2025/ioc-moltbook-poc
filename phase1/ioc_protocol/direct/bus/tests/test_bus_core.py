@@ -1,4 +1,4 @@
-"""Bus storage and fan-out (stdlib only). Run from v3/bus:   python3 tests/test_bus_core.py
+"""Bus storage and fan-out (stdlib only). Run from phase1/ioc_protocol/direct/bus:   python3 tests/test_bus_core.py
 
 The FastAPI wiring in app.py is not covered here (it needs fastapi); it is exercised by `docker compose up`.
 """

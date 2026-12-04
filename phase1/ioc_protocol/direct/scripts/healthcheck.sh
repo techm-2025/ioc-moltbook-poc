@@ -81,15 +81,15 @@ run_checks() {
 
   if [ $IN_DOCKER = 0 ]; then
     hdr "1. Containers"
-    for c in ioc_bus hermes_spoke_financeguard hermes_spoke_careermax hermes_spoke_studentlife hermes_spoke_riskanalyst \
-             ioc_bridge; do
+    for c in ioc_direct_bus ioc_direct_spoke_financeguard ioc_direct_spoke_careermax ioc_direct_spoke_studentlife ioc_direct_spoke_riskanalyst \
+             ioc_direct_bridge; do
       st=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}} {{.RestartCount}}' "$c" 2>/dev/null)
       if [ -z "$st" ]; then bad "$c" "container not found; run: docker compose up -d"; continue; fi
       read -r state health restarts <<<"$st"
       if [ "$state" = running ] && { [ "$health" = healthy ] || [ "$health" = - ]; }; then
         ok "$(printf '%-30s running%s' "$c" "$([ "$health" = - ] || echo ", $health")$([ "$restarts" = 0 ] || echo ", restarts=$restarts")")"
       else
-        bad "$c is $state/$health" "docker compose logs --tail 50 ${c#hermes_spoke_}"
+        bad "$c is $state/$health" "docker compose logs --tail 50 ${c#ioc_direct_spoke_}"
       fi
     done
   fi
@@ -116,7 +116,7 @@ run_checks() {
   done
 
   hdr "4. LLM proxy (from inside Docker)"
-  la=$(llm_probe hermes_spoke_financeguard AGENT_LLM_BASE_URL CUSTOM_API_KEY)
+  la=$(llm_probe ioc_direct_spoke_financeguard AGENT_LLM_BASE_URL CUSTOM_API_KEY)
   [ "$la" = 200 ] && ok "AGENT_LLM_BASE_URL reachable with CUSTOM_API_KEY (agents)" \
     || bad "AGENT_LLM_BASE_URL not usable from Docker (HTTP ${la:-none})" "check AGENT_LLM_BASE_URL / CUSTOM_API_KEY in .env"
 

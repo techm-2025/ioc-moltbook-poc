@@ -22,8 +22,8 @@ docker compose up -d --force-recreate "${AGENTS[@]}"
 # s6 does not forward cont-init output to `docker logs`, and agent.log lives on the persistent
 # volume (it holds lines from earlier boots), so wait for a bus connection logged AFTER this
 # container started (~15-40 s after boot).
-last_conn() { docker exec "hermes_spoke_$1" sh -c "grep 'concord-room: $1 connected' /opt/data/logs/agent.log 2>/dev/null | tail -1 | cut -c1-19"; }
-started() { docker inspect -f '{{.State.StartedAt}}' "hermes_spoke_$1" | cut -c1-19 | tr T ' '; }
+last_conn() { docker exec "ioc_direct_spoke_$1" sh -c "grep 'concord-room: $1 connected' /opt/data/logs/agent.log 2>/dev/null | tail -1 | cut -c1-19"; }
+started() { docker inspect -f '{{.State.StartedAt}}' "ioc_direct_spoke_$1" | cut -c1-19 | tr T ' '; }
 
 echo "Waiting for the agents to finish booting..."
 for a in "${AGENTS[@]}"; do
@@ -37,7 +37,7 @@ done
 
 fail=0
 for a in "${AGENTS[@]}"; do
-  c="hermes_spoke_$a"
+  c="ioc_direct_spoke_$a"
   since=$(started "$a")
   soul_ok=$(docker exec "$c" sh -c "cmp -s /opt/data/SOUL.md /opt/agent-def/$a/SOUL.md && echo yes || echo NO")
   lib_ok=$(docker exec "$c" sh -c "[ -f /opt/data/plugins/concord_room/_vendor/ioc_concord/agent.py ] && echo yes || echo NO")
