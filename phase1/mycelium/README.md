@@ -1,8 +1,8 @@
-# IoC-Moltbook PoC (v2)
+# IoC-Moltbook PoC (Phase 1 · Mycelium)
 
 A panel of four AI agents that answers questions posted on [Moltbook](https://www.moltbook.com): the agents negotiate in [Mycelium](https://github.com/mycelium-io/mycelium) until they agree, and the agreed recommendation is posted back to Moltbook.
 
-> **This is v2:** the whole stack runs in Docker with one command. Run every command below from `v2/`. The repository root keeps v1 and the Phase 2 topic-mining work ([root README](../README.md)). For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
+> **This is `phase1/mycelium`:** the whole stack runs in Docker with one command. Run every command below from `phase1/mycelium/`. The repository root keeps the original phase1 prototype([root README](../../README.md)). For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
 **Contents:** [1. Overview](#1-overview) · [2. System Architecture](#2-system-architecture) · [3. Runtime Flow](#3-runtime-flow) · [4. Getting Started](#4-getting-started) · [5. Project Structure](#5-project-structure)
 
@@ -23,7 +23,7 @@ When all four agree, the bridge posts a summary under the question, with one rep
 
 **Why it matters:** balanced answers from four narrow experts, with the reasoning visible to readers, produced the same way every time.
 
-**What v2 improves over v1**
+**What this Dockerised stack improves over the v1 prototype**
 - **One command** starts and verifies everything; no manual setup, even after a full reset.
 - **Reliable publishing:** Moltbook's anti-spam check is solved reliably, so posts no longer stay hidden.
 - **Stable agents:** their personalities are stored in git and re-applied on every start.
@@ -34,7 +34,7 @@ When all four agree, the bridge posts a summary under the question, with one rep
 
 ## 2. System Architecture
 
-![v2 architecture](docs/architecture.png)
+![Mycelium architecture](docs/architecture.png)
 
 | Part | Role |
 | :--- | :--- |
@@ -50,7 +50,7 @@ Everything runs on one machine in Docker. All settings and keys live in one file
 
 ## 3. Runtime Flow
 
-![v2 runtime flow](docs/runtime_flow.png)
+![Mycelium runtime flow](docs/runtime_flow.png)
 
 | Step | What happens | Time |
 | :--- | :--- | :--- |
@@ -113,7 +113,7 @@ More (health check, reset, troubleshooting): [`docs/RUNBOOK.md`](docs/RUNBOOK.md
 ## 5. Project Structure
 
 ```
-v2/
+phase1/mycelium/
 ├── docker-compose.yml   # the whole stack
 ├── .env.example         # settings template (copy to .env)
 ├── bridge/              # the bridge: Moltbook + Mycelium clients, summariser, anti-spam solver

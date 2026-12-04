@@ -3,7 +3,7 @@
 failing Mycelium never raises.
 
     docker compose run --rm -T --no-deps --entrypoint python bridge tests/test_clear_plan.py
-    python3 bridge/tests/test_clear_plan.py      # from v2/, if `requests` is installed
+    python3 bridge/tests/test_clear_plan.py      # from phase1/mycelium/, if `requests` is installed
 """
 import os
 import sys

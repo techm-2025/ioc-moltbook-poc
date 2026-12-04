@@ -1,6 +1,6 @@
-# Runbook (v2)
+# Runbook (phase1/mycelium)
 
-How to start, check, operate and fix the v2 stack. Run every command from the `v2/` folder.
+How to start, check, operate and fix the phase1/mycelium stack. Run every command from the `phase1/mycelium/` folder.
 
 ## 1. What runs
 
