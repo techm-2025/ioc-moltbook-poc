@@ -4,6 +4,7 @@ carries on to the concord if the accord never finishes, and skips it when ACCORD
 
     docker compose run --rm -T --no-deps --entrypoint python bridge tests/test_accord.py
 """
+import json
 import os
 import sys
 import tempfile
@@ -71,6 +72,27 @@ assert bs.format_accord_summary({"value": '{"points": ["a", "b"]}'}) == "points:
 assert bs.format_accord_summary("## Summary\n- objective: x") == "## Summary - objective: x"
 long = bs.format_accord_summary("x" * 5000)
 assert len(long) == bs.ACCORD_SUMMARY_MAX_CHARS and long.endswith("..."), len(long)
+
+# The conductor's real summary: {"value": {"text": markdown}} whose first ~1,400 characters echo
+# the accord's own ask. The echo, title and footer must go; the agreed sections must come through.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "accord_summary_purdue_ucla.json")) as f:
+    REAL = json.load(f)
+agreed = bs.format_accord_summary(REAL)
+assert len(agreed) <= bs.ACCORD_SUMMARY_MAX_CHARS, len(agreed)
+for gone in ("The ask:", "Shared mission", "STRICT ROLE ISOLATION", "# Shared summary", "Worked out by",
+             "discuss it", "mycelium board send", "**", "stated by", "Only one person said this", "p1"):
+    assert gone not in agreed, (gone, agreed)
+for kept in ("Objective: Determine the most affordable", "(financeguard)", "(careermax)",
+             "Constraints:", "(financeguard, careermax, riskanalyst)", "Assumptions:",
+             "directly reduces UCLA's annual out-of-pocket costs", "Checks:", "renewal terms of the UCLA scholarship",
+             "Open:"):
+    assert kept in agreed, (kept, agreed)
+assert agreed.index("Objective:") < agreed.index("Constraints:") < agreed.index("Checks:"), agreed
+assert "outside my lens" not in agreed   # a lens declining to check is not a check
+assert "\n" not in agreed and "...." not in agreed and "@" not in agreed, agreed
+# A smaller cap keeps whole items (in section order) instead of cutting one mid-word.
+small = bs.format_accord_summary(REAL, max_chars=400)
+assert len(small) <= 400 and small.startswith("Objective:") and small.endswith(".") and "..." not in small[-4:-1], small
 assert bs.format_accord_summary(None) is None and bs.format_accord_summary({"value": {}}) is None
 
 b, calls = make_bridge(accord_done_after=10**6, timeout=20)   # never finishes -> still concord

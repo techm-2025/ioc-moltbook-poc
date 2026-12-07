@@ -571,7 +571,8 @@ or person to consult — the options already described above are the only facts 
 """.strip()
 
 
-ACCORD_SUMMARY_MAX_CHARS = 600
+ACCORD_SUMMARY_MAX_CHARS = 2000
+ACCORD_ITEM_MAX_CHARS = 100
 
 # Bookkeeping fields of a memory entry, not part of what the team agreed.
 _SUMMARY_META_KEYS = {"id", "key", "room", "room_name", "created_by", "created_at", "updated_at",
@@ -607,10 +608,128 @@ def _summary_text(obj: Any) -> str:
     return str(obj)
 
 
+# The conductor's markdown summary: its `## ` sections, in the order they go into the concord's ask
+# (most important first, so a cut at the cap loses the least useful part), and the label each gets.
+_SUMMARY_SECTIONS = (
+    ("what it's for", "Objective"),
+    ("what gets delivered", "Deliverable"),
+    ("constraints", "Constraints"),
+    ("assumptions", "Assumptions"),
+    ("how we'll check", "Checks"),
+    ("open items", "Open"),
+    ("words", "Terms"),
+    ("parts of the work", "Work"),
+    ("out of scope", "Out of scope"),
+)
+_POINT_ID = re.compile(r"^\*\*(p\d+)\*\*\s*")
+
+
+def _short(text: str, limit: int = ACCORD_ITEM_MAX_CHARS) -> str:
+    """First sentence of `text`, without stray quotes, at most `limit` characters."""
+    text = re.sub(r"\s+", " ", text).strip().strip('"').strip()
+    m = re.match(r"(.+?[.!?])[\"']?(\s|$)", text)
+    if m and len(m.group(1)) >= 20:
+        text = m.group(1)
+    text = text.rstrip(".").strip()
+    if len(text) > limit:
+        cut = text[: limit - 3]
+        cut = cut[: cut.rfind(" ")] if " " in cut else cut   # end on a whole word
+        text = cut.rstrip(" ,;:") + "..."
+    return text
+
+
+def _markdown_sections(markdown: str) -> Dict[str, List[Tuple[str, List[str]]]]:
+    """`## ` section title (lower case) -> its top-level bullets, each with its sub-bullets.
+    Anything before the first section (the title, the echoed ask, "Worked out by") is dropped."""
+    sections: Dict[str, List[Tuple[str, List[str]]]] = {}
+    current: Optional[List[Tuple[str, List[str]]]] = None
+    for line in markdown.splitlines():
+        if line.startswith("## "):
+            current = sections.setdefault(line[3:].strip().lower(), [])
+        elif current is None:
+            continue
+        elif re.match(r"^- ", line):
+            current.append((line[2:].strip(), []))
+        elif re.match(r"^\s+- ", line) and current:
+            current[-1][1].append(line.strip()[2:].strip())
+        elif not line.strip() or line.startswith("discuss it:"):
+            current = None if line.startswith("discuss it:") else current
+    return sections
+
+
+def _condense_summary_markdown(markdown: str, max_chars: int = ACCORD_SUMMARY_MAX_CHARS) -> Optional[str]:
+    """The conductor's `# Shared summary` markdown as one line of labelled clauses
+    (`Objective: ...; ... Constraints: ...`) of at most `max_chars`, or None if it has none of the
+    known sections. Whole items are kept or left out, in section order, so nothing is cut mid-word."""
+    sections = _markdown_sections(markdown)
+    if not any(key in sections for key, _ in _SUMMARY_SECTIONS):
+        return None
+
+    point_text: Dict[str, str] = {}
+    for items in sections.values():
+        for head, subs in items:
+            m = _POINT_ID.match(head)
+            if m:
+                rest = head[m.end():]
+                if subs:   # "said in different words by ...": the first wording stands for all
+                    rest = subs[0].split(":", 1)[-1]
+                point_text[m.group(1)] = _short(re.sub(r"\(stated by [^)]*\)", "", rest), 45)
+
+    def item(section: str, head: str, subs: List[str]) -> Optional[str]:
+        head = _POINT_ID.sub("", head)
+        if section == "words":
+            m = re.match(r"\*\*(.+?)\*\*\s*(.*)", head)
+            term, rest = (m.group(1), m.group(2)) if m else ("", head)
+            if subs or "different senses" in rest:
+                return f"{term} (meaning differs by lens)"
+            rest = re.sub(r"\s*\([^)]*\)\s*$", "", rest.lstrip(": "))   # drop "(who said it)"
+            return f"{term} = {_short(rest)}" if term else _short(rest)
+        if section == "open items":
+            # Every lens states its own points, so "only one person said this" is the normal case;
+            # reworded points and words with several senses are already marked in their sections.
+            if head.lower().startswith(("only one person said this", "said in different words",
+                                        "a word used in different senses")):
+                return None
+            label, _, ids = head.partition(":")
+            found = [point_text[i] for i in re.findall(r"\bp\d+\b", ids) if i in point_text]
+            return f"{label.strip()}: {', '.join(found)}" if found else _short(head)
+        if section == "how we'll check" and re.search(r"outside my (lens|scope)|will not be checking", head, re.I):
+            return None
+        m = re.match(r"said in different words by ([^.]+)\.", head)
+        if m and subs:
+            return f"{_short(subs[0].split(':', 1)[-1])} ({m.group(1).strip()})"
+        who = re.search(r"\(stated by [^:]*:\s*([^)]+)\)", head) or re.search(r"\(([a-z, ]+?)(;[^)]*)?\)\s*$", head)
+        body = re.sub(r"\s*\([^)]*\)\s*$", "", head)
+        return f"{_short(body)} ({who.group(1).strip()})" if who else _short(body)
+
+    out = ""
+    for key, label in _SUMMARY_SECTIONS:
+        clause = ""
+        for part in (t for t in (item(key, h, s) for h, s in sections.get(key, [])) if t):
+            candidate = f"{clause}; {part}" if clause else f"{label}: {part}"
+            if len(out) + len(candidate) + 2 > max_chars:   # +2 for ". " / the final "."
+                continue   # a later, shorter item of this section may still fit
+            clause = candidate
+        if clause:
+            clause += "" if clause.endswith("...") else "."
+            out = f"{out} {clause}" if out else clause
+    return out or None
+
+
 def format_accord_summary(summary: Any, max_chars: int = ACCORD_SUMMARY_MAX_CHARS) -> Optional[str]:
     """A short, one-line, mention-free version of the accord's shared summary to put in the
-    concord's ask, or None when there is nothing usable."""
-    text = re.sub(r"\s+", " ", _summary_text(summary)).strip()
+    concord's ask, or None when there is nothing usable.
+
+    The conductor saves `{"value": {"text": "<markdown>"}}` whose first ~1,400 characters echo the
+    accord's own ask; that part is dropped and the agreed sections are condensed, so the cap is
+    spent on what the specialists agreed rather than on the prompt they were given."""
+    raw = summary
+    while isinstance(raw, dict) and ("value" in raw or "text" in raw):   # {"value": {"text": md}}
+        raw = raw["value"] if "value" in raw else raw["text"]
+    text = _condense_summary_markdown(raw, max_chars) if isinstance(raw, str) else None
+    if text is None:
+        text = _summary_text(summary)
+    text = re.sub(r"\s+", " ", text).strip()
     # The ask is parsed by the conductor: an `@name` could wake or name a member, and `fixes=N`
     # is read from anywhere in the ask, so neither may come from the summary text.
     text = text.replace("@", "")
