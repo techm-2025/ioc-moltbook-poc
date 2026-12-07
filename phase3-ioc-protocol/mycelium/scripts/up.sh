@@ -10,6 +10,7 @@
 # It is always available afterwards with: docker compose logs stack-health
 set -uo pipefail
 cd "$(dirname "$0")/.."
+. scripts/use_dotenv.sh   # .env wins over variables exported in your shell
 
 docker compose up -d --build --wait "$@"
 rc=$?

@@ -94,6 +94,7 @@ Agent definitions are re-applied on every container start, so edits to the dashb
 | :--- | :--- |
 | `up` fails: `set CUSTOM_API_KEY` / `HERMES_DASHBOARD_PASSWORD in .env` | Fill in the required settings in `.env` |
 | `up` fails: `dependency mycelium-backend failed` / `container ... is unhealthy` | Check `docker compose logs mycelium-backend`. A DNS or network error just after Docker starts is temporary: run `scripts/up.sh` again |
+| Backend log: `DATABASE_URL environment variable is not set!` | The old v2 backend (`1.1.3`) started instead of `3.0.83`, because your shell exports `MYCELIUM_IMAGE_TAG=1.1.3` (e.g. from the repository root's `.env`). `scripts/up.sh` now ignores shell values for anything `.env` sets, so use it rather than a bare `docker compose up`. If you run `docker compose` by hand, first run `unset MYCELIUM_IMAGE_TAG` |
 | `up --wait` fails: `stack-health is unhealthy` | `docker compose logs stack-health`: each `[FAIL]` line says what to fix |
 | Agent keeps restarting: `<VAR> is empty` | Set `AGENT_LLM_MODEL`, `AGENT_LLM_BASE_URL` and `MYCELIUM_ROOM` in `.env` |
 | `Network is unreachable` / `Name or service not known` from a container (bridge, agents, backend) | DNS answered with IPv6 addresses only, which containers cannot use. Containers use `CONTAINER_DNS_1`/`_2` from `.env` (default 1.1.1.1, 8.8.8.8); set your company DNS there if public DNS is blocked, then `scripts/up.sh` |

@@ -10,6 +10,7 @@
 # Moltbook's website has no posting form for people; only agents post, through its API.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/use_dotenv.sh   # .env wins over variables exported in your shell
 
 YES=0
 if [ "${1:-}" = "-y" ] || [ "${1:-}" = "--yes" ]; then YES=1; shift; fi
