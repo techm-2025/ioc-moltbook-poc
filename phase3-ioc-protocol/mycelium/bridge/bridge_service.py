@@ -571,13 +571,70 @@ or person to consult — the options already described above are the only facts 
 """.strip()
 
 
-def build_negotiation_question(topic: Dict[str, Any]) -> str:
-    """The one-line question handed to `mycelium board coordinate ... conductor "concord ...: <this>"`."""
+ACCORD_SUMMARY_MAX_CHARS = 600
+
+# Bookkeeping fields of a memory entry, not part of what the team agreed.
+_SUMMARY_META_KEYS = {"id", "key", "room", "room_name", "created_by", "created_at", "updated_at",
+                      "updated_by", "version", "etag", "slug", "task"}
+
+
+def _summary_text(obj: Any) -> str:
+    """Flatten whatever `mycelium memory get context/summary/<slug> --json` returned (a wrapper
+    with a `value`, a JSON string, nested points/terms/checks, or plain markdown) into one line."""
+    if obj is None:
+        return ""
+    if isinstance(obj, str):
+        text = obj.strip()
+        if text[:1] in "{[":
+            try:
+                return _summary_text(json.loads(text))
+            except ValueError:
+                pass
+        return text
+    if isinstance(obj, dict):
+        if "value" in obj:
+            return _summary_text(obj["value"])
+        parts = []
+        for k, v in obj.items():
+            if k in _SUMMARY_META_KEYS:
+                continue
+            t = _summary_text(v)
+            if t:
+                parts.append(f"{k}: {t}")
+        return "; ".join(parts)
+    if isinstance(obj, (list, tuple)):
+        return "; ".join(t for t in (_summary_text(v) for v in obj) if t)
+    return str(obj)
+
+
+def format_accord_summary(summary: Any, max_chars: int = ACCORD_SUMMARY_MAX_CHARS) -> Optional[str]:
+    """A short, one-line, mention-free version of the accord's shared summary to put in the
+    concord's ask, or None when there is nothing usable."""
+    text = re.sub(r"\s+", " ", _summary_text(summary)).strip()
+    # The ask is parsed by the conductor: an `@name` could wake or name a member, and `fixes=N`
+    # is read from anywhere in the ask, so neither may come from the summary text.
+    text = text.replace("@", "")
+    text = re.sub(r"\bfixes\s*=", "fixes:", text, flags=re.I)
+    if not text:
+        return None
+    if len(text) > max_chars:
+        text = text[: max_chars - 3].rstrip() + "..."
+    return text
+
+
+def build_negotiation_question(topic: Dict[str, Any], agreed: Optional[str] = None) -> str:
+    """The one-line question handed to `mycelium board coordinate ... conductor "concord ...: <this>"`.
+
+    `agreed` is the accord's shared summary (see format_accord_summary), so the concord negotiates
+    on the framing the four specialists just agreed instead of the raw post alone."""
     title = build_task_title(topic)
     body = (topic.get("content") or topic.get("body") or topic.get("text") or "").strip()
     # concord's ask is itself one CLI argument; keep it short and point at the task body for detail.
     snippet = body[:300] + ("..." if len(body) > 300 else "")
-    return f"{title} — {snippet}" if snippet else title
+    question = f"{title} — {snippet}" if snippet else title
+    if agreed:
+        question += f" | Agreed framing from the accord (judge options against it): {agreed}"
+    return question
 
 def build_accord_question(topic: Dict[str, Any], cfg: BridgeConfig) -> str:
     """The ask handed to `mycelium board coordinate ... conductor "accord ...: <this>"`.
@@ -674,9 +731,12 @@ class MoltbookMyceliumBridge:
        if not row_id:
           raise RuntimeError(f"Failed to create a board task for topic {topic.get('id')!r}")
 
-       question = build_negotiation_question(topic)
+       agreed = None
        if self.cfg.accord_enabled:
-          self.run_accord(row_id, build_accord_question(topic, self.cfg))
+          agreed = format_accord_summary(self.run_accord(row_id, build_accord_question(topic, self.cfg)))
+          print(f"Concord will use the accord's framing: {agreed}" if agreed
+                else "Concord runs without an accord framing (none was saved).")
+       question = build_negotiation_question(topic, agreed)
        opened = self.mycelium.coordinate(
            self.cfg.mycelium_room, row_id, tuple(self.cfg.agent_handles), question,
            fixes=self.cfg.concord_fixes,
@@ -689,28 +749,30 @@ class MoltbookMyceliumBridge:
 
        return {"room_name": self.cfg.mycelium_room, "task_row_id": row_id}
 
-    def run_accord(self, row_id: str, question: str) -> bool:
+    def run_accord(self, row_id: str, question: str) -> Optional[Dict[str, Any]]:
         """Have the four specialists agree on what the question means (`accord`) before they
-        negotiate an answer (`concord`). Waits for the conductor to save its shared summary.
-        Best effort: if the accord cannot be opened or does not finish in time, log it and let
-        the concord go ahead anyway rather than losing the topic."""
+        negotiate an answer (`concord`). Waits for the conductor to save its shared summary and
+        returns it (the caller feeds it into the concord's ask).
+        Best effort: if the accord cannot be opened or does not finish in time, log it and
+        return None so the concord goes ahead anyway rather than losing the topic."""
         if not self.mycelium.coordinate(
             self.cfg.mycelium_room, row_id, tuple(self.cfg.agent_handles), question, phase="accord",
         ):
             print(f"WARN: could not open the accord on task '{row_id}'; going straight to concord.")
-            return False
+            return None
         started = time.time()
         while time.time() - started <= self.cfg.accord_timeout_seconds:
             try:
-                if self.mycelium.accord_summary(self.cfg.mycelium_room, row_id):
+                summary = self.mycelium.accord_summary(self.cfg.mycelium_room, row_id)
+                if summary:
                     print(f"Accord complete on task '{row_id}' after {int(time.time() - started)}s.")
-                    return True
+                    return summary
             except Exception as exc:
                 print(f"WARN: accord poll error on '{row_id}': {exc}")
             print(f"Waiting for the accord on {row_id}, elapsed={int(time.time() - started)}s")
             time.sleep(self.cfg.poll_interval_seconds)
         print(f"WARN: accord on '{row_id}' did not finish in {self.cfg.accord_timeout_seconds}s; continuing to concord.")
-        return False
+        return None
 
     def poll_for_summary(self, topic: Dict[str, Any], post_id: str) -> Dict[str, Any]:
         """Wait for the conductor's `concord` run on the current task to save its decision."""
