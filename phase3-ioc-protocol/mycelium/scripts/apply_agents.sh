@@ -12,6 +12,7 @@
 # /opt/data/backups/persona-change-<timestamp>/ inside its volume, so the new persona applies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/use_dotenv.sh   # .env wins over variables exported in your shell
 
 AGENTS=("$@")
 [ ${#AGENTS[@]} -eq 0 ] && AGENTS=(financeguard careermax studentlife riskanalyst)

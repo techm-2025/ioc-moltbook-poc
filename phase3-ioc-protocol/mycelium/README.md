@@ -157,6 +157,8 @@ cp .env.example .env
 ```
 Fill in the LLM keys and URLs, the dashboard password and the five Moltbook keys (`scripts/register_moltbook_accounts.py` creates the accounts). The comments in `.env.example` explain each value.
 
+The scripts (`up.sh`, `ask.sh`, `apply_agents.sh`) always use the values in this folder's `.env`, even when your shell exports the same variable, for example after loading the repository root's v2 `.env`. They print a note naming any variable they ignored. To change a setting, edit `.env`.
+
 **2. Start** everything, then wait for the health report and the list of links:
 ```bash
 scripts/up.sh

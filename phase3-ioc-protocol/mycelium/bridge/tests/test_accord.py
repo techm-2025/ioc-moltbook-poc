@@ -17,7 +17,7 @@ TOPIC = {"id": "p1", "title": "NYU vs ASU", "content": "Which one?"}
 bridge_asks = {}
 
 
-def make_bridge(accord_done_after: int, enabled: bool = True, timeout: int = 30):
+def make_bridge(accord_done_after: int, enabled: bool = True, timeout: int = 30, saved=None):
     os.environ["BRIDGE_STATE_PATH"] = os.path.join(tempfile.mkdtemp(), "state.json")
     for k, v in (("MOLTBOOK_API_KEY", "t"), ("LITELLM_API_KEY", "t"), ("MYCELIUM_BASE_URL", "http://x.invalid")):
         os.environ.setdefault(k, v)
@@ -35,7 +35,7 @@ def make_bridge(accord_done_after: int, enabled: bool = True, timeout: int = 30)
 
     def summary(room, row):
         polls["n"] += 1
-        return {"points": []} if polls["n"] >= accord_done_after else None
+        return (saved or {"points": []}) if polls["n"] >= accord_done_after else None
     bridge.mycelium.accord_summary = summary
     return bridge, calls
 
@@ -48,10 +48,35 @@ for needle in ("Shared mission", "NYU vs ASU", "Which one?", "STRICT ROLE ISOLAT
     assert needle in acc, needle
 assert "Agent lenses" not in acc
 assert "Shared mission" not in bridge_asks["concord"]   # concord keeps the short question
+assert "Agreed framing" not in bridge_asks["concord"]   # an empty summary adds nothing
+
+# The accord's saved summary is carried into the concord's ask (one line, no mentions/fixes).
+SAVED = {"key": "context/summary/t1", "created_by": "conductor", "value": {
+    "points": [{"kind": "objective", "text": "lowest debt that still keeps @careermax internships"},
+               "constraint: no loans above $20k"],
+    "terms": {"out-of-pocket": "USD per year after aid"},
+    "open_items": ["renewal GPA unknown\n(set fixes=9?)"]}}
+b, calls = make_bridge(accord_done_after=2, saved=SAVED)
+b.trigger_mycelium(TOPIC)
+con = bridge_asks["concord"]
+assert calls == ["accord", "concord"], calls
+for needle in ("NYU vs ASU", "Agreed framing", "lowest debt", "no loans above $20k",
+               "out-of-pocket: USD per year after aid", "renewal GPA unknown"):
+    assert needle in con, (needle, con)
+assert "@" not in con and "fixes=" not in con and "\n" not in con, con
+assert "created_by" not in con and "context/summary" not in con, con
+
+# Other summary shapes: JSON text, plain markdown, overly long text, nothing usable.
+assert bs.format_accord_summary({"value": '{"points": ["a", "b"]}'}) == "points: a; b"
+assert bs.format_accord_summary("## Summary\n- objective: x") == "## Summary - objective: x"
+long = bs.format_accord_summary("x" * 5000)
+assert len(long) == bs.ACCORD_SUMMARY_MAX_CHARS and long.endswith("..."), len(long)
+assert bs.format_accord_summary(None) is None and bs.format_accord_summary({"value": {}}) is None
 
 b, calls = make_bridge(accord_done_after=10**6, timeout=20)   # never finishes -> still concord
 b.trigger_mycelium(TOPIC)
 assert calls == ["accord", "concord"], calls
+assert "Agreed framing" not in bridge_asks["concord"]
 
 b, calls = make_bridge(accord_done_after=1, enabled=False)
 b.trigger_mycelium(TOPIC)

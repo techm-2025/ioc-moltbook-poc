@@ -1,3 +1,6 @@
 bridge_state.json
 .env
 *.ipynb_checkpoints
+.vscode
+.venv
+.claude
