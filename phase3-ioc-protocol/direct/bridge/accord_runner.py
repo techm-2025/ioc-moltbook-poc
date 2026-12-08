@@ -50,6 +50,8 @@ import time
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from observability import traced
+
 logger = logging.getLogger("accord_runner")
 
 _REPLY = re.compile(r'\A<accord-reply from="([A-Za-z0-9_-]{1,64})" id="([^"\n]{1,200})">\n(.*)\n</accord-reply>\s*\Z', re.S)
@@ -292,6 +294,7 @@ class AccordRunner:
 
     # ------------------------------------------------------------------ the run
 
+    @traced("task", "accord_intent_alignment")
     def run(self, task: str, key_terms: Sequence[str], required_knowledge: Sequence[str],
             objective_clauses: Sequence[str]) -> Dict[str, Any]:
         rk, oc = json.dumps(list(required_knowledge)), json.dumps(list(objective_clauses))

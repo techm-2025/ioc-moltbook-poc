@@ -1,3 +1,10 @@
 # Runtime dependencies of the bridge image (bridge_service.py / summariser_module.py / solver.py)
 requests==2.32.4
 urllib3==2.5.0
+
+# Optional: SCOPE tracing (observability.py). Without these the bridge runs unchanged and tracing is a no-op.
+# Keep the pins: 1.0.56 is the SDK version SCOPE documents; it imports only with opentelemetry-sdk/api 1.39-1.45
+# (it needs both LogExporter and LogRecordExporter), and observability.py ends sessions through its internals.
+ioa-observe-sdk==1.0.56
+opentelemetry-sdk==1.45.0
+opentelemetry-api==1.45.0

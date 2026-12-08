@@ -4,6 +4,7 @@
 !concord_runner.py
 !accord_runner.py
 !summariser_module.py
+!observability.py
 !solver.py
 !run_bridge.py
 !requirements.txt

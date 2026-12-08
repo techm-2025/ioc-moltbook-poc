@@ -19,6 +19,7 @@ import random
 from http import HTTPStatus
 
 from summariser_module import summarize_for_moltbook
+from observability import record_room_trajectory, traced
 
 try:
     # solver.py: LLM decoding of Moltbook's obfuscated math challenges + rule-based cross-check.
@@ -336,10 +337,12 @@ class MoltbookClient:
                 print(f"   [!] Verification failed. Consecutive rolling failures: {self.consecutive_verify_failures}/10")
             raise e
 
+    @traced("tool", "moltbook_list_posts")
     def list_submolt_posts(self, submolt_name: str, limit: int = 20) -> List[Dict[str, Any]]:
         data = self._get(f"/submolts/{submolt_name}/feed?sort=new&limit={limit}")
         return data.get("posts", [])
 
+    @traced("tool", "moltbook_create_post")
     def create_post(self, submolt_name: str, title: str, content: str) -> str:
         data = self._post("/posts", {
             "submolt_name": submolt_name,
@@ -355,6 +358,7 @@ class MoltbookClient:
 
         return str(post.get("id"))
 
+    @traced("tool", "moltbook_comment")
     def comment_on_post(self, post_id: str, content: str, parent_id: Optional[str] = None) -> Dict[str, Any]:
         """Supports hierarchical child replies with robust challenge extraction."""
         payload = {"content": content}
@@ -398,6 +402,7 @@ class MoltbookClient:
 
         return walk(data.get("comments", []))
 
+    @traced("tool", "moltbook_kickoff")
     def post_kickoff(self, post_id: str, content: str, attempts: int = 2, wait_seconds: int = 6,
                       poll_seconds: int = 6, max_wait_seconds: int = 60) -> Dict[str, Any]:
         """Post the 'negotiation started' comment, then read it back. Moltbook sometimes accepts and
@@ -466,6 +471,7 @@ class MyceliumClient:
         """Post a broadcast message to the room (not inside any task's thread)."""
         self._run("room", "send", content, "--room", room_name, "--handle", self.handle, check=False)
 
+    @traced("tool", "mycelium_new_task")
     def new_task(self, room_name: str, title: str, body: str) -> Optional[str]:
         """Create a board task; returns its row id/key (e.g. 'work/should-nyu-or-asu'), or None."""
         data = self._json("board", "new", title, body, "--room", room_name, "--handle", self.handle)
@@ -473,6 +479,7 @@ class MyceliumClient:
             return None
         return data.get("key") or data.get("id")
 
+    @traced("tool", "mycelium_coordinate")
     def coordinate(self, room_name: str, row_id: str, members: Tuple[str, ...], question: str,
                    phase: str = "concord", fixes: Optional[int] = None) -> bool:
         """Open a conductor phase (`concord` or `accord`) on the task so the given members work
@@ -501,6 +508,7 @@ class MyceliumClient:
         still negotiating (or was never opened)."""
         return self._json("memory", "get", f"context/decision/{self.memory_slug(row_id)}", "--room", room_name, check=False)
 
+    @traced("tool", "mycelium_task_messages")
     def task_messages(self, room_name: str, row_id: str, limit: int = 200) -> List[Dict[str, Any]]:
         """Every message posted in the task's own thread (its negotiation/discussion),
         oldest first."""
@@ -843,6 +851,7 @@ class MoltbookMyceliumBridge:
 
         raise ValueError(f"No topic found with id: {post_id}")
 
+    @traced("task", "open_board_task_and_negotiation")
     def trigger_mycelium(self, topic: Dict[str, Any]) -> Dict[str, Any]:
        title = build_task_title(topic)
        body = build_task_body(topic, self.cfg)
@@ -868,6 +877,7 @@ class MoltbookMyceliumBridge:
 
        return {"room_name": self.cfg.mycelium_room, "task_row_id": row_id}
 
+    @traced("task", "accord_intent_alignment")
     def run_accord(self, row_id: str, question: str) -> Optional[Dict[str, Any]]:
         """Have the four specialists agree on what the question means (`accord`) before they
         negotiate an answer (`concord`). Waits for the conductor to save its shared summary and
@@ -893,6 +903,7 @@ class MoltbookMyceliumBridge:
         print(f"WARN: accord on '{row_id}' did not finish in {self.cfg.accord_timeout_seconds}s; continuing to concord.")
         return None
 
+    @traced("task", "await_concord_decision")
     def poll_for_summary(self, topic: Dict[str, Any], post_id: str) -> Dict[str, Any]:
         """Wait for the conductor's `concord` run on the current task to save its decision."""
         started = time.time()
@@ -938,6 +949,10 @@ class MoltbookMyceliumBridge:
 
             if decision:
                 messages = self.mycelium.task_messages(self.cfg.mycelium_room, row_id, limit=200)
+                try:  # SCOPE: the agents run in their own containers, so replay their turns as spans
+                    record_room_trajectory(messages, build_negotiation_question(topic))
+                except Exception as obs_exc:  # telemetry must never break the pipeline
+                    print(f"WARN: SCOPE trajectory tracing skipped: {obs_exc}")
                 return {
                     "topic": topic,
                     "room": self.cfg.mycelium_room,
@@ -962,6 +977,7 @@ class MoltbookMyceliumBridge:
             print("Waiting for the four-agent negotiation to converge...")
             time.sleep(self.cfg.poll_interval_seconds)
 
+    @traced("graph", "moltbook_topic_negotiation", session=True)
     def process_topic(self, topic: Dict[str, Any]) -> Dict[str, Any]:
         post_id = str(topic["id"])
         self.state.mark_topic(post_id, status="picked", topic=topic)
@@ -1105,6 +1121,7 @@ class MoltbookMyceliumBridge:
         print(f" TOKENS CONSUMED: ~{grand_total_tokens:,}  |  TOTAL COST: ${grand_total_cost:.8f}")
         print("="*80 + "\n")
 
+    @traced("graph", "moltbook_topic_negotiation", session=True)
     def rerun_topic_by_id(
         self,
         post_id: str,
@@ -1182,6 +1199,7 @@ class MoltbookMyceliumBridge:
           timeout=300,
       )
 
+    @traced("task", "publish_consensus")
     def publish_summarized_result(self, post_id: str, consensus_payload: Dict[str, Any]) -> Dict[str, Any]:
         """
         Extracts isolated agent outputs and posts them as nested sub-replies.

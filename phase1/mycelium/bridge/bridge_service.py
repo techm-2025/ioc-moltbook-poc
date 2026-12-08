@@ -16,6 +16,7 @@ import random
 from http import HTTPStatus
 
 from summariser_module import summarize_for_moltbook
+from observability import record_room_trajectory, traced
 
 try:
     # solver.py: LLM decoding of Moltbook's obfuscated math challenges + rule-based cross-check.
@@ -355,10 +356,12 @@ class MoltbookClient:
                 print(f"   [!] Verification failed. Consecutive rolling failures: {self.consecutive_verify_failures}/10")
             raise e
 
+    @traced("tool", "moltbook_list_posts")
     def list_submolt_posts(self, submolt_name: str, limit: int = 20) -> List[Dict[str, Any]]:
         data = self._get(f"/submolts/{submolt_name}/feed?sort=new&limit={limit}")
         return data.get("posts", [])
 
+    @traced("tool", "moltbook_create_post")
     def create_post(self, submolt_name: str, title: str, content: str) -> str:
         data = self._post("/posts", {
             "submolt_name": submolt_name,
@@ -374,6 +377,7 @@ class MoltbookClient:
 
         return str(post.get("id"))
 
+    @traced("tool", "moltbook_comment")
     def comment_on_post(self, post_id: str, content: str, parent_id: Optional[str] = None) -> Dict[str, Any]:
         """Supports hierarchical child replies with robust challenge extraction."""
         payload = {"content": content}
@@ -417,6 +421,7 @@ class MoltbookClient:
 
         return walk(data.get("comments", []))
 
+    @traced("tool", "moltbook_kickoff")
     def post_kickoff(self, post_id: str, content: str, attempts: int = 2, wait_seconds: int = 6,
                       poll_seconds: int = 6, max_wait_seconds: int = 60) -> Dict[str, Any]:
         """Post the 'negotiation started' comment, then read it back. Moltbook sometimes accepts and
@@ -499,6 +504,7 @@ class MyceliumClient:
               + (f": {', '.join(deleted)}" if deleted else ""))
         return deleted
 
+    @traced("tool", "mycelium_get_messages")
     def get_messages(
         self,
         room_name: str,
@@ -526,12 +532,14 @@ class MyceliumClient:
     def get_session(self, coordination_session_id: str) -> Dict[str, Any]:
         return self._get(f"/api/coordination-sessions/{coordination_session_id}")
 
+    @traced("tool", "mycelium_join_session")
     def join_session(self, room_name: str, agent_handle: str, intent: str) -> Dict[str, Any]:
         return self._post(
             f"/api/rooms/{room_name}/sessions",
             {"agent_handle": agent_handle, "intent": intent},
         )
 
+    @traced("tool", "mycelium_post_message")
     def post_room_message(self, room_name: str, sender_handle: str, content: str) -> Dict[str, Any]:
         return self._post(
             f"/api/rooms/{room_name}/messages",
@@ -542,6 +550,7 @@ class MyceliumClient:
             },
         )
 
+    @traced("tool", "mycelium_get_plan")
     def get_room_plan(self, room_name: str) -> Optional[Dict[str, Any]]:
         try:
             return self._get(f"/api/rooms/{room_name}/plan")
@@ -667,6 +676,7 @@ class MoltbookMyceliumBridge:
 
         raise ValueError(f"No topic found with id: {post_id}")
 
+    @traced("task", "start_mycelium_negotiation")
     def trigger_mycelium(self, topic: Dict[str, Any]) -> Dict[str, Any]:
        self.mycelium.clear_room_plan(self.cfg.mycelium_room)   # no limits left over from an earlier topic
        mission = build_mycelium_mission_message(topic, self.cfg)
@@ -719,6 +729,7 @@ class MoltbookMyceliumBridge:
           "participants": joins,
       }
 
+    @traced("task", "await_room_consensus")
     def poll_for_summary(self, topic: Dict[str, Any], post_id: str) -> Dict[str, Any]:
         """Wait for the coordination session."""
         started = time.time()
@@ -787,6 +798,10 @@ class MoltbookMyceliumBridge:
                     and str(msg.get("sender_handle", "")) in allowed_senders
                 ]
                 plan = self.mycelium.get_room_plan(self.cfg.mycelium_room)
+                try:  # SCOPE: the agents run in their own containers, so replay their turns as spans
+                    record_room_trajectory(messages, build_mycelium_mission_message(topic, self.cfg))
+                except Exception as obs_exc:  # telemetry must never break the pipeline
+                    print(f"WARN: SCOPE trajectory tracing skipped: {obs_exc}")
                 return {
                     "topic": topic,
                     "room": self.cfg.mycelium_room,
@@ -825,6 +840,7 @@ class MoltbookMyceliumBridge:
             print("Waiting for the four-agent session to complete...")
             time.sleep(self.cfg.poll_interval_seconds)
 
+    @traced("graph", "moltbook_topic_negotiation", session=True)
     def process_topic(self, topic: Dict[str, Any]) -> Dict[str, Any]:
         post_id = str(topic["id"])
         self.state.mark_topic(post_id, status="picked", topic=topic)
@@ -968,6 +984,7 @@ class MoltbookMyceliumBridge:
         print(f" TOKENS CONSUMED: ~{grand_total_tokens:,}  |  TOTAL COST: ${grand_total_cost:.8f}")
         print("="*80 + "\n")
 
+    @traced("graph", "moltbook_topic_negotiation", session=True)
     def rerun_topic_by_id(
         self,
         post_id: str,
@@ -1045,6 +1062,7 @@ class MoltbookMyceliumBridge:
           timeout=300,
       )
 
+    @traced("task", "publish_consensus")
     def publish_summarized_result(self, post_id: str, consensus_payload: Dict[str, Any]) -> Dict[str, Any]:
         """
         Extracts isolated agent outputs and posts them as nested sub-replies.

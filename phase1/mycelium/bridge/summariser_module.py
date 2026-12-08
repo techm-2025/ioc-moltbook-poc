@@ -7,6 +7,8 @@ import random
 from http import HTTPStatus
 from typing import Any, Dict, Optional
 
+from observability import traced
+
 
 def _chat_completions_url(url: str) -> str:
     """LITELLM_URL may be the proxy base URL (http://host:4000), .../v1, or the full
@@ -105,6 +107,7 @@ def _parse_model_json(content: str) -> Dict[str, Any]:
         raise ValueError("Model output contained no JSON object")
 
 
+@traced("agent", "consensus_summarizer", redact=("api_key",))
 def summarize_for_moltbook(
     consensus_payload: Any,
     api_key: Optional[str] = None, 

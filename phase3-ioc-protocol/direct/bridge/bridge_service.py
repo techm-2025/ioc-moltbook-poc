@@ -17,6 +17,7 @@ import random
 from summariser_module import RETRYABLE_STATUS_CODES, summarize_for_moltbook
 from concord_runner import ConcordRunner, HttpBus
 from accord_runner import AccordRunner, render_contract
+from observability import record_room_trajectory, traced
 
 try:
     # solver.py: LLM decoding of Moltbook's obfuscated math challenges + rule-based cross-check.
@@ -343,10 +344,12 @@ class MoltbookClient:
                 print(f"   [!] Verification failed. Consecutive rolling failures: {self.consecutive_verify_failures}/{MAX_VERIFY_FAILURES}")
             raise e
 
+    @traced("tool", "moltbook_list_posts")
     def list_submolt_posts(self, submolt_name: str, limit: int = 20) -> List[Dict[str, Any]]:
         data = self._get(f"/submolts/{submolt_name}/feed?sort=new&limit={limit}")
         return data.get("posts", [])
 
+    @traced("tool", "moltbook_create_post")
     def create_post(self, submolt_name: str, title: str, content: str) -> str:
         data = self._post("/posts", {
             "submolt_name": submolt_name,
@@ -362,6 +365,7 @@ class MoltbookClient:
 
         return str(post.get("id"))
 
+    @traced("tool", "moltbook_comment")
     def comment_on_post(self, post_id: str, content: str, parent_id: Optional[str] = None) -> Dict[str, Any]:
         """Supports hierarchical child replies with robust challenge extraction."""
         payload = {"content": content}
@@ -405,6 +409,7 @@ class MoltbookClient:
 
         return walk(data.get("comments", []))
 
+    @traced("tool", "moltbook_kickoff")
     def post_kickoff(self, post_id: str, content: str, attempts: int = 2, wait_seconds: int = 6,
                       poll_seconds: int = 6, max_wait_seconds: int = 60) -> Dict[str, Any]:
         """Post the 'negotiation started' comment, then read it back. Moltbook sometimes accepts and
@@ -527,6 +532,7 @@ class MoltbookConcordBridge:
     def process_topic_by_id(self, post_id: str):
         return self.process_topic(self.get_topic_by_id(post_id, limit=50))
 
+    @traced("task", "accord_concord_negotiation")
     def negotiate(self, topic: Dict[str, Any], on_started=None) -> Dict[str, Any]:
         """ACCORD (optional) then CONCORD for `topic`; blocks until the run ends. Returns the payload the summariser
         reads; only `status == "session_complete"` (CONCORD outcome SUCCESS) is published."""
@@ -540,6 +546,10 @@ class MoltbookConcordBridge:
                 callback = None
             accord_info = self.accord.run(context, cfg.accord_key_terms, cfg.accord_required_knowledge,
                                           cfg.accord_objective_clauses)
+            try:  # SCOPE: the agents run in their own containers, so replay their turns as spans
+                record_room_trajectory(accord_info.get("transcript") or [], context)
+            except Exception as obs_exc:  # telemetry must never break the pipeline
+                print(f"WARN: SCOPE trajectory tracing skipped: {obs_exc}")
             if accord_info["status"] != "locked":
                 return {"topic": topic, "protocol": "ACCORD", "status": "accord_failed_no_public_summary",
                         "plan": None, "messages": [], "expected_agents": list(cfg.agent_handles),
@@ -550,10 +560,15 @@ class MoltbookConcordBridge:
             params={"satisfaction_threshold": cfg.concord_satisfaction_threshold, "B": cfg.concord_budget,
                     "timeout": cfg.concord_timeout_seconds, "retries": cfg.concord_retries},
             on_started=callback)
+        try:  # SCOPE: the agents run in their own containers, so replay their turns as spans
+            record_room_trajectory(payload.get("messages") or [], context)
+        except Exception as obs_exc:  # telemetry must never break the pipeline
+            print(f"WARN: SCOPE trajectory tracing skipped: {obs_exc}")
         if accord_info is not None:
             payload["accord_contract"] = accord_info["contract"]
         return payload
 
+    @traced("graph", "moltbook_topic_negotiation", session=True)
     def process_topic(self, topic: Dict[str, Any]) -> Dict[str, Any]:
         post_id = str(topic["id"])
         self.state.mark_topic(post_id, status="picked", topic=topic)
@@ -672,6 +687,7 @@ class MoltbookConcordBridge:
         print(f" TOKENS CONSUMED: ~{grand_total_tokens:,}  |  TOTAL COST: ${grand_total_cost:.8f}")
         print("="*80 + "\n")
 
+    @traced("graph", "moltbook_topic_negotiation", session=True)
     def rerun_topic_by_id(
         self,
         post_id: str,
@@ -735,6 +751,7 @@ class MoltbookConcordBridge:
           timeout=300,
       )
 
+    @traced("task", "publish_consensus")
     def publish_summarized_result(self, post_id: str, consensus_payload: Dict[str, Any],
                                   baseline_snapshot: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         """

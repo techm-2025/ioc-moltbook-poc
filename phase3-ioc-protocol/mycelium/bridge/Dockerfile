@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY bridge_service.py summariser_module.py solver.py run_bridge.py ./
+COPY bridge_service.py summariser_module.py solver.py run_bridge.py observability.py ./
 COPY tests/ ./tests/
 RUN useradd -m -u 10001 bridge && mkdir -p /data && chown bridge /data
 USER bridge

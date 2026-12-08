@@ -2,6 +2,7 @@
 *
 !bridge_service.py
 !summariser_module.py
+!observability.py
 !solver.py
 !run_bridge.py
 !requirements.txt

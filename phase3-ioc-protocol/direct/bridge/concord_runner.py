@@ -19,6 +19,8 @@ import time
 import xml.etree.ElementTree as ET
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from observability import traced
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _p in (os.environ.get("CONCORD_VENDOR_DIR", ""), os.path.join(_HERE, "_vendor"), os.path.join(_HERE, "..", "vendor")):
     if _p and os.path.isdir(os.path.join(_p, "ioc_concord")) and os.path.abspath(_p) not in sys.path:
@@ -140,6 +142,7 @@ class ConcordRunner:
                 self._send(agent.receive(m["text"]))
         return cursor
 
+    @traced("task", "concord_negotiation")
     def run(self, topic: Dict[str, Any], context: str, x_reject: str, x_ideal: str,
             params: Optional[Dict[str, Any]] = None, on_started: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
         if self.state_path:
