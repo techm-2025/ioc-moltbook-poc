@@ -1,0 +1,6 @@
+# Layered on mycelium/docker-compose.yml by the `include` in docker-compose.yml (kept separate so the
+# vendored Mycelium compose file stays unchanged). The backend joins the agents' internal network, the
+# only Mycelium service the agents talk to (the `mycelium` CLI, http://mycelium-backend:8000).
+services:
+  mycelium-backend:
+    networks: [default, agents]

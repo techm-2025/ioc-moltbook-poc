@@ -5,7 +5,9 @@
 name: ioc-protocol-mycelium
 
 include:
-  - path: mycelium/docker-compose.yml
+  - path:
+      - mycelium/docker-compose.yml
+      - mycelium-agents-net.override.yml   # puts mycelium-backend on the agents' internal network too
     env_file: .env          # one shared .env at the repo root
 
 # Hermes image with the Mycelium CLI baked in (see hermes/Dockerfile); built once, shared by all 4 agents.
@@ -23,16 +25,58 @@ x-hermes-agent: &hermes-agent
   extra_hosts:                 # lets OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318 reach SCOPE on this host (Linux)
     - "host.docker.internal:host-gateway"
 
+# Network sandbox for the 4 agents. They sit only on `agents`, an internal network with no route out,
+# so their terminal tool cannot reach the internet (curl, pip, python sockets all fail). What they need is
+# allowed explicitly, through `egress-gateway` (nginx, TCP pass-through on a fixed address):
+#   mycelium-backend:8000         same internal network, direct
+#   litellm.prod.outshift.ai:443  the LLM gateway; TLS end to end, nginx only forwards the bytes
+#   host.docker.internal:4318     the SCOPE OTLP collector
+# The two names resolve to the gateway through extra_hosts, so no proxy setting is needed in the clients.
+# The agents' dashboards (port 9119) are published by the gateway, since an internal network cannot
+# publish ports. Check: bash scripts/check_egress.sh
+x-agent-sandbox: &agent-sandbox
+  networks:
+    agents: {}
+  dns: []                       # no route to a public resolver; the extra_hosts entries are all they need
+  extra_hosts:
+    - "litellm.prod.outshift.ai:172.31.250.2"
+    - "host.docker.internal:172.31.250.2"
+
 services:
+  # The agents' only way out (see x-agent-sandbox). On the default network for the internet and the
+  # SCOPE collector on the host, and on `agents` at a fixed address the agents' extra_hosts point to.
+  egress-gateway:
+    image: nginx:1.27-alpine
+    container_name: ioc-protocol-egress-gateway
+    restart: unless-stopped
+    dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    configs:
+      - source: egress-gateway-nginx
+        target: /etc/nginx/nginx.conf
+    networks:
+      default: {}
+      agents:
+        ipv4_address: 172.31.250.2
+    ports:                      # the agents' dashboards (host port -> agent:9119)
+      - "127.0.0.1:${FINANCEGUARD_PORT:-8641}:8641"
+      - "127.0.0.1:${CAREERMAX_PORT:-8645}:8645"
+      - "127.0.0.1:${STUDENTLIFE_PORT:-8643}:8643"
+      - "127.0.0.1:${RISKANALYST_PORT:-8644}:8644"
+    healthcheck:
+      test: ["CMD", "nginx", "-t", "-q"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
   financeguard:
-    <<: *hermes-agent
+    <<: [*agent-sandbox, *hermes-agent]
     container_name: ioc-protocol-hermes-financeguard
     restart: unless-stopped
     tty: true
     stdin_open: true
     command: ["hermes", "gateway", "run"]
-    ports:
-      - "127.0.0.1:${FINANCEGUARD_PORT:-8641}:9119"
     volumes:
       - hermes-financeguard-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
       - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
@@ -60,16 +104,16 @@ services:
         condition: service_healthy
       mycelium-setup:            # room exists and the conductor engine is registered
         condition: service_completed_successfully
+      egress-gateway:
+        condition: service_started
 
   careermax:
-    <<: *hermes-agent
+    <<: [*agent-sandbox, *hermes-agent]
     container_name: ioc-protocol-hermes-careermax
     restart: unless-stopped
     tty: true
     stdin_open: true
     command: ["hermes", "gateway", "run"]
-    ports:
-      - "127.0.0.1:${CAREERMAX_PORT:-8645}:9119"
     volumes:
       - hermes-careermax-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
       - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
@@ -97,16 +141,16 @@ services:
         condition: service_healthy
       mycelium-setup:            # room exists and the conductor engine is registered
         condition: service_completed_successfully
+      egress-gateway:
+        condition: service_started
 
   studentlife:
-    <<: *hermes-agent
+    <<: [*agent-sandbox, *hermes-agent]
     container_name: ioc-protocol-hermes-studentlife
     restart: unless-stopped
     tty: true
     stdin_open: true
     command: ["hermes", "gateway", "run"]
-    ports:
-      - "127.0.0.1:${STUDENTLIFE_PORT:-8643}:9119"
     volumes:
       - hermes-studentlife-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
       - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
@@ -134,16 +178,16 @@ services:
         condition: service_healthy
       mycelium-setup:            # room exists and the conductor engine is registered
         condition: service_completed_successfully
+      egress-gateway:
+        condition: service_started
 
   riskanalyst:
-    <<: *hermes-agent
+    <<: [*agent-sandbox, *hermes-agent]
     container_name: ioc-protocol-hermes-riskanalyst
     restart: unless-stopped
     tty: true
     stdin_open: true
     command: ["hermes", "gateway", "run"]
-    ports:
-      - "127.0.0.1:${RISKANALYST_PORT:-8644}:9119"
     volumes:
       - hermes-riskanalyst-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
       - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
@@ -171,6 +215,8 @@ services:
         condition: service_healthy
       mycelium-setup:            # room exists and the conductor engine is registered
         condition: service_completed_successfully
+      egress-gateway:
+        condition: service_started
 
   # Whole-stack health check, started by every `docker compose up`. Runs scripts/healthcheck.sh in
   # --watch mode from inside the network: Mycelium (SLIM + backend), each agent's gateway, room
@@ -183,6 +229,7 @@ services:
     <<: *hermes-agent        # same image + build as the agents (cached), so a fresh clone never tries to pull it
     container_name: ioc-protocol-stack-health
     restart: unless-stopped
+    networks: [default, agents]   # reaches the agents' gateways on `agents`, and the internet for its probes
     entrypoint: ["bash", "/opt/healthcheck.sh", "--watch"]
     volumes:
       - ./scripts/healthcheck.sh:/opt/healthcheck.sh:ro
@@ -253,7 +300,7 @@ services:
       - MYCELIUM_API_URL=http://mycelium-backend:8000   # read directly by the `mycelium` CLI (no config.toml needed)
       - MYCELIUM_BASE_URL=http://mycelium-backend:8000
       - MYCELIUM_ROOM=${MYCELIUM_ROOM:-moltbook-mycelium-demo}
-      - MYCELIUM_SENDER=${MYCELIUM_SENDER:-amlan}
+      - MYCELIUM_SENDER=${MYCELIUM_SENDER:-moltbook-bridge}
       - MOLTBOOK_SUBMOLT=${MOLTBOOK_SUBMOLT:-secure-dev-logic}
       - MOLTBOOK_API_KEY=${MOLTBOOK_API_KEY:-}
       - MOLTBOOK_API_KEY_FINANCEGUARD=${MOLTBOOK_API_KEY_FINANCEGUARD:-}
@@ -301,3 +348,35 @@ volumes:
   hermes-careermax-data:
   hermes-studentlife-data:
   hermes-riskanalyst-data:
+
+networks:
+  default: {}
+  agents:                       # the 4 agents' network: internal, so no route out (see x-agent-sandbox)
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+
+configs:
+  # TCP pass-through only: nginx never sees inside the TLS to the LLM gateway, it only decides where the
+  # bytes may go. Anything not listed here has no route from the agents' network.
+  egress-gateway-nginx:
+    content: |
+      worker_processes 1;
+      events { worker_connections 1024; }
+      stream {
+        # Docker's DNS: agent names, and public names through the gateway's own resolvers.
+        resolver 127.0.0.11 ipv6=off valid=60s;
+        log_format egress '$$remote_addr -> $$server_port $$upstream_addr $$status $$bytes_sent/$$bytes_received';
+        access_log /dev/stdout egress;
+
+        # Out: the LLM gateway (agents' LLM_BASE_URL host) and the SCOPE collector on this host.
+        server { listen 172.31.250.2:443;  set $$up litellm.prod.outshift.ai:443; proxy_pass $$up; }
+        server { listen 172.31.250.2:4318; proxy_pass host.docker.internal:4318; }
+
+        # In: the agents' dashboards, published on the host by this container.
+        server { listen 8641; set $$up financeguard:9119; proxy_pass $$up; }
+        server { listen 8645; set $$up careermax:9119;    proxy_pass $$up; }
+        server { listen 8643; set $$up studentlife:9119;  proxy_pass $$up; }
+        server { listen 8644; set $$up riskanalyst:9119;  proxy_pass $$up; }
+      }
