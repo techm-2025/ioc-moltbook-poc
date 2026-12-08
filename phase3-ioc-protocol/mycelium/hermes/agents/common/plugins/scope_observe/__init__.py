@@ -25,13 +25,17 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-_MARKER = re.compile(r"\[scope-session:\s*([^\]\s]+)\s*\]")
+_MARKER = re.compile(r"\[scope-session:\s*([^\]\s]+)(?:\s+trace=([0-9a-f]{32}))?\s*\]")
+# The conductor's header in a wake message, e.g. `│ concord · score · turn 3 of 20 · financeguard`.
+_PHASE = re.compile(r"^\W*(accord|concord) · ", re.M)
+_TRACES: Dict[str, str] = {}            # SCOPE session id -> the bridge's trace id (from the marker)
 _MAX_CHARS = int(os.getenv("OBSERVE_AGENT_MAX_CHARS", "8000") or 8000)
 _LOCK = threading.RLock()
 _STATE: Dict[str, Any] = {"tried": False, "ready": False, "tracer": None, "wrapper": None, "trace": None, "ctx": None}
 _SESSIONS: Dict[str, str] = {}          # Hermes session id -> SCOPE session id (from the marker)
 _TURNS: Dict[str, Dict[str, Any]] = {}  # turn id -> {"span", "sid", "started"}
 _REQUESTS: Dict[str, Dict[str, Any]] = {}  # api request id -> what the request carried
+_REVIEW_TURNS: set = set()  # turn ids of Hermes' background review forks (not traced, see _background_review)
 
 AGENT = os.getenv("MYCELIUM_AGENT_NAME") or "agent"
 
@@ -92,8 +96,31 @@ def _sid(hermes_session: str, *texts: Any) -> Optional[str]:
             m = _MARKER.search(text) if isinstance(text, str) else None
             if m:
                 _SESSIONS[hermes_session] = m.group(1)
+                if m.group(2):
+                    _TRACES[m.group(1)] = m.group(2)
                 break
         return _SESSIONS.get(hermes_session)
+
+
+def phase_span_id(session_id: str, phase: str) -> int:
+    """Span id of the bridge's `<phase>.task` span. Keep identical to bridge/observability.phase_span_id."""
+    import hashlib
+
+    value = int.from_bytes(hashlib.sha256(f"{session_id}:{phase}".encode()).digest()[:8], "big")
+    return value or 1
+
+
+def _phase_parent(sid: str, user_message: Any):
+    """The bridge's accord / concord span for this turn, named by the wake's header, so SCOPE shows the turn
+    inside that phase's group. None (a top-level turn) when the header names no phase or the trace is unknown."""
+    m = _PHASE.search(user_message) if isinstance(user_message, str) else None
+    trace_id = _TRACES.get(sid)
+    if not m or not trace_id:
+        return None
+    from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
+
+    return NonRecordingSpan(SpanContext(trace_id=int(trace_id, 16), span_id=phase_span_id(sid, m.group(1)),
+                                        is_remote=True, trace_flags=TraceFlags(TraceFlags.SAMPLED)))
 
 
 def _hex(span) -> str:
@@ -106,6 +133,9 @@ def _start(name: str, sid: str, attrs: Dict[str, Any], started: Optional[float],
     span = t["tracer"].start_span(name, context=ctx, start_time=_ns(started))
     span.set_attribute("session.id", sid)
     span.set_attribute("application.id", os.getenv("OBSERVE_APP_NAME", "moltbook-mycelium-poc"))
+    # SCOPE's normaliser drops an *.agent span without agent_id, and uses it on *.chat / *.tool spans to link
+    # the agent to its model and tools. The SDK's @agent decorator sets it; these spans are built by hand.
+    span.set_attribute("agent_id", AGENT)
     for key, value in attrs.items():
         if value not in (None, ""):
             span.set_attribute(key, value)
@@ -131,7 +161,11 @@ def _turn(turn_id: str, sid: str, user_message: Any, started: Optional[float]) -
                 f"{AGENT}.agent", sid,
                 {"ioa_observe.entity.name": AGENT, "ioa_observe.entity.description": f"Hermes agent {AGENT}",
                  "ioa_observe.entity.input": _text(user_message) if _content() else ""},
-                started)
+                # 1 ms before the turn's first LLM call, which starts at the same `started_at`: SCOPE builds
+                # the session in start-time order and links a *.chat span to its agent only if the agent
+                # span came first, so on a tie about a third of the calls ended up unlinked.
+                started - 0.001 if isinstance(started, (int, float)) and started > 0 else started,
+                parent=_phase_parent(sid, user_message))
             turn = _TURNS[turn_id] = {"span": span, "sid": sid}
         return turn
 
@@ -147,8 +181,25 @@ def _guard(fn):
     return run
 
 
+def _background_review() -> bool:
+    """True inside Hermes' background review fork (the self-improvement pass that reviews a finished turn and
+    may write skills or memory). Hermes runs it as a detached fork that must not publish turns under the
+    parent's session and never fires `post_llm_call` for it, so tracing it would leave agent spans that never
+    end and pass skill bookkeeping off as negotiation turns. Bound on the turn's thread by Hermes."""
+    try:
+        from tools.skill_provenance import is_background_review
+
+        return is_background_review()
+    except Exception:
+        return False
+
+
 @_guard
 def pre_api_request(**kw) -> None:
+    if _background_review():
+        with _LOCK:
+            _REVIEW_TURNS.add(kw.get("turn_id") or "")
+        return
     sid = _sid(kw.get("session_id") or "", kw.get("user_message"), *(
         m.get("content") for m in (kw.get("request_messages") or [])[-6:] if isinstance(m, dict)))
     if not sid:
@@ -158,6 +209,36 @@ def pre_api_request(**kw) -> None:
         _REQUESTS[kw.get("api_request_id") or ""] = {
             "system": kw.get("system_prompt"), "messages": kw.get("request_messages"), "model": kw.get("model"),
             "provider": kw.get("provider"), "turn": kw.get("turn_id") or "", "sid": sid}
+
+
+def _usage_attrs(usage: Dict[str, Any]) -> Dict[str, int]:
+    """Token counts in OpenTelemetry's GenAI names, for SCOPE's LLMCall and its cost.
+
+    Hermes' usage summary (CanonicalUsage) counts the prompt in parts: `input_tokens` is only the
+    uncached part, `cache_read_tokens` / `cache_write_tokens` the rest, and `prompt_tokens` the whole.
+    OpenTelemetry's `gen_ai.usage.input_tokens` is the whole prompt, cached tokens included, with the
+    cached share reported separately, so the cost can price it at the cache rate."""
+    def n(*keys: str) -> int:
+        for key in keys:
+            try:
+                if usage.get(key) is not None:
+                    return int(usage[key])
+            except (TypeError, ValueError):
+                continue
+        return 0
+
+    cache_read = n("cache_read_tokens", "cache_read_input_tokens")
+    cache_write = n("cache_write_tokens", "cache_creation_input_tokens")
+    prompt = n("prompt_tokens") or n("input_tokens") + cache_read + cache_write
+    output = n("output_tokens", "completion_tokens")
+    return {
+        "gen_ai.usage.input_tokens": prompt,
+        "gen_ai.usage.output_tokens": output,
+        "gen_ai.usage.total_tokens": n("total_tokens") or prompt + output,
+        "gen_ai.usage.cache_read.input_tokens": cache_read,
+        "gen_ai.usage.cache_creation.input_tokens": cache_write,
+        "gen_ai.usage.reasoning.output_tokens": n("reasoning_tokens"),   # part of output_tokens
+    }
 
 
 @_guard
@@ -173,9 +254,7 @@ def post_api_request(**kw) -> None:
         "gen_ai.provider.name": str(req.get("provider") or "hermes"),
         "gen_ai.request.model": str(kw.get("model") or req.get("model") or ""),
         "gen_ai.response.finish_reasons": str(kw.get("finish_reason") or ""),
-        "gen_ai.usage.input_tokens": int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0),
-        "gen_ai.usage.output_tokens": int(usage.get("output_tokens") or usage.get("completion_tokens") or 0),
-        "gen_ai.usage.total_tokens": int(usage.get("total_tokens") or 0),
+        **_usage_attrs(usage),
         "ioa_observe.agent.span_id": _hex(turn["span"]) if turn else "",
     }
     if _content():
@@ -190,7 +269,7 @@ def post_api_request(**kw) -> None:
 @_guard
 def post_tool_call(**kw) -> None:
     sid = _SESSIONS.get(kw.get("session_id") or "")
-    if not sid:
+    if not sid or _background_review() or (kw.get("turn_id") or "") in _REVIEW_TURNS:
         return
     name = str(kw.get("tool_name") or "tool")
     turn = _TURNS.get(kw.get("turn_id") or "")

@@ -25,6 +25,19 @@ model:
 toolsets:
   - hermes-cli
 
+# The toolsets the agents actually get in the Mycelium room (the gateway reads platform_toolsets.<platform>,
+# not `toolsets:` above). Only the terminal, for the `mycelium` CLI: the mission says the options given are the
+# only facts, so the agents get no web search, browser, code execution, files, delegation or skill writing.
+# Without this every agent had all 41 Hermes tools, and one used web_search to fetch salary figures
+# (SCOPE flagged it as IC-1). Check inside an agent container, with /opt/hermes/.venv/bin/python from /opt/hermes:
+#   from hermes_cli.config import load_config; from tools.toolsets import _get_platform_tools
+#   print(_get_platform_tools(load_config(), "mycelium-room"))      # -> {'terminal'}
+# The terminal can still reach the network (curl, python); only a network restriction on the agent
+# containers closes that.
+platform_toolsets:
+  mycelium-room:
+    - terminal
+
 agent:
   system_prompt: >-
     You are __AGENT__. Apply your SOUL.md rules strictly to all negotiations.
@@ -34,8 +47,8 @@ agent:
     installed in your skills) for the full command reference. Run exactly one `mycelium`
     command per turn, then end your turn; never chain it with `&&`, `;` or a pipe, and
     never run the same command twice. After it succeeds, stop and wait for the next wake.
-  disabled_toolsets:
-    - coding
+  # (No `disabled_toolsets: [coding]`: in Hermes 0.23.4 `coding` is a posture, and disabling it removed no
+  # tools, since web, browser, terminal and file tools are all core. platform_toolsets above restricts them.)
   verify_on_stop: false
   max_turns: 150
   gateway_timeout: 1800
