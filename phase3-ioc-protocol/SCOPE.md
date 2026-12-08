@@ -47,6 +47,35 @@ Off by default: with no endpoint set, every decorator is a pass-through and the 
 `OBSERVE_ENABLED=true|false` forces it either way; `OBSERVE_APP_NAME` names the application;
 `OBSERVE_TRACE_CONTENT=false` drops span inputs and outputs (SCOPE then has nothing to analyse).
 
+## The agents' own spans (phase 3 Mycelium stack only)
+
+The `scope_observe` Hermes plugin (`mycelium/hermes/agents/common/plugins/scope_observe/`) makes each of the four
+agents emit its own spans, so SCOPE's judge reads their real prompts and replies and not only the bridge's replay:
+
+| Span | Per | Carries |
+| :--- | :--- | :--- |
+| `<handle>.agent` | agent turn | what the agent was asked, and its reply |
+| `<model>.chat` | LLM call | system prompt, messages, reply, token counts |
+| `<tool>.tool` | tool call | arguments, result |
+
+* **Joining the bridge's session.** The agents are other processes, so the bridge puts `[scope-session: <id>]` at
+  the end of the accord and concord questions it sends (only while tracing is on). The plugin reads it from the
+  turn and tags its spans with that id; a turn without the marker emits nothing. The marker is visible in the
+  agents' prompts.
+* **Turning it on.** The same `OTLP_HTTP_ENDPOINT` as the bridge (the agent services get it, plus `extra_hosts`
+  for `host.docker.internal`). The image installs the SDK, so rebuild it once: `docker compose build studentlife`
+  (the four agents share one image). The plugin itself is mounted from `hermes/agents`, so editing it only needs
+  a restart.
+* **Closing the session.** The bridge waits `OBSERVE_SESSION_END_DELAY` (default 8 s) before sending `session.end`,
+  so the agents' last spans are in SCOPE when it starts analysing; each agent's SDK is kept from ending the
+  session a second time.
+* **Content.** The spans carry full prompts and conversations (each field is cut at `OBSERVE_AGENT_MAX_CHARS`,
+  default 8000), so they go to whatever collector you point at. `OBSERVE_TRACE_CONTENT=false` turns this off.
+* **What you will not see.** During ACCORD and CONCORD the agents answer in one LLM call through the Mycelium
+  adapter and use no tools, so their spans are `*.agent` and `*.chat`. A few `*.chat` spans (about 5 in a run of
+  73) have no `*.agent` turn: LLM calls Hermes makes outside a normal turn.
+* The plugin is not in the phase 1 stack or the direct stack.
+
 ## What is emitted
 
 | Span | Where |
@@ -67,8 +96,14 @@ Off by default: with no endpoint set, every decorator is a pass-through and the 
 * **Agent turns are replayed.** The Hermes agents run in their own containers, so a bridge only sees their messages
   after the fact (CONCORD transcript, ACCORD transcript, Mycelium room or board messages). One `*.agent` span is
   emitted per message with the real text and order; durations are synthetic. Such spans carry `moltbook.replayed=true`,
-  and `moltbook.message.created_at` where the source has a time. The agents' own LLM calls and tool use are invisible
-  until the Hermes containers are instrumented as well.
+  and `moltbook.message.created_at` where the source has a time. In the phase 3 Mycelium stack the agents also emit
+  their own spans (see above), so a session has both: the live turns and the replayed messages. In the phase 1 stack
+  and the direct stack the agents' own LLM calls and tool use are not visible.
+* **ACCORD / CONCORD scoring is off.** SCOPE's cognition-protocols worker only observes the protocols: it needs an
+  `l9-accord-*` / `l9-concord-*` skill in an agent's system prompt (enabled) and an `activate_skill` or
+  `run_skill_script` call naming it (activated). Here the protocols are run by the Mycelium conductor (phase 3
+  Mycelium) or by Python in the `concord_room` plugin and the bridge (direct), not by the model calling skills, so
+  SCOPE reports `protocols enabled=[] activated=[]`: a valid result, not a failure. Do not fake the skill calls.
 * **Failed runs are only partly visible.** Mycelium bridges return no messages on timeout or failure, so nothing is
   replayed for them. The direct bridge replays the ACCORD transcript even when ACCORD fails.
 * **Secrets stay out of spans.** The SDK records every call argument, `self` included, so `traced()` strips `self` and

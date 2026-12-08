@@ -104,6 +104,7 @@ telemetry:
 plugins:
   enabled:
     - mycelium
+    - scope_observe
 
 platforms:
   mycelium-room:

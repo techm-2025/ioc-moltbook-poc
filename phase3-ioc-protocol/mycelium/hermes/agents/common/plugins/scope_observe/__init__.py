@@ -1,0 +1,227 @@
+"""SCOPE tracing for a Hermes agent (AGNTCY Observe SDK spans, via Hermes plugin hooks).
+
+The bridge opens one SCOPE session per negotiation and puts `[scope-session: <id>]` in the mission it sends
+the agents. This plugin reads that marker from the agent's turn and tags the spans of the turn with the same
+session id, so SCOPE sees the agents' own LLM calls and tool use next to the bridge's spans:
+
+    <agent>.agent   one per turn   entity input = what the agent was asked, output = its reply
+    <model>.chat    one per LLM call   system prompt, messages, reply, token usage
+    <tool>.tool     one per tool call  arguments, result
+
+A turn with no marker (tracing off at the bridge, or an unrelated chat) emits nothing. Everything is
+best effort: a failure here is logged at debug level and never reaches the agent. Spans are written when the
+event is over, with its real start and end time, so only the hooks that carry the result are used.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import threading
+import time
+from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
+
+_MARKER = re.compile(r"\[scope-session:\s*([^\]\s]+)\s*\]")
+_MAX_CHARS = int(os.getenv("OBSERVE_AGENT_MAX_CHARS", "8000") or 8000)
+_LOCK = threading.RLock()
+_STATE: Dict[str, Any] = {"tried": False, "ready": False, "tracer": None, "wrapper": None, "trace": None, "ctx": None}
+_SESSIONS: Dict[str, str] = {}          # Hermes session id -> SCOPE session id (from the marker)
+_TURNS: Dict[str, Dict[str, Any]] = {}  # turn id -> {"span", "sid", "started"}
+_REQUESTS: Dict[str, Dict[str, Any]] = {}  # api request id -> what the request carried
+
+AGENT = os.getenv("MYCELIUM_AGENT_NAME") or "agent"
+
+
+def _wanted() -> bool:
+    flag = (os.getenv("OBSERVE_ENABLED") or "").strip().lower()
+    if flag in {"0", "false", "no", "off"}:
+        return False
+    return flag in {"1", "true", "yes", "on"} or bool(os.getenv("OTLP_HTTP_ENDPOINT"))
+
+
+def _content() -> bool:
+    return (os.getenv("OBSERVE_TRACE_CONTENT") or "true").strip().lower() != "false"
+
+
+def _ready() -> bool:
+    """Initialise the SDK on first use. False when tracing is off or the SDK is missing."""
+    with _LOCK:
+        if _STATE["tried"]:
+            return _STATE["ready"]
+        _STATE["tried"] = True
+        if not _wanted():
+            return False
+        try:
+            from ioa_observe.sdk import Observe
+            from ioa_observe.sdk.tracing.tracing import TracerWrapper
+            from opentelemetry import trace, context
+
+            endpoint = os.getenv("OTLP_HTTP_ENDPOINT", "http://localhost:4318")
+            Observe.init(os.getenv("OBSERVE_APP_NAME", "moltbook-mycelium-poc"), api_endpoint=endpoint)
+            _STATE.update(tracer=TracerWrapper().get_tracer(), wrapper=TracerWrapper.instance, trace=trace, ctx=context)
+            _STATE["ready"] = True
+            logger.info("scope_observe: tracing %s agent spans to %s", AGENT, endpoint)
+        except Exception as exc:  # no SDK, bad endpoint...
+            logger.warning("scope_observe: tracing disabled (%s)", exc)
+        return _STATE["ready"]
+
+
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        try:
+            value = json.dumps(value, default=str, ensure_ascii=False)
+        except Exception:
+            value = str(value)
+    return value if len(value) <= _MAX_CHARS else value[:_MAX_CHARS] + f"... [{len(value) - _MAX_CHARS} more chars]"
+
+
+def _ns(epoch: Optional[float]) -> Optional[int]:
+    return int(epoch * 1e9) if isinstance(epoch, (int, float)) and epoch > 0 else None
+
+
+def _sid(hermes_session: str, *texts: Any) -> Optional[str]:
+    """The SCOPE session of this Hermes session: from a marker in `texts`, remembered afterwards."""
+    with _LOCK:
+        for text in texts:
+            m = _MARKER.search(text) if isinstance(text, str) else None
+            if m:
+                _SESSIONS[hermes_session] = m.group(1)
+                break
+        return _SESSIONS.get(hermes_session)
+
+
+def _hex(span) -> str:
+    return format(span.get_span_context().span_id, "016x")
+
+
+def _start(name: str, sid: str, attrs: Dict[str, Any], started: Optional[float], parent=None):
+    t = _STATE
+    ctx = t["trace"].set_span_in_context(parent) if parent is not None else None
+    span = t["tracer"].start_span(name, context=ctx, start_time=_ns(started))
+    span.set_attribute("session.id", sid)
+    span.set_attribute("application.id", os.getenv("OBSERVE_APP_NAME", "moltbook-mycelium-poc"))
+    for key, value in attrs.items():
+        if value not in (None, ""):
+            span.set_attribute(key, value)
+    return span
+
+
+def _end(span, sid: str, ended: Optional[float] = None) -> None:
+    span.end(end_time=_ns(ended))
+    # The bridge ends the SCOPE session; keep this process's SDK from ending it a second time later.
+    wrapper = _STATE["wrapper"]
+    try:
+        with wrapper._session_lock:
+            wrapper._session_last_activity.pop(sid, None)
+    except Exception:
+        pass
+
+
+def _turn(turn_id: str, sid: str, user_message: Any, started: Optional[float]) -> Dict[str, Any]:
+    with _LOCK:
+        turn = _TURNS.get(turn_id)
+        if turn is None:
+            span = _start(
+                f"{AGENT}.agent", sid,
+                {"ioa_observe.entity.name": AGENT, "ioa_observe.entity.description": f"Hermes agent {AGENT}",
+                 "ioa_observe.entity.input": _text(user_message) if _content() else ""},
+                started)
+            turn = _TURNS[turn_id] = {"span": span, "sid": sid}
+        return turn
+
+
+def _guard(fn):
+    def run(**kw):
+        try:
+            if _ready():
+                fn(**kw)
+        except Exception as exc:  # never reach the agent
+            logger.debug("scope_observe hook %s failed: %s", fn.__name__, exc, exc_info=True)
+    run.__name__ = fn.__name__
+    return run
+
+
+@_guard
+def pre_api_request(**kw) -> None:
+    sid = _sid(kw.get("session_id") or "", kw.get("user_message"), *(
+        m.get("content") for m in (kw.get("request_messages") or [])[-6:] if isinstance(m, dict)))
+    if not sid:
+        return
+    _turn(kw.get("turn_id") or "", sid, kw.get("user_message"), kw.get("started_at"))
+    with _LOCK:
+        _REQUESTS[kw.get("api_request_id") or ""] = {
+            "system": kw.get("system_prompt"), "messages": kw.get("request_messages"), "model": kw.get("model"),
+            "provider": kw.get("provider"), "turn": kw.get("turn_id") or "", "sid": sid}
+
+
+@_guard
+def post_api_request(**kw) -> None:
+    with _LOCK:
+        req = _REQUESTS.pop(kw.get("api_request_id") or "", None)
+    if not req:
+        return
+    turn = _TURNS.get(req["turn"])
+    usage = kw.get("usage") or {}
+    reply = kw.get("assistant_message")
+    attrs: Dict[str, Any] = {
+        "gen_ai.provider.name": str(req.get("provider") or "hermes"),
+        "gen_ai.request.model": str(kw.get("model") or req.get("model") or ""),
+        "gen_ai.response.finish_reasons": str(kw.get("finish_reason") or ""),
+        "gen_ai.usage.input_tokens": int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0),
+        "gen_ai.usage.output_tokens": int(usage.get("output_tokens") or usage.get("completion_tokens") or 0),
+        "gen_ai.usage.total_tokens": int(usage.get("total_tokens") or 0),
+        "ioa_observe.agent.span_id": _hex(turn["span"]) if turn else "",
+    }
+    if _content():
+        attrs["gen_ai.system_instructions"] = _text(req.get("system"))
+        attrs["gen_ai.input.messages"] = _text(req.get("messages"))
+        attrs["gen_ai.output.messages"] = _text(getattr(reply, "content", None) or reply)
+    span = _start(f"{attrs['gen_ai.request.model'] or 'llm'}.chat", req["sid"], attrs, kw.get("started_at"),
+                  parent=turn["span"] if turn else None)
+    _end(span, req["sid"], kw.get("ended_at"))
+
+
+@_guard
+def post_tool_call(**kw) -> None:
+    sid = _SESSIONS.get(kw.get("session_id") or "")
+    if not sid:
+        return
+    name = str(kw.get("tool_name") or "tool")
+    turn = _TURNS.get(kw.get("turn_id") or "")
+    ended = time.time()
+    started = ended - (kw.get("duration_ms") or 0) / 1000.0
+    attrs: Dict[str, Any] = {"ioa_observe.entity.name": name,
+                             "ioa_observe.agent.span_id": _hex(turn["span"]) if turn else ""}
+    if _content():
+        attrs.update({"gen_ai.tool.call.arguments": _text(kw.get("args")), "gen_ai.tool.call.result": _text(kw.get("result")),
+                      "ioa_observe.entity.input": _text(kw.get("args")), "ioa_observe.entity.output": _text(kw.get("result"))})
+    span = _start(f"{name}.tool", sid, attrs, started, parent=turn["span"] if turn else None)
+    if kw.get("status") not in (None, "", "ok"):
+        span.set_attribute("error.message", _text(kw.get("error_message") or kw.get("status")))
+    _end(span, sid, ended)
+
+
+@_guard
+def post_llm_call(**kw) -> None:
+    with _LOCK:
+        turn = _TURNS.pop(kw.get("turn_id") or "", None)
+    if not turn:
+        return
+    if _content():
+        turn["span"].set_attribute("ioa_observe.entity.output", _text(kw.get("assistant_response")))
+    _end(turn["span"], turn["sid"])
+    try:
+        _STATE["wrapper"].flush()
+    except Exception:
+        pass
+
+
+def register(ctx) -> None:  # noqa: ANN001 — Hermes PluginContext
+    for hook in (pre_api_request, post_api_request, post_tool_call, post_llm_call):
+        ctx.register_hook(hook.__name__, hook)

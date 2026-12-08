@@ -1,0 +1,11 @@
+name: scope_observe
+version: 0.1.0
+description: >-
+  Emits AGNTCY Observe SDK spans (one agent span per turn, a chat span per LLM call, a tool span per tool
+  call) so SCOPE can analyse this agent's own reasoning. Off unless OTLP_HTTP_ENDPOINT is set and the bridge
+  put a "[scope-session: <id>]" marker in the mission.
+provides_hooks:
+  - pre_api_request
+  - post_api_request
+  - post_tool_call
+  - post_llm_call

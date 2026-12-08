@@ -118,15 +118,31 @@ def observe_session() -> Iterator[Optional[str]]:
     try:
         with _session_start() as meta:  # SDK yields {"executionID", "traceparentID"}
             session_id = meta.get("executionID") if isinstance(meta, dict) else None
+            _current["id"] = session_id
             yield session_id
     finally:
         _in_session = False
+        _current["id"] = None
         _end_session(session_id)
         _flush()
 
 
 _in_session = False
 _attempted = False
+_current: Dict[str, Optional[str]] = {"id": None}
+
+
+def current_session_id() -> Optional[str]:
+    """The SCOPE session id of the run in progress, or None (tracing off / outside a run)."""
+    return _current["id"]
+
+
+def scope_marker() -> str:
+    """`[scope-session: <id>]` for the run in progress, "" when tracing is off.
+
+    Put it in the text the agents receive (the mission). The agents run in other processes, so this is how
+    their own spans (see the `scope_observe` Hermes plugin) join the bridge's SCOPE session."""
+    return f"[scope-session: {_current['id']}]" if _current["id"] else ""
 
 
 def _ensure() -> bool:
@@ -148,6 +164,12 @@ def _end_session(session_id: Optional[str]) -> None:
     """
     if not session_id:
         return
+    try:  # let the agents' own spans (flushed by their processes) land before SCOPE starts analysing
+        delay = float(os.getenv("OBSERVE_SESSION_END_DELAY", "0") or 0)
+    except ValueError:
+        delay = 0.0
+    if delay > 0:
+        time.sleep(delay)
     try:
         from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags, set_span_in_context
 

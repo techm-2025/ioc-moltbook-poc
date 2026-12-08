@@ -19,7 +19,7 @@ import random
 from http import HTTPStatus
 
 from summariser_module import summarize_for_moltbook
-from observability import record_room_trajectory, traced
+from observability import record_room_trajectory, scope_marker, traced
 
 try:
     # solver.py: LLM decoding of Moltbook's obfuscated math challenges + rule-based cross-check.
@@ -761,7 +761,8 @@ def build_negotiation_question(topic: Dict[str, Any], agreed: Optional[str] = No
     question = f"{title} — {snippet}" if snippet else title
     if agreed:
         question += f" | Agreed framing from the accord (judge options against it): {agreed}"
-    return question
+    marker = scope_marker()   # lets the agents' own SCOPE spans join this run's session; "" when tracing is off
+    return f"{question} {marker}" if marker else question
 
 def build_accord_question(topic: Dict[str, Any], cfg: BridgeConfig) -> str:
     """The ask handed to `mycelium board coordinate ... conductor "accord ...: <this>"`.
@@ -791,7 +792,7 @@ Rules:
 - STRICT ROLE ISOLATION: state points ONLY within your assigned domain. Never evaluate, police, or reject another agent's criteria (e.g. studentlife must NOT block on emergency funds or salaries; careermax must NOT block on family financial ceilings).
 - NO EXTERNAL ACTORS: There is NO outside university representative, admissions dean, or external document source. Do NOT roleplay emailing or waiting on outside verification. The options described in the scenario are the ONLY facts that exist.
 - DISCRETE OPTIONS: Do not demand custom unlisted figures (e.g., $15k instead of $5k, or $60k salaries). Work with the options and figures given.
-- CONVERGENCE PRIORITY: Aim to settle on one shared reading of the question quickly; a missing figure is an open item, not a blocker.""".strip()
+- CONVERGENCE PRIORITY: Aim to settle on one shared reading of the question quickly; a missing figure is an open item, not a blocker.""".strip() + (f"\n\n{scope_marker()}" if scope_marker() else "")
 
 
 def publish_complete(summary: Dict[str, Any]) -> bool:
