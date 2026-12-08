@@ -70,6 +70,7 @@ OUTPUT — RETURN ONLY THIS JSON OBJECT (no prose, no markdown, no code fences):
 EDGE CASES:
 - Silent agent: If an agent contributed no distinct position to the payload, YOU MUST STILL INCLUDE THEM in the array. Set their comment strictly to: "I deferred to the consensus on this topic as my primary metrics were not triggered." Do not drop them from the list.
 - Ambiguous consensus: State plainly in the consensus_outcome that the session did not converge.
+- negotiation_outcome: The payload's negotiation_outcome field is authoritative. If it starts with "NOT AGREED", the consensus_outcome MUST open by saying the panel did not reach agreement, present the picked option only as the best option found, and name every member it lists as below the bar with their reason. Those members' comments must state their objection. Never describe a NOT AGREED result as a consensus, an agreement, or unanimous.
 """.strip()
 
 

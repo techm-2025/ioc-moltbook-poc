@@ -19,7 +19,7 @@ import random
 from http import HTTPStatus
 
 from summariser_module import summarize_for_moltbook
-from observability import record_room_trajectory, scope_marker, traced
+from observability import annotate, is_enabled as tracing_enabled, record_room_trajectory, scope_marker, traced
 
 try:
     # solver.py: LLM decoding of Moltbook's obfuscated math challenges + rule-based cross-check.
@@ -82,7 +82,7 @@ class BridgeConfig:
 
     mycelium_base_url: str = ""
     mycelium_room: str = "moltbook-mycelium-demo"
-    mycelium_sender_handle: str = "amlan"
+    mycelium_sender_handle: str = "moltbook-bridge"
 
     state_path: str = "bridge_state.json"
     poll_interval_seconds: int = 5
@@ -342,6 +342,12 @@ class MoltbookClient:
         data = self._get(f"/submolts/{submolt_name}/feed?sort=new&limit={limit}")
         return data.get("posts", [])
 
+    @traced("tool", "moltbook_get_post")
+    def get_post(self, post_id: str) -> Dict[str, Any]:
+        """One post by id, from any submolt (GET /posts/{id})."""
+        data = self._get(f"/posts/{post_id}")
+        return data.get("post") or {}
+
     @traced("tool", "moltbook_create_post")
     def create_post(self, submolt_name: str, title: str, content: str) -> str:
         data = self._post("/posts", {
@@ -512,6 +518,11 @@ class MyceliumClient:
     def task_messages(self, room_name: str, row_id: str, limit: int = 200) -> List[Dict[str, Any]]:
         """Every message posted in the task's own thread (its negotiation/discussion),
         oldest first."""
+        return self.task_messages_untraced(room_name, row_id, limit)
+
+    def task_messages_untraced(self, room_name: str, row_id: str, limit: int = 200) -> List[Dict[str, Any]]:
+        """`task_messages` without its SCOPE tool span: for the bridge's own polling, which would
+        otherwise add one span per poll."""
         data = self._json(
             "board", "messages", row_id, "--room", room_name, "--limit", str(limit), check=False
         )
@@ -795,6 +806,55 @@ Rules:
 - CONVERGENCE PRIORITY: Aim to settle on one shared reading of the question quickly; a missing figure is an open item, not a blocker.""".strip() + (f"\n\n{scope_marker()}" if scope_marker() else "")
 
 
+BEST_FOUND_MARKER = "Best found, below the bar"   # the conductor's wording when not everyone meets the bar
+
+
+def decision_outcome(decision: Any) -> Dict[str, Any]:
+    """Whether the concord ended in agreement, read from the conductor's decision record.
+
+    Mycelium's conductor saves every concord as a decision, whether every member meets the bar
+    (`agreed`) or the round budget ran out on the best option found. Its `meta.decision` carries
+    `agreed` and, for a best found, `short`: each member still below the bar, with their reason.
+    A record without that meta falls back to the conductor's text. Returns
+    {"agreed": True | False | None (unknown), "pick": label, "short": [{"member", "why", "placed"}]}.
+    """
+    record = decision if isinstance(decision, dict) else {}
+    meta = (record.get("meta") or {}).get("decision") or {}
+    value = record.get("value")
+    text = str((value or {}).get("text") if isinstance(value, dict) else value or "")
+    agreed = meta.get("agreed") if isinstance(meta.get("agreed"), bool) else None
+    if agreed is None and text:
+        agreed = BEST_FOUND_MARKER not in text
+    short = [
+        {"member": str(s.get("member") or ""), "why": str(s.get("why") or ""), "placed": s.get("placed")}
+        for s in meta.get("short") or [] if isinstance(s, dict) and s.get("member")
+    ]
+    return {"agreed": agreed, "pick": meta.get("pick"), "short": short}
+
+
+def describe_outcome(outcome: Dict[str, Any]) -> str:
+    """The outcome as one line for the summariser, which must not present a best found as a consensus."""
+    if outcome.get("agreed") is True:
+        return "AGREED: every member meets the bar for the chosen option."
+    if outcome.get("agreed") is False:
+        who = "; ".join(f"{s['member']} ({s['why'].rstrip('.')})" if s["why"] else s["member"]
+                        for s in outcome.get("short") or []) or "some members"
+        return (f"NOT AGREED: the round budget ran out. Option {outcome.get('pick') or '?'} is the best found, "
+                f"still below the bar for: {who}. Report this as no consensus.")
+    return "UNKNOWN: the decision record does not say whether every member meets the bar."
+
+
+def build_root_comment(consensus_text: str, outcome: Dict[str, Any]) -> str:
+    """The Moltbook root comment. A best found is labelled as no consensus by the bridge itself, not only
+    by the summariser's wording, and names the members still below the bar."""
+    if outcome.get("agreed") is False:
+        names = ", ".join(s["member"] for s in outcome.get("short") or []) or "some members"
+        return (f"### Negotiation Result: No Consensus\n\n"
+                f"**No consensus:** the panel's best option is still below the bar for {names}.\n\n"
+                f"{consensus_text}")
+    return f"### Negotiation Consensus Summary\n\n{consensus_text}"
+
+
 def publish_complete(summary: Dict[str, Any]) -> bool:
     """True only if the consensus summary and every agent reply were posted to Moltbook."""
     p = (summary or {}).get("published") or {}
@@ -844,41 +904,144 @@ class MoltbookMyceliumBridge:
         return [p for p in posts if p.get("id") and not self.state.has_seen_topic(str(p["id"]))]
 
     def process_topic_by_id(self, post_id: str):
-        self.ensure_submolt()
-        posts = self.moltbook.list_submolt_posts(self.cfg.submolt_name, limit=50)
-        for topic in posts:
-            if str(topic.get("id")) == str(post_id):
-                return self.process_topic(topic)
+        return self.process_topic(self.get_topic_by_id(post_id))
 
-        raise ValueError(f"No topic found with id: {post_id}")
+    # SCOPE groups: a run is one `moltbook_topic_negotiation` graph whose children are one task span per phase,
+    # in order: moltbook_fetch_topic, accord, concord, summarize, moltbook_publish. The agents' own turns join the
+    # accord / concord spans (see observability.PHASES). The Moltbook kickoff comment is posted while the concord
+    # runs, so it sits in the concord group.
 
-    @traced("task", "open_board_task_and_negotiation")
     def trigger_mycelium(self, topic: Dict[str, Any]) -> Dict[str, Any]:
-       title = build_task_title(topic)
-       body = build_task_body(topic, self.cfg)
-       row_id = self.mycelium.new_task(self.cfg.mycelium_room, title, body)
-       if not row_id:
-          raise RuntimeError(f"Failed to create a board task for topic {topic.get('id')!r}")
+        """Run the accord (when enabled), then open the concord without waiting for its decision."""
+        row_id, agreed = self.run_accord_phase(topic)
+        return self.open_concord(topic, row_id, agreed)
 
-       agreed = None
-       if self.cfg.accord_enabled:
-          agreed = format_accord_summary(self.run_accord(row_id, build_accord_question(topic, self.cfg)))
-          print(f"Concord will use the accord's framing: {agreed}" if agreed
-                else "Concord runs without an accord framing (none was saved).")
-       question = build_negotiation_question(topic, agreed)
-       opened = self.mycelium.coordinate(
-           self.cfg.mycelium_room, row_id, tuple(self.cfg.agent_handles), question,
-           fixes=self.cfg.concord_fixes,
-       )
-       if not opened:
-          raise RuntimeError(f"Failed to open the conductor negotiation on task '{row_id}'")
+    def _new_board_task(self, topic: Dict[str, Any]) -> str:
+        row_id = self.mycelium.new_task(self.cfg.mycelium_room, build_task_title(topic), build_task_body(topic, self.cfg))
+        if not row_id:
+            raise RuntimeError(f"Failed to create a board task for topic {topic.get('id')!r}")
+        return row_id
 
-       self.current_task_row_id = row_id
-       self.current_task_created_at = utc_now()
+    @traced("task", "accord")
+    def run_accord_phase(self, topic: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
+        """Create the board task and, when the accord is enabled, run it. Returns (row id, agreed framing).
+        With the accord off the task is created by the concord phase instead, so this span stays empty."""
+        if not self.cfg.accord_enabled:
+            return None, None
+        row_id = self._new_board_task(topic)
+        question = build_accord_question(topic, self.cfg)
+        agreed = format_accord_summary(self.run_accord(row_id, question))
+        print(f"Concord will use the accord's framing: {agreed}" if agreed
+              else "Concord runs without an accord framing (none was saved).")
+        self._replay_thread(row_id, question)
+        return row_id, agreed
 
-       return {"room_name": self.cfg.mycelium_room, "task_row_id": row_id}
+    def open_concord(self, topic: Dict[str, Any], row_id: Optional[str], agreed: Optional[str]) -> Dict[str, Any]:
+        """Open the conductor's concord on the task (creating the task when no accord ran)."""
+        row_id = row_id or self._new_board_task(topic)
+        question = build_negotiation_question(topic, agreed)
+        opened = self.mycelium.coordinate(
+            self.cfg.mycelium_room, row_id, tuple(self.cfg.agent_handles), question,
+            fixes=self.cfg.concord_fixes,
+        )
+        if not opened:
+            raise RuntimeError(f"Failed to open the conductor negotiation on task '{row_id}'")
+        self.current_task_row_id = row_id
+        self.current_task_created_at = utc_now()
+        self.current_concord_question = question
+        return {"room_name": self.cfg.mycelium_room, "task_row_id": row_id}
 
-    @traced("task", "accord_intent_alignment")
+    @traced("task", "concord", redact=("on_open",))
+    def run_concord_phase(self, topic: Dict[str, Any], post_id: str, row_id: Optional[str],
+                          agreed: Optional[str], on_open: Any = None) -> Dict[str, Any]:
+        """Open the concord, call `on_open(session)` (state, kickoff comment), wait for the decision."""
+        session = self.open_concord(topic, row_id, agreed)
+        if on_open:
+            on_open(session)
+        return self.poll_for_summary(topic, post_id)
+
+    def _replay_thread(self, row_id: str, mission: str) -> None:
+        """SCOPE: replay the task thread's messages not replayed yet as `*.agent` spans in the current phase.
+        The four agents trace their own turns (scope_observe plugin), so only untraced senders (the conductor,
+        the bridge) are replayed, unless OBSERVE_REPLAY_AGENT_TURNS=true. Never raises."""
+        if not tracing_enabled():
+            return
+        try:
+            messages = self.mycelium.task_messages(self.cfg.mycelium_room, row_id, limit=200)
+            self._replay_messages(messages, mission)
+        except Exception as exc:
+            print(f"WARN: SCOPE trajectory tracing skipped: {exc}")
+
+    def _replay_live(self, row_id: str, mission: str) -> None:
+        """SCOPE: while a phase runs, replay the thread's new messages on each poll.
+
+        Replaying only at the end of a phase left SCOPE's Live Sessions view with nothing new for
+        minutes at a time: the conductor's turns arrived in one burst, and SCOPE treats a session
+        idle for 5 minutes as finished, so a long concord could drop out of the live view while it
+        ran. The spans still sit at each message's real time (observability._pin_active_span_time)
+        and in the current phase's group. Never raises."""
+        if not tracing_enabled():
+            return
+        try:
+            self._replay_messages(self.mycelium.task_messages_untraced(self.cfg.mycelium_room, row_id), mission)
+        except Exception as exc:
+            print(f"WARN: SCOPE live replay skipped: {exc}")
+
+    def _replay_messages(self, messages: List[Dict[str, Any]], mission: str) -> None:
+        try:
+            seen = self.__dict__.setdefault("_replayed", set())
+            keep_agents = (os.getenv("OBSERVE_REPLAY_AGENT_TURNS") or "").strip().lower() in ("1", "true", "yes", "on")
+            agents = {h.lower() for h in self.cfg.agent_handles}
+            fresh = []
+            for m in messages or []:
+                if not isinstance(m, dict):
+                    continue
+                sender = str(m.get("sender_handle") or m.get("sender") or m.get("from") or "")
+                key = str(m.get("id") or (m.get("created_at"), sender, str(m.get("content"))[:80]))
+                if key in seen:
+                    continue
+                seen.add(key)
+                if keep_agents or sender.lower() not in agents:
+                    fresh.append(m)
+            record_room_trajectory(fresh, mission)
+        except Exception as obs_exc:  # telemetry must never break the pipeline
+            print(f"WARN: SCOPE trajectory tracing skipped: {obs_exc}")
+
+    def topology(self) -> Dict[str, Any]:
+        """Who talks to whom, as SCOPE's `gen_ai.ioa.graph` ({nodes, edges}). The bridge opens the accord and
+        the concord on the conductor, the conductor works with each specialist in turn (they never address one
+        another), and the bridge calls the summariser at the end. Node ids are the agent ids SCOPE records."""
+        bridge = self.cfg.mycelium_sender_handle
+        roles = {
+            bridge: "The Moltbook bridge: opens the board task, the accord and the concord, then summarises",
+            "conductor": "Mycelium's conductor: runs the accord and the concord turn by turn",
+            "consensus_summarizer": "The bridge's LLM call that writes the public summary and per-agent comments",
+        }
+        roles.update({h: f"Hermes specialist agent {h}" for h in self.cfg.agent_handles})
+        nodes = {n: {"id": n, "name": n, "data": d, "metadata": None} for n, d in roles.items()}
+        edges = [{"source": bridge, "target": "conductor", "data": "opens the accord / concord", "conditional": False}]
+        for h in self.cfg.agent_handles:
+            edges.append({"source": "conductor", "target": h, "data": "asks for a turn", "conditional": False})
+            edges.append({"source": h, "target": "conductor", "data": "replies", "conditional": False})
+        edges.append({"source": bridge, "target": "consensus_summarizer", "data": "summarises the decision",
+                      "conditional": False})
+        return {"nodes": nodes, "edges": edges}
+
+    def declare_topology(self) -> None:
+        """Put the topology on the active graph span, so SCOPE draws it instead of guessing hand-offs from the
+        order agent calls start in (which drew e.g. riskanalyst -> consensus_summarizer)."""
+        annotate(**{"gen_ai.ioa.graph": json.dumps(self.topology())})
+
+    @traced("task", "moltbook_fetch_topic")
+    def fetch_topic(self, post_id: str) -> Dict[str, Any]:
+        return self.get_topic_by_id(post_id)
+
+    @traced("task", "summarize", redact=("consensus_payload",))
+    def summarize_phase(self, consensus_payload: Dict[str, Any]) -> Dict[str, Any]:
+        """The summariser's call, in its own SCOPE group (its input is the whole thread, recorded by its agent span)."""
+        return self.summarize_consensus_for_moltbook(
+            {k: v for k, v in consensus_payload.items() if k != "baseline_snapshot"})
+
     def run_accord(self, row_id: str, question: str) -> Optional[Dict[str, Any]]:
         """Have the four specialists agree on what the question means (`accord`) before they
         negotiate an answer (`concord`). Waits for the conductor to save its shared summary and
@@ -900,11 +1063,11 @@ class MoltbookMyceliumBridge:
             except Exception as exc:
                 print(f"WARN: accord poll error on '{row_id}': {exc}")
             print(f"Waiting for the accord on {row_id}, elapsed={int(time.time() - started)}s")
+            self._replay_live(row_id, question)
             time.sleep(self.cfg.poll_interval_seconds)
         print(f"WARN: accord on '{row_id}' did not finish in {self.cfg.accord_timeout_seconds}s; continuing to concord.")
         return None
 
-    @traced("task", "await_concord_decision")
     def poll_for_summary(self, topic: Dict[str, Any], post_id: str) -> Dict[str, Any]:
         """Wait for the conductor's `concord` run on the current task to save its decision."""
         started = time.time()
@@ -950,10 +1113,9 @@ class MoltbookMyceliumBridge:
 
             if decision:
                 messages = self.mycelium.task_messages(self.cfg.mycelium_room, row_id, limit=200)
-                try:  # SCOPE: the agents run in their own containers, so replay their turns as spans
-                    record_room_trajectory(messages, build_negotiation_question(topic))
-                except Exception as obs_exc:  # telemetry must never break the pipeline
-                    print(f"WARN: SCOPE trajectory tracing skipped: {obs_exc}")
+                # SCOPE: the concord's messages (the accord's were replayed in its own group)
+                self._replay_messages(messages, getattr(self, "current_concord_question", "")
+                                      or build_negotiation_question(topic))
                 return {
                     "topic": topic,
                     "room": self.cfg.mycelium_room,
@@ -976,20 +1138,23 @@ class MoltbookMyceliumBridge:
                 }
 
             print("Waiting for the four-agent negotiation to converge...")
+            self._replay_live(row_id, getattr(self, "current_concord_question", "")
+                              or build_negotiation_question(topic))
             time.sleep(self.cfg.poll_interval_seconds)
 
     @traced("graph", "moltbook_topic_negotiation", session=True)
     def process_topic(self, topic: Dict[str, Any]) -> Dict[str, Any]:
         post_id = str(topic["id"])
+        self.declare_topology()
         self.state.mark_topic(post_id, status="picked", topic=topic)
-        session = self.trigger_mycelium(topic)
-        self.state.mark_topic(
-            post_id, status="triggered_mycelium", mycelium_session=session
-        )
-        self.moltbook.post_kickoff(post_id, kickoff_comment(session.get("task_row_id", "")))
-        self.state.mark_topic(post_id, status="kickoff_posted")
+        row_id, agreed = self.run_accord_phase(topic)
 
-        payload = self.poll_for_summary(topic, post_id)
+        def on_open(session: Dict[str, Any]) -> None:
+            self.state.mark_topic(post_id, status="triggered_mycelium", mycelium_session=session)
+            self.moltbook.post_kickoff(post_id, kickoff_comment(session.get("task_row_id", "")))
+            self.state.mark_topic(post_id, status="kickoff_posted")
+
+        payload = self.run_concord_phase(topic, post_id, row_id, agreed, on_open=on_open)
         if payload.get("status") != "session_complete":
             self.state.mark_topic(
                 post_id,
@@ -1000,7 +1165,7 @@ class MoltbookMyceliumBridge:
             print("Session did not complete; no final Moltbook summary will be published.")
             return self.state.get_topic(post_id)
 
-        summary = self.publish_summarized_result(post_id, payload)
+        summary = self.publish_summarized_result(post_id, payload, self.summarize_phase(payload))
         self.state.mark_topic(
             post_id,
             status="final_posted" if publish_complete(summary) else "publish_incomplete",
@@ -1015,7 +1180,15 @@ class MoltbookMyceliumBridge:
         for topic in posts:
             if str(topic.get("id")) == str(post_id):
                 return topic
-        raise ValueError(f"No topic found with id: {post_id}")
+        # Not among the configured submolt's newest posts: it may be older, or in another submolt
+        # (e.g. a post picked from any submolt to replay as a scenario). Fetch it by id.
+        try:
+            topic = self.moltbook.get_post(post_id)
+        except Exception as exc:
+            raise ValueError(f"No topic found with id: {post_id} ({exc})") from exc
+        if str(topic.get("id")) != str(post_id):
+            raise ValueError(f"No topic found with id: {post_id}")
+        return topic
 
     def fetch_proxy_usage(self, api_key: str, user_id: str) -> Dict[str, Any]:
         """
@@ -1130,7 +1303,8 @@ class MoltbookMyceliumBridge:
         post_final_comment: bool = True,
         force: bool = True,
     ) -> Dict[str, Any]:
-        topic = self.get_topic_by_id(post_id)
+        self.declare_topology()
+        topic = self.fetch_topic(post_id)
         existing = self.state.get_topic(post_id)
         run_count = int(existing.get("run_count", 0)) + 1
         if self.state.has_seen_topic(post_id) and not force:
@@ -1143,25 +1317,26 @@ class MoltbookMyceliumBridge:
             run_count=run_count,
             topic=topic,
         )
-        session = self.trigger_mycelium(topic)
-        self.state.mark_topic(
-            post_id,
-            status="rerun_triggered_mycelium",
-            mycelium_session=session,
-            last_rerun_at=utc_now(),
-            run_count=run_count,
-        )
+        row_id, agreed = self.run_accord_phase(topic)
 
-        if post_kickoff_comment:
-            self.moltbook.post_kickoff(
-                post_id,
-                kickoff_comment(session.get("task_row_id", ""), rerun=True),
-            )
+        def on_open(session: Dict[str, Any]) -> None:
             self.state.mark_topic(
-                post_id, status="rerun_kickoff_posted", run_count=run_count
+                post_id,
+                status="rerun_triggered_mycelium",
+                mycelium_session=session,
+                last_rerun_at=utc_now(),
+                run_count=run_count,
             )
+            if post_kickoff_comment:
+                self.moltbook.post_kickoff(
+                    post_id,
+                    kickoff_comment(session.get("task_row_id", ""), rerun=True),
+                )
+                self.state.mark_topic(
+                    post_id, status="rerun_kickoff_posted", run_count=run_count
+                )
 
-        payload = self.poll_for_summary(topic, post_id)
+        payload = self.run_concord_phase(topic, post_id, row_id, agreed, on_open=on_open)
         if payload.get("status") == "session_complete":
              # Embed the baseline so the publisher can calculate the delta
              payload["baseline_snapshot"] = baseline_snapshot
@@ -1176,12 +1351,16 @@ class MoltbookMyceliumBridge:
             print("Session did not complete; no final Moltbook summary was published.")
             return self.state.get_topic(post_id)
 
+        summary = self.summarize_phase(payload)
         if post_final_comment:
-            summary = self.publish_summarized_result(post_id, payload)
+            summary = self.publish_summarized_result(post_id, payload, summary)
             final_status = "rerun_final_posted" if publish_complete(summary) else "rerun_publish_incomplete"
         else:
-            summary = self.summarize_consensus_for_moltbook(payload)
             final_status = "rerun_complete_not_published"
+            # Show what would have been posted, so a --no-publish run still shows how the outcome reads.
+            print("Not published. The root comment would be:\n")
+            print(build_root_comment(str(summary.get("consensus_outcome", "")).strip(),
+                                     summary.get("negotiation_outcome") or {}))
 
         self.state.mark_topic(
             post_id,
@@ -1193,27 +1372,36 @@ class MoltbookMyceliumBridge:
         return self.state.get_topic(post_id)
 
     def summarize_consensus_for_moltbook(self, consensus_payload):
-      return summarize_for_moltbook(
-          consensus_payload=consensus_payload,
-          api_key=self.cfg.litellm_api_key,
-          model=self.cfg.litellm_model,
-          timeout=300,
-      )
+        # The outcome is read from the decision record, not left to the summariser to infer: a best found
+        # (round budget out, some members below the bar) must not be reported as a consensus.
+        outcome = decision_outcome(consensus_payload.get("decision"))
+        payload = {**consensus_payload, "negotiation_outcome": describe_outcome(outcome)}
+        summary = summarize_for_moltbook(
+            consensus_payload=payload,
+            api_key=self.cfg.litellm_api_key,
+            model=self.cfg.litellm_model,
+            timeout=300,
+        )
+        summary["negotiation_outcome"] = outcome
+        return summary
 
-    @traced("task", "publish_consensus")
-    def publish_summarized_result(self, post_id: str, consensus_payload: Dict[str, Any]) -> Dict[str, Any]:
+    @traced("task", "moltbook_publish", redact=("consensus_payload", "summary"))
+    def publish_summarized_result(self, post_id: str, consensus_payload: Dict[str, Any],
+                                  summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Extracts isolated agent outputs and posts them as nested sub-replies.
         Includes a console-print safeguard for demo purposes.
+        `summary` is the summariser's result (from summarize_phase); it is made here when not given.
         """
         parent_comment_id: Optional[str] = None
         # What actually reached Moltbook (network or verification errors are caught below).
         published: Dict[str, Any] = {"root": False, "replies": [], "failed_replies": []}
-        # 1. Create a clean payload copy for the LLM summarizer without proxy metadata
-        llm_payload = {k: v for k, v in consensus_payload.items() if k != "baseline_snapshot"}
-
-        # Digest raw telemetry via the LiteLLM extraction block
-        summary = self.summarize_consensus_for_moltbook(llm_payload)
+        if summary is None:
+            # 1. Create a clean payload copy for the LLM summarizer without proxy metadata
+            llm_payload = {k: v for k, v in consensus_payload.items() if k != "baseline_snapshot"}
+            # Digest raw telemetry via the LiteLLM extraction block
+            summary = self.summarize_consensus_for_moltbook(llm_payload)
+        summary = dict(summary)
         consensus_text = summary.get("consensus_outcome", "").strip()
         agent_comments = summary.get("agent_comments", [])
 
@@ -1221,7 +1409,12 @@ class MoltbookMyceliumBridge:
         # 🚨PRINT CONSENSUS TO COLAB CONSOLE FIRST
         # =========================================================
         print("\n" + "="*70)
-        print("🏆 FINAL NEGOTIATION CONSENSUS REACHED 🏆")
+        outcome = summary.get("negotiation_outcome") or {}
+        if outcome.get("agreed") is False:
+            print("⚠️  NO CONSENSUS: BEST OPTION FOUND, STILL BELOW THE BAR FOR "
+                  + (", ".join(s["member"] for s in outcome.get("short") or []) or "SOME MEMBERS").upper())
+        else:
+            print("🏆 FINAL NEGOTIATION CONSENSUS REACHED 🏆")
         print("="*70)
         print(f"\n{consensus_text}\n")
         print("-" * 70)
@@ -1232,7 +1425,7 @@ class MoltbookMyceliumBridge:
         print("="*70 + "\n")
 
         # Publish Primary Core Summary under Root Client Identity
-        root_comment_content = f"### Negotiation Consensus Summary\n\n{consensus_text}"
+        root_comment_content = build_root_comment(consensus_text, outcome)
 
         try:
             print("Attempting to publish primary root consensus node to Moltbook...")

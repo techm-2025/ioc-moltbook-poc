@@ -187,8 +187,8 @@ only the CLI has to track it.
 
 | CLI command | Python method | Returns |
 | :--- | :--- | :--- |
-| `mycelium board new <title> <body> --room R --handle amlan --json` | `new_task` (469) | `{"key": "work/...", ...}` → `row_id` |
-| `mycelium board coordinate <row_id> conductor "<phase> @~a @~b ...: <ask>" --room R --handle amlan` | `coordinate` (476) | exit code 0 = flow opened |
+| `mycelium board new <title> <body> --room R --handle moltbook-bridge --json` | `new_task` (469) | `{"key": "work/...", ...}` → `row_id` |
+| `mycelium board coordinate <row_id> conductor "<phase> @~a @~b ...: <ask>" --room R --handle moltbook-bridge` | `coordinate` (476) | exit code 0 = flow opened |
 | `mycelium memory get context/summary/<slug> --room R --json` | `accord_summary` (494) | the summary, or exit 1 "Not found" while the accord is running |
 | `mycelium memory get context/decision/<slug> --room R --json` | `decision` (499) | the decision, or exit 1 while the concord is running |
 | `mycelium board messages <row_id> --room R --limit 200 --json` | `task_messages` (504) | every message in the task's thread (the CLI prints newest first; the bridge reverses it) |
@@ -484,7 +484,7 @@ or person to consult — the options already described above are the only facts 
 The bridge runs:
 
 ```bash
-mycelium board new "#K7Q2ZP NYU or ASU" "<body above>" --room moltbook-mycelium-demo --handle amlan --json
+mycelium board new "#K7Q2ZP NYU or ASU" "<body above>" --room moltbook-mycelium-demo --handle moltbook-bridge --json
 # → {"key": "work/k7q2zp-nyu-or-asu", ...}
 ```
 
@@ -522,7 +522,7 @@ Rules:
 ```bash
 mycelium board coordinate work/k7q2zp-nyu-or-asu conductor \
   "accord @~financeguard @~careermax @~studentlife @~riskanalyst: Shared mission: ..." \
-  --room moltbook-mycelium-demo --handle amlan
+  --room moltbook-mycelium-demo --handle moltbook-bridge
 ```
 
 > **Why `@~` and not `@`?** `@financeguard` would wake the agent straight away. `@~financeguard`
@@ -559,7 +559,7 @@ the body, then the agreed framing. Then:
 ```bash
 mycelium board coordinate work/k7q2zp-nyu-or-asu conductor \
   "concord @~financeguard @~careermax @~studentlife @~riskanalyst fixes=2: #K7Q2ZP NYU or ASU — Should a student choose NYU ... | Agreed framing from the accord (judge options against it): points: objective: lowest total debt at graduation; constraint: out-of-pocket payable every year without loans; ...; open_items: renewal GPA for the scholarship" \
-  --room moltbook-mycelium-demo --handle amlan
+  --room moltbook-mycelium-demo --handle moltbook-bridge
 ```
 
 The bridge log shows `Concord will use the accord's framing: ...`, or
@@ -875,7 +875,7 @@ Set them in `.env`. `docker-compose.yml` passes them to the bridge, and `make_co
 | `CONCORD_FIXES` | `2` | Added to the ask as `fixes=N`. Turn cap = 3 + 2N |
 | *(code)* `ACCORD_SUMMARY_MAX_CHARS` | `600` | Longest accord summary added to the concord's ask |
 | `MYCELIUM_ROOM` | `moltbook-mycelium-demo` | The room everything happens in |
-| `MYCELIUM_SENDER` | `amlan` | The handle the bridge uses when it runs `board new` / `coordinate` |
+| `MYCELIUM_SENDER` | `moltbook-bridge` | The handle the bridge uses when it runs `board new` / `coordinate` |
 | `BRIDGE_WATCH_INTERVAL` | `60` | Seconds between Moltbook feed checks |
 | *(code)* `poll_interval_seconds` | `5` | Seconds between memory polls |
 | *(code)* `negotiation_timeout_seconds` | `1500` | How long to wait for the concord decision |

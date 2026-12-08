@@ -33,7 +33,8 @@ def make_bridge(fail: bool):
         "consensus_outcome": "Agreed.",
         "agent_comments": [{"agent": a, "comment": f"{a} view"} for a in AGENTS]}
     bridge.print_token_audit = lambda baseline_snapshot: None
-    bridge.trigger_mycelium = lambda topic: {"task_row_id": "work/t1"}
+    bridge.run_accord_phase = lambda topic: ("work/t1", None)
+    bridge.open_concord = lambda topic, row_id, agreed: {"task_row_id": "work/t1"}
     bridge.poll_for_summary = lambda topic, post_id: {"status": "session_complete"}
     return bridge
 

@@ -79,7 +79,7 @@ class BridgeConfig:
 
     mycelium_base_url: str = ""
     mycelium_room: str = "moltbook-mycelium-demo"
-    mycelium_sender_handle: str = "amlan"
+    mycelium_sender_handle: str = "moltbook-bridge"
 
     state_path: str = "bridge_state.json"
     poll_interval_seconds: int = 5
@@ -521,7 +521,7 @@ class MyceliumClient:
         return self._get(f"/api/rooms/{room_name}/messages", params)
 
 
-    def create_session(self, room_name: str, agent_handle: str = "amlan") -> Optional[Dict[str, Any]]:
+    def create_session(self, room_name: str, agent_handle: str = "moltbook-bridge") -> Optional[Dict[str, Any]]:
         payload: Dict[str, Any] = {"agent_handle": agent_handle}
         try:
             return self._post(f"/api/rooms/{room_name}/sessions",payload)

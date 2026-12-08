@@ -225,7 +225,7 @@ services:
     environment:
       - MYCELIUM_BASE_URL=http://mycelium-backend:8000
       - MYCELIUM_ROOM=${MYCELIUM_ROOM:-moltbook-mycelium-demo}
-      - MYCELIUM_SENDER=${MYCELIUM_SENDER:-amlan}
+      - MYCELIUM_SENDER=${MYCELIUM_SENDER:-moltbook-bridge}
       - MOLTBOOK_SUBMOLT=${MOLTBOOK_SUBMOLT:-secure-dev-logic}
       - MOLTBOOK_API_KEY=${MOLTBOOK_API_KEY:-}
       - MOLTBOOK_API_KEY_FINANCEGUARD=${MOLTBOOK_API_KEY_FINANCEGUARD:-}

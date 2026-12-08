@@ -138,11 +138,67 @@ def current_session_id() -> Optional[str]:
 
 
 def scope_marker() -> str:
-    """`[scope-session: <id>]` for the run in progress, "" when tracing is off.
+    """`[scope-session: <id> trace=<trace id>]` for the run in progress, "" when tracing is off.
 
     Put it in the text the agents receive (the mission). The agents run in other processes, so this is how
-    their own spans (see the `scope_observe` Hermes plugin) join the bridge's SCOPE session."""
-    return f"[scope-session: {_current['id']}]" if _current["id"] else ""
+    their own spans (see the `scope_observe` Hermes plugin) join the bridge's SCOPE session, and its trace."""
+    if not _current["id"]:
+        return ""
+    trace_id = _current_trace_id()
+    return f"[scope-session: {_current['id']} trace={trace_id}]" if trace_id else f"[scope-session: {_current['id']}]"
+
+
+def _current_trace_id() -> str:
+    try:
+        from opentelemetry import trace
+
+        ctx = trace.get_current_span().get_span_context()
+        return format(ctx.trace_id, "032x") if ctx.trace_id else ""
+    except Exception:
+        return ""
+
+
+# --- Phase groups -------------------------------------------------------------------------------------------
+# The negotiation runs in phases (accord, concord). The bridge opens one `<phase>.task` span per phase, and the
+# agents' own turns (other processes, see the `scope_observe` plugin) must become its children so SCOPE shows
+# each phase as one group. A wake message does not reliably carry the bridge's text, but its header always
+# names the phase (`accord · terms · turn 1 of 9`). So both sides derive the phase span's id from the SCOPE
+# session id and the phase name, and the plugin parents a turn under it from the header alone. Keep
+# `phase_span_id` identical to the one in hermes/agents/common/plugins/scope_observe.
+PHASES = ("accord", "concord")
+
+
+def phase_span_id(session_id: str, phase: str) -> int:
+    import hashlib
+
+    value = int.from_bytes(hashlib.sha256(f"{session_id}:{phase}".encode()).digest()[:8], "big")
+    return value or 1
+
+
+_forced = {"span_id": None}
+_patched_generators: set = set()
+
+
+def _force_next_span_id(span_id: int) -> bool:
+    """Make the next span this process starts take `span_id`. False if the SDK's id generator is unreachable."""
+    try:
+        from ioa_observe.sdk.tracing.tracing import TracerWrapper
+
+        gen = TracerWrapper().get_tracer().id_generator
+        if id(gen) not in _patched_generators:
+            original = gen.generate_span_id
+
+            def generate_span_id() -> int:
+                forced, _forced["span_id"] = _forced["span_id"], None
+                return forced or original()
+
+            gen.generate_span_id = generate_span_id  # instance attribute: every tracer shares this generator
+            _patched_generators.add(id(gen))
+        _forced["span_id"] = span_id
+        return True
+    except Exception as exc:
+        print(f"WARN: SCOPE phase span id not set ({exc}); agent turns stay at the top of the session.")
+        return False
 
 
 def _ensure() -> bool:
@@ -225,10 +281,12 @@ def traced(
 
     `self`/`cls` and every argument named in `redact` are excluded from the recorded
     input. `session=True` opens the SCOPE session around the call (entry points only).
+    A task named after a phase in `PHASES` gets the span id the agents parent their turns under.
     Supports plain positional-or-keyword parameters, which covers this code base.
     """
     if kind not in {"graph", "agent", "task", "tool"}:
         raise ValueError("kind must be one of 'graph', 'agent', 'task', 'tool'")
+    phase = name if kind == "task" and name in PHASES else None
 
     def deco(fn: Callable[..., Any]) -> Callable[..., Any]:
         sig = inspect.signature(fn)
@@ -250,6 +308,8 @@ def traced(
                 return fn(*receiver, **visible, **hidden)
 
             with (observe_session() if session else nullcontext()):
+                if phase and _current["id"]:
+                    _force_next_span_id(phase_span_id(_current["id"], phase))
                 return _invoke(kind, name, _call, params)
 
         return wrapper
@@ -286,13 +346,55 @@ def annotate(**attributes: Any) -> None:
         pass
 
 
+REPLAY_SPAN_NS = 1_000_000   # a replayed message is a point in time: its span lasts 1 ms
+
+
+def _iso_to_ns(created_at: str) -> int:
+    """`2026-12-08T17:13:52.934435+00:00` (Mycelium's created_at) as epoch nanoseconds, or 0."""
+    from datetime import datetime, timezone
+
+    try:
+        dt = datetime.fromisoformat(created_at.strip().replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return 0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp() * 1_000_000) * 1000
+
+
+def _pin_active_span_time(created_at: str) -> bool:
+    """Move the active span to the message's real time, `created_at`, for REPLAY_SPAN_NS.
+
+    The bridge replays the conductor's messages only once a phase has ended, so without this every
+    replayed span is stamped with the moment of the replay and they pile up at the phase's end in
+    SCOPE's timeline. The Observe SDK's decorators take no start time, so the SDK span's start is set
+    directly and its end pinned. Best effort: returns False and leaves the span as it is otherwise."""
+    ns = _iso_to_ns(created_at)
+    if ns <= 0:
+        return False
+    try:
+        from opentelemetry import trace
+
+        span = trace.get_current_span()
+        if not hasattr(span, "_start_time") or not span.is_recording():
+            return False
+        span._start_time = ns  # read when the span is exported
+        end = span.end
+        span.end = lambda end_time=None: end(end_time=ns + REPLAY_SPAN_NS)  # the decorator ends it on exit
+        return True
+    except Exception:
+        return False
+
+
 def _replay_turn(content: str) -> Callable[..., str]:
     """Build the replay callable for one message: input = prior message, output = `content`."""
 
     def turn(prior: str, created_at: str = "", index: int = 0, phase: str = "") -> str:
+        timed = _pin_active_span_time(created_at)
         annotate(
             **{
-                "moltbook.replayed": True,  # timing is synthetic; content and order are real
+                "moltbook.replayed": True,  # recorded after the fact; content and order are real
+                "moltbook.replay.real_time": timed,  # True: the span sits at the message's created_at
                 "moltbook.message.created_at": created_at,
                 "moltbook.message.index": index,
                 "moltbook.message.phase": phase,
@@ -334,9 +436,10 @@ def record_room_trajectory(messages: Sequence[Dict[str, Any]], mission: str = ""
     """Replay a finished negotiation as one `*.agent` span per message.
 
     The Hermes agents run in their own containers, so the bridge only sees their turns
-    after the fact. Each span carries the real message text and order, but its wall-clock
-    duration is synthetic; `moltbook.replayed=true` marks it and, where the source has one,
-    `moltbook.message.created_at` holds the real time. Returns the number of turns recorded.
+    after the fact. Each span carries the real message text and order, and, where the message
+    has a `created_at`, sits at that real time for 1 ms (`moltbook.replay.real_time=true`);
+    without one it keeps the replay's own time. `moltbook.replayed=true` marks every replayed
+    span. Returns the number of turns recorded.
     """
     if not _ensure():
         return 0
