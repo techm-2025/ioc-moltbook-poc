@@ -1030,7 +1030,10 @@ class MoltbookMyceliumBridge:
     def declare_topology(self) -> None:
         """Put the topology on the active graph span, so SCOPE draws it instead of guessing hand-offs from the
         order agent calls start in (which drew e.g. riskanalyst -> consensus_summarizer)."""
-        annotate(**{"gen_ai.ioa.graph": json.dumps(self.topology())})
+        # SCOPE finds the declared graph by the graph span's own `application_id`, which the SDK sets only on
+        # `session.start`; without it SCOPE falls back to guessing.
+        annotate(**{"gen_ai.ioa.graph": json.dumps(self.topology()),
+                    "application_id": os.getenv("OBSERVE_APP_NAME") or "moltbook-mycelium-poc"})
 
     @traced("task", "moltbook_fetch_topic")
     def fetch_topic(self, post_id: str) -> Dict[str, Any]:
