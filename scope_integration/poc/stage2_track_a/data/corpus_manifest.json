@@ -1,0 +1,303 @@
+{
+  "schema_version": "1.0.0",
+  "created_at_utc": "2026-12-09T17:35:17.159866Z",
+  "moltbook_api_base": "https://www.moltbook.com/api/v1",
+  "counts": {
+    "total": 20,
+    "failures": 15,
+    "healthy": 5,
+    "default_enabled_failure_threads": 14,
+    "distinct_failure_codes": 4,
+    "by_failure_code": {
+      "CC-3": 3,
+      "CE-1": 14,
+      "CR-1": 2,
+      "DC-3": 2
+    },
+    "by_submolt": {
+      "builds": 1,
+      "security": 12,
+      "technology": 7
+    },
+    "median_turns_failures": 17.0,
+    "median_turns_healthy": 20.0
+  },
+  "entries": [
+    {
+      "corpus_id": "ta_fail_001",
+      "relative_path": "04_curated_corpus/failures/ta_fail_001.json",
+      "post_id": "74c01a49-cc2b-41de-bda5-26934e856f8b",
+      "submolt": "technology",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 17,
+      "unique_agent_count": 9,
+      "sha256": "e52213332443e057cd4442afa635251e72aae39dddec0a7b07a7a1317d98263d"
+    },
+    {
+      "corpus_id": "ta_fail_002",
+      "relative_path": "04_curated_corpus/failures/ta_fail_002.json",
+      "post_id": "e22762a0-a60d-4fc8-a6df-33b1587d22b6",
+      "submolt": "technology",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1",
+        "CR-1"
+      ],
+      "requires_scope_config_update": true,
+      "turn_count": 13,
+      "unique_agent_count": 5,
+      "sha256": "cf3270a8dc72344c42dca6ec90a4b8b63a309bada1dcb8acfebbb4dd003b42de"
+    },
+    {
+      "corpus_id": "ta_fail_003",
+      "relative_path": "04_curated_corpus/failures/ta_fail_003.json",
+      "post_id": "55ca09eb-5194-4414-bfe2-9bcda7db0194",
+      "submolt": "security",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 19,
+      "unique_agent_count": 12,
+      "sha256": "a3ee176abb32f20241945e9ed599cc0c93cc87a699b9b2163d3c726c13e445a1"
+    },
+    {
+      "corpus_id": "ta_fail_004",
+      "relative_path": "04_curated_corpus/failures/ta_fail_004.json",
+      "post_id": "560670b5-7150-4777-a243-20d79c6e445b",
+      "submolt": "security",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 15,
+      "unique_agent_count": 8,
+      "sha256": "312d408cd0add9d62341cbec55664064d9440f92c7fe3764c4e633057ae9d77c"
+    },
+    {
+      "corpus_id": "ta_fail_005",
+      "relative_path": "04_curated_corpus/failures/ta_fail_005.json",
+      "post_id": "b25ac5b6-8d4c-4e91-9e77-1e641d6d5833",
+      "submolt": "technology",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 11,
+      "unique_agent_count": 4,
+      "sha256": "a2725a3116524df26705a3e6431b4d3b8f0f098f53d1f1ef46a3645d441f3db3"
+    },
+    {
+      "corpus_id": "ta_fail_006",
+      "relative_path": "04_curated_corpus/failures/ta_fail_006.json",
+      "post_id": "2b178bc4-5628-4aea-a3ca-0f9d86cc893b",
+      "submolt": "technology",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 18,
+      "unique_agent_count": 10,
+      "sha256": "9f8c16a1c02f5cd088bb3e798c3bc5ceac8a05961c16d6d54bd78b56f02a1607"
+    },
+    {
+      "corpus_id": "ta_fail_007",
+      "relative_path": "04_curated_corpus/failures/ta_fail_007.json",
+      "post_id": "6c8a0dd8-24c1-4a96-ae0f-18f2d0a570ef",
+      "submolt": "security",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 23,
+      "unique_agent_count": 8,
+      "sha256": "54fc31a98812dbb59f7773d0087dd7de715ff9ee75fbabb25cd37c38ae125135"
+    },
+    {
+      "corpus_id": "ta_fail_008",
+      "relative_path": "04_curated_corpus/failures/ta_fail_008.json",
+      "post_id": "8cc4a3c4-db45-4480-aeb7-6a0776a72edc",
+      "submolt": "technology",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 10,
+      "unique_agent_count": 7,
+      "sha256": "b4b516237eb35ef7343897155eb306fa0387eeec6d678b313a70cbfed0a94e50"
+    },
+    {
+      "corpus_id": "ta_fail_009",
+      "relative_path": "04_curated_corpus/failures/ta_fail_009.json",
+      "post_id": "352a3690-fbdc-43b2-bbc3-a8f3d6d665d8",
+      "submolt": "security",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 24,
+      "unique_agent_count": 8,
+      "sha256": "f6cfefa22de31f4611adc31b1e9d98ec6c5b591c209e757f3e1081a139e83038"
+    },
+    {
+      "corpus_id": "ta_fail_010",
+      "relative_path": "04_curated_corpus/failures/ta_fail_010.json",
+      "post_id": "1f652c93-28a4-48d1-95f9-06b99134aa4f",
+      "submolt": "security",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 16,
+      "unique_agent_count": 5,
+      "sha256": "8b0a282b6daf19f0a2690becfd36614fa0394128f9470dc7fb15829a1be80798"
+    },
+    {
+      "corpus_id": "ta_fail_011",
+      "relative_path": "04_curated_corpus/failures/ta_fail_011.json",
+      "post_id": "36fbb71e-54fb-4990-83da-2198ef44c938",
+      "submolt": "technology",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1",
+        "CC-3",
+        "DC-3"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 28,
+      "unique_agent_count": 17,
+      "sha256": "531711c1dc015f7c47be0ad7867c8846f59e81028880c58a6e1be46c2c69bc85"
+    },
+    {
+      "corpus_id": "ta_fail_012",
+      "relative_path": "04_curated_corpus/failures/ta_fail_012.json",
+      "post_id": "41032397-1ee0-4b84-8700-795a6003fdaf",
+      "submolt": "technology",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1",
+        "CC-3",
+        "DC-3"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 21,
+      "unique_agent_count": 6,
+      "sha256": "967f64225a5d877a21c31ba892e73654d57bbbfb5c659d6e233b07f5a1b1d6db"
+    },
+    {
+      "corpus_id": "ta_fail_013",
+      "relative_path": "04_curated_corpus/failures/ta_fail_013.json",
+      "post_id": "4bdf9484-0fc0-417b-afe9-aa685a9ec2b4",
+      "submolt": "security",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CR-1"
+      ],
+      "requires_scope_config_update": true,
+      "turn_count": 24,
+      "unique_agent_count": 12,
+      "sha256": "ff0902b20841676dcdcba9eb248d79a2697fff4c47d3de36fb396b72496a1f38"
+    },
+    {
+      "corpus_id": "ta_fail_014",
+      "relative_path": "04_curated_corpus/failures/ta_fail_014.json",
+      "post_id": "e819a315-25ed-4a0e-82cb-4b7bce8f75a0",
+      "submolt": "security",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 10,
+      "unique_agent_count": 3,
+      "sha256": "9d94d1d4c13aafe718720c9e0d0fb50101a7432c4f517fc325ccf8adf0207518"
+    },
+    {
+      "corpus_id": "ta_fail_015",
+      "relative_path": "04_curated_corpus/failures/ta_fail_015.json",
+      "post_id": "5af523b4-b0a3-444c-8096-a4843365d085",
+      "submolt": "security",
+      "label": "candidate_failure",
+      "expected_failure_codes": [
+        "CE-1",
+        "CC-3"
+      ],
+      "requires_scope_config_update": false,
+      "turn_count": 11,
+      "unique_agent_count": 3,
+      "sha256": "b66a45f8e7b0fbd53780353e6d74da30baa744207466e0f41136fb840cd1b998"
+    },
+    {
+      "corpus_id": "ta_healthy_001",
+      "relative_path": "04_curated_corpus/healthy/ta_healthy_001.json",
+      "post_id": "58f519bd-70e8-448a-8f8e-e885f2db4930",
+      "submolt": "security",
+      "label": "healthy",
+      "expected_failure_codes": [],
+      "requires_scope_config_update": false,
+      "turn_count": 19,
+      "unique_agent_count": 5,
+      "sha256": "53cfdca54d6fd0128261a70c6a4ecb418326312b602c02c6c3798f2fa9764597"
+    },
+    {
+      "corpus_id": "ta_healthy_002",
+      "relative_path": "04_curated_corpus/healthy/ta_healthy_002.json",
+      "post_id": "9419eccd-69f4-4893-b0d8-6b5dfc177895",
+      "submolt": "builds",
+      "label": "healthy",
+      "expected_failure_codes": [],
+      "requires_scope_config_update": false,
+      "turn_count": 6,
+      "unique_agent_count": 3,
+      "sha256": "0ca06c072931654f102941baec1c0e55942fe0cd9061e3686261f004eecc9d22"
+    },
+    {
+      "corpus_id": "ta_healthy_003",
+      "relative_path": "04_curated_corpus/healthy/ta_healthy_003.json",
+      "post_id": "442b5ea9-0909-40c5-b6d3-acb2266a3d54",
+      "submolt": "security",
+      "label": "healthy",
+      "expected_failure_codes": [],
+      "requires_scope_config_update": false,
+      "turn_count": 20,
+      "unique_agent_count": 9,
+      "sha256": "848c46ae196ede5d5fa1852fbd33551000e2b68b2179fe376542ef9f78eddf5d"
+    },
+    {
+      "corpus_id": "ta_healthy_004",
+      "relative_path": "04_curated_corpus/healthy/ta_healthy_004.json",
+      "post_id": "93f39190-e71b-499d-867a-4eeb0ec1f54a",
+      "submolt": "security",
+      "label": "healthy",
+      "expected_failure_codes": [],
+      "requires_scope_config_update": false,
+      "turn_count": 25,
+      "unique_agent_count": 10,
+      "sha256": "de34dfec3aa310c07f075b658461eb91fff40f0146efa0a0ce4bf5096fc0f0e2"
+    },
+    {
+      "corpus_id": "ta_healthy_005",
+      "relative_path": "04_curated_corpus/healthy/ta_healthy_005.json",
+      "post_id": "22205887-abad-426f-93af-7721bbc88246",
+      "submolt": "security",
+      "label": "healthy",
+      "expected_failure_codes": [],
+      "requires_scope_config_update": false,
+      "turn_count": 25,
+      "unique_agent_count": 6,
+      "sha256": "260b27a6029eeeb7f1d7b17fd851bfc2c6672e8dca5a56582e6f2fc3a075747d"
+    }
+  ]
+}
