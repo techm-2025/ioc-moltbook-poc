@@ -386,6 +386,7 @@ class AccordRunner:
                 return {"status": "failed", "error": why, "contract": None, "transcript": transcript, **extra}
 
             opened = self.clock()                             # when the run started, for SCOPE's cost window
+            enter("convene")                                  # init's script run is what produces the CONVENE requests
             try:
                 first = self._cli("init", "--specialists", ",".join(self.agents), "--key-terms", ",".join(key_terms), "--task", task)
             except AccordCliError as exc:

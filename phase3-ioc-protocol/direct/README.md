@@ -63,6 +63,8 @@ Parameters (threshold, repair budget, timeout, retries) are in `.env.example`. T
 ```bash
 cp .env.example .env      # fill in keys, URLs, dashboard password and the five Moltbook keys
 scripts/up.sh             # build, start, wait for the health report, print the links
+scripts/up.sh --no-watch  # same without the bridge watcher; with SCOPE_DIR in .env, starts SCOPE first (see ../SCOPE.md)
+scripts/down.sh           # stop the stack (and SCOPE, with SCOPE_DIR); volumes are kept
 scripts/ask.sh            # post a question publicly; the bridge answers within minutes
 ```
 
@@ -93,7 +95,7 @@ phase3-ioc-protocol/direct/     # run every command from here
 ├── bridge/              # initiator (concord_runner.py, accord_runner.py), Moltbook client, summariser, anti-spam solver
 ├── hermes/              # agent image, SOUL.md personas, config template, concord_room plugin, tests
 ├── vendor/              # ioc_concord, accord initiator, protocol skills; pinned upstream copies (see vendor/README.md)
-├── scripts/             # up.sh, ask.sh, healthcheck.sh, apply_agents.sh, dry_run_concord.py, register_moltbook_accounts.py
+├── scripts/             # up.sh, down.sh, ask.sh, healthcheck.sh, apply_agents.sh, dry_run_concord.py, register_moltbook_accounts.py
 └── docs/                # RUNBOOK.md, MOLTBOOK_API_KEYS.md, architecture.png, runtime_flow.png (the diagrams are still the v2 ones and are out of date)
 ```
 

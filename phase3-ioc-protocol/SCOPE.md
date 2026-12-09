@@ -15,6 +15,26 @@ SCOPE is not part of these stacks. It ships its own Docker Compose stack (OTel c
 the analysis workers, API and dashboard; Docker needs about 6 GB of memory), and the bridges only send spans to its
 collector. Nothing SCOPE-specific runs in the bridge besides the SDK.
 
+**One command (direct stack).** Set two lines in `direct/.env` and start everything from the POC:
+
+```bash
+SCOPE_DIR=../../../scope                          # your SCOPE checkout (holds deploy/docker-compose)
+OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318
+```
+
+```bash
+cd direct
+scripts/up.sh --no-watch        # SCOPE first (its own project, .env and volumes), then bus + agents + stack-health
+docker compose run --rm --no-deps bridge process <post_id> --no-publish
+scripts/down.sh                 # stops both; data is kept (never `down -v`)
+```
+
+`up.sh` waits until SCOPE's collector and API answer before starting the agents, and stops early if SCOPE's shell
+scripts have Windows (CRLF) line endings, which break its containers. `--no-watch` leaves the bridge watcher off
+(it posts publicly on Moltbook); without it the watcher starts as before. `--build-scope` rebuilds SCOPE's images after
+you pull or edit it. The SCOPE checkout must be one with the cost fix and the ACCORD/CONCORD wire detector (stock SCOPE
+costs DeepSeek models like gpt-4o and finds no protocols in these sessions). The manual steps:
+
 1. Start SCOPE ([Deploy SCOPE](https://ioc-project.github.io/scope/tutorials/deploy-scope/)):
 
    ```bash
