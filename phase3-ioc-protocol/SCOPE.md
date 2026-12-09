@@ -15,10 +15,14 @@ SCOPE is not part of these stacks. It ships its own Docker Compose stack (OTel c
 the analysis workers, API and dashboard; Docker needs about 6 GB of memory), and the bridges only send spans to its
 collector. Nothing SCOPE-specific runs in the bridge besides the SDK.
 
-**One command (direct stack).** Set two lines in `direct/.env` and start everything from the POC:
+These stacks use **stock SCOPE**: a plain clone of `ioc-project/scope` running its released images, with no
+changes. What that gives and what it does not is in [What stock SCOPE shows](#what-stock-scope-shows) below.
+
+**One command (direct stack).** Clone SCOPE next to this repository and fill in its `.env` once (step 1 below), then
+set two lines in `direct/.env` and start everything from the POC:
 
 ```bash
-SCOPE_DIR=../../../scope                          # your SCOPE checkout (holds deploy/docker-compose)
+SCOPE_DIR=../../../scope                          # the SCOPE clone (holds deploy/docker-compose)
 OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318
 ```
 
@@ -32,8 +36,9 @@ scripts/down.sh                 # stops both; data is kept (never `down -v`)
 `up.sh` waits until SCOPE's collector and API answer before starting the agents, and stops early if SCOPE's shell
 scripts have Windows (CRLF) line endings, which break its containers. `--no-watch` leaves the bridge watcher off
 (it posts publicly on Moltbook); without it the watcher starts as before. `--build-scope` rebuilds SCOPE's images after
-you pull or edit it. The SCOPE checkout must be one with the cost fix and the ACCORD/CONCORD wire detector (stock SCOPE
-costs DeepSeek models like gpt-4o and finds no protocols in these sessions). The manual steps:
+you pull or edit it; without it, SCOPE runs its released images (pulled on first start). It also hides SCOPE's
+Cognition Protocols tab (`SCOPE_COGNITION_PROTOCOLS_TAB=false`, passed as SCOPE's own `FF_COGNITION_PROTOCOLS`), which
+stock SCOPE would always leave empty for these runs. The manual steps:
 
 1. Start SCOPE ([Deploy SCOPE](https://ioc-project.github.io/scope/tutorials/deploy-scope/)):
 
@@ -42,7 +47,7 @@ costs DeepSeek models like gpt-4o and finds no protocols in these sessions). The
    cd scope/deploy/docker-compose
    cp .env.template .env   # replace the change-me passwords; set LLM_MODEL_NAME, EMBEDDING_MODEL_NAME,
                            # LLM_GATEWAY_BASE_URL and LLM_GATEWAY_API_KEY (the analysis workers' LLM)
-   docker compose up -d --build
+   FF_COGNITION_PROTOCOLS=false docker compose up -d     # released images; the flag hides the empty protocols tab
    ```
 
    Its collector listens on `localhost:4318` (OTLP/HTTP); the dashboard and API on `SCOPE_PORT` (default 8080).
@@ -66,6 +71,22 @@ costs DeepSeek models like gpt-4o and finds no protocols in these sessions). The
 Off by default: with no endpoint set, every decorator is a pass-through and the bridges behave exactly as before.
 `OBSERVE_ENABLED=true|false` forces it either way; `OBSERVE_APP_NAME` names the application;
 `OBSERVE_TRACE_CONTENT=false` drops span inputs and outputs (SCOPE then has nothing to analyse).
+
+## What stock SCOPE shows
+
+Checked on SCOPE 1.2.0 (workers), UI 1.1.0 and the API from `main` (2026-12-09), with a recorded direct-stack run
+replayed into it (`scripts/replay_to_scope.py`):
+
+| Session view | Stock SCOPE |
+| :--- | :--- |
+| Span tree: graph, `moltbook_fetch_topic`, `accord` (convene, frame, ground, verify, lock), `concord` (initialize, propose_score, select, repair, stop), `summarize`, the agents' own calls | correct |
+| Token usage, duration, conversation, groundedness, answer relevancy, cognitive failures, latent space, health score | correct |
+| **Cost** | **wrong, do not use it.** SCOPE merges a session's LLM calls into one, so it counts the tokens of 1 call out of ~40, and prices them at a fixed GPT-4 rate ($10 / $30 per million). Use Token Usage instead. |
+| **Cognition Protocols** (ACCORD and CONCORD metrics) | **none, tab hidden.** SCOPE recognises the protocols only from calls to skills named `l9-accord-*` / `l9-concord-*`. No published version of the skills has that name (they are `accord-initiator`, `concord-initiator`, ...), and here the bridge runs the protocols itself, so nothing matches. The bridge's own logs and run records hold the ACCORD contract and the CONCORD scores and outcome. |
+| Tool utilization accuracy | "—": SCOPE reads tool calls only under an agent span, and the bridge's tool spans sit under its phase tasks |
+
+Nothing on the POC side changes this honestly: the cost is computed inside SCOPE, and making SCOPE count ACCORD would
+mean recording skill calls that never happen. Both need changes in SCOPE itself.
 
 ## The agents' own spans (phase 3 Mycelium and direct stacks)
 
@@ -108,7 +129,9 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
   summariser), so the Overview graph shows it instead of a chain guessed from call order. The replayed `*.agent`
   spans (`moltbook.replayed=true`) are still emitted next to the real ones, as in the Mycelium stack.
 * **Cognition Protocols for the direct stack.** No skill and no conductor runs the protocols there: the bridge's own
-  code does. SCOPE's cognition-protocols worker finds them from their messages (`detectors/wire.py` in SCOPE):
+  code does, so **stock SCOPE does not detect them** (see [What stock SCOPE shows](#what-stock-scope-shows)). What
+  follows is what the bridge records for a SCOPE that reads the protocols from their messages, as a local SCOPE change
+  did during this work (`detectors/wire.py`, in no SCOPE release). Its cognition-protocols worker found them:
   CONCORD from its `<concord-*>` elements, ACCORD from replies whose delivery line (`state` and `check`) echoes a
   request of the session. The evidence is `wire:accord/<phase>` and `wire:concord/<kind>`.
   The ACCORD metrics (in `ioc-project/cognition-protocols`, `accord_mce_metrics/wire.py`) read the same messages for
@@ -119,8 +142,9 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
   their GROUND / CLARIFY replies. For CONCORD the bridge builds a run record from the bus messages it read (anchors,
   candidates, scores with reasoning, outcome, winner, phase marks; thresholds as fractions) and replays it as
   `{"concord_run": ...}`, the initiator's last turn; the CONCORD metrics (`session.from_record`) read the run from it.
-  Glossary terms every agent called not applicable get status `not_applicable` from `accord_runner.patch_not_applicable`:
-  the ACCORD spec allows only `agreed`/`flagged`, so SCOPE marks such a contract invalid.
+  A glossary term every agent called not applicable is `agreed` with `unused: true` (`accord_runner.patch_not_applicable`),
+  not a status of its own: the ACCORD spec allows only `agreed`/`flagged`, and SCOPE marks a contract with any other
+  status invalid (not converged).
 * The plugin is not in the phase 1 stack.
 
 ## What is emitted

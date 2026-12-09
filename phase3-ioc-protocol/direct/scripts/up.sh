@@ -8,7 +8,7 @@
 #   scripts/up.sh --build-scope         # also rebuild SCOPE's images from its checkout (after pulling or editing it)
 #   scripts/up.sh --wait-timeout 600    # any other argument goes to `docker compose up`
 #
-# SCOPE: set SCOPE_DIR in .env to a SCOPE checkout (the folder holding deploy/docker-compose), relative to this
+# SCOPE: set SCOPE_DIR in .env to a SCOPE checkout (a plain clone of github.com/ioc-project/scope: stock SCOPE) (the folder holding deploy/docker-compose), relative to this
 # folder or absolute. SCOPE then starts first as its own Compose project (scope-compose, with its own .env and
 # volumes, so its stored sessions are kept), and this stack starts once SCOPE's collector and API answer. Point
 # the spans at it with OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318. Leave SCOPE_DIR empty to start
@@ -74,11 +74,14 @@ if [ -n "$scope_dir" ]; then
   fi
 
   branch=$(git -C "$scope_dir" branch --show-current 2>/dev/null || true)
-  echo "Starting SCOPE from $compose_dir${branch:+ (branch $branch)}..."
+  # Stock SCOPE detects ACCORD/CONCORD only from `l9-*` skill calls, which these runs do not make, so its Cognition
+  # Protocols tab would always be empty: hide it with SCOPE's own UI flag (FF_COGNITION_PROTOCOLS) unless asked.
+  protocols_tab=$(setting SCOPE_COGNITION_PROTOCOLS_TAB); protocols_tab=${protocols_tab:-false}
+  echo "Starting SCOPE from $compose_dir${branch:+ (branch $branch)} (Cognition Protocols tab: $protocols_tab)..."
   if [ $build_scope -eq 1 ]; then
-    (cd "$compose_dir" && docker compose up -d --build) || { echo "SCOPE failed to start." >&2; exit 1; }
+    (cd "$compose_dir" && FF_COGNITION_PROTOCOLS=$protocols_tab docker compose up -d --build) || { echo "SCOPE failed to start." >&2; exit 1; }
   else
-    (cd "$compose_dir" && docker compose up -d) || { echo "SCOPE failed to start." >&2; exit 1; }
+    (cd "$compose_dir" && FF_COGNITION_PROTOCOLS=$protocols_tab docker compose up -d) || { echo "SCOPE failed to start." >&2; exit 1; }
   fi
 
   scope_port=$(cd "$compose_dir" && setting SCOPE_PORT); scope_port=${scope_port:-8080}
