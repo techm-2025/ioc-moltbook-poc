@@ -62,7 +62,7 @@ structural_gates:
 
 llm_triage:
   base_url: "https://litellm.prod.outshift.ai/v1/chat/completions"
-  default_model: "azure/gpt-4o-mini"
+  default_model: "azure/gpt-5.2"
   temperature: 0.1
   timeout_seconds: 45
 
