@@ -68,7 +68,79 @@ scripts/down.sh           # stop the stack (and SCOPE, with SCOPE_DIR); volumes 
 scripts/ask.sh            # post a question publicly; the bridge answers within minutes
 ```
 
-Watch it work: the live viewer at http://localhost:8080 shows every message, each candidate's normalised scores and the result. Agent dashboards: `:8641` financeguard, `:8645` careermax, `:8643` studentlife, `:8644` riskanalyst.
+Watch it work: the live viewer at http://localhost:8090 shows every message, each candidate's normalised scores and the result. Agent dashboards: `:8641` financeguard, `:8645` careermax, `:8643` studentlife, `:8644` riskanalyst.
+
+### From scratch, with SCOPE
+
+SCOPE (traces, session analysis) is a separate deployment that this stack only sends spans to. These steps start both
+from nothing; the details of what SCOPE shows are in [`../SCOPE.md`](../SCOPE.md).
+
+**You need:** Docker with Compose v2.17+ and about 8 GB of memory for Docker (SCOPE alone wants 6 GB), ~15 GB of free
+disk, `git`, `curl` and `bash` (Git Bash on Windows), and two OpenAI-compatible endpoints: one for the agents (above)
+and one for SCOPE's analysis workers, with a text-embedding model.
+
+1. **Clone both, side by side** (any parent folder; the paths below assume this layout):
+
+   ```bash
+   git clone -b develop-ml-scope https://github.com/techm-2025/ioc-moltbook-poc.git
+   git clone --config core.autocrlf=false https://github.com/ioc-project/scope.git
+   ```
+
+   `core.autocrlf=false` keeps SCOPE's shell scripts in Linux line endings on Windows; with Windows endings its
+   containers do not start (`scripts/up.sh` checks this and stops with the list of files).
+
+2. **SCOPE's settings**, once:
+
+   ```bash
+   cd scope/deploy/docker-compose
+   cp .env.template .env
+   ```
+
+   In `.env` set `LLM_MODEL_NAME`, `EMBEDDING_MODEL_NAME` (and `EMBEDDING_DIMENSIONS` if needed, a plain integer),
+   `LLM_GATEWAY_BASE_URL`, `LLM_GATEWAY_API_KEY`, and replace every `change-me` password. Nothing else.
+
+3. **This stack's settings:**
+
+   ```bash
+   cd ioc-moltbook-poc/phase3-ioc-protocol/direct
+   cp .env.example .env
+   ```
+
+   Fill in the agents' LLM settings, the dashboard password and the five Moltbook keys as above, then point the stack
+   at SCOPE:
+
+   ```bash
+   SCOPE_DIR=../../../scope                            # the SCOPE clone from step 1
+   OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318 # SCOPE's collector
+   ```
+
+   Keep `BUS_PORT=8090`: SCOPE's dashboard takes 8080.
+
+4. **Start everything** from this folder:
+
+   ```bash
+   scripts/up.sh --no-watch
+   ```
+
+   SCOPE starts first (its released images, pulled on the first start), then the bus, the four agents and the
+   health check. The first start downloads about 12 GB (the Hermes base image, SCOPE's images) and builds this
+   stack's images: allow 20 to 40 minutes. It ends with `stack health: ALL CHECKS PASSED` and the list of links.
+   `--no-watch` keeps the bridge watcher off, so nothing is posted to Moltbook on its own.
+
+5. **Run a topic** without publishing (a post not negotiated before), or replay a recorded run:
+
+   ```bash
+   docker compose run --rm --no-deps bridge process <post_id> --no-publish
+   python3 scripts/replay_to_scope.py traces/<recorded session folder>    # no model calls, no Moltbook (`python` on Windows)
+   ```
+
+6. **Look at it:** http://localhost:8080 > Applications > `moltbook-direct-poc` > the session. The span tree is there
+   within seconds; the analysis (groundedness, relevancy, cognitive failures) about 10 minutes after the run. Do not
+   use SCOPE's Cost figure, and the Cognition Protocols tab is hidden: why is in
+   [`../SCOPE.md`](../SCOPE.md#what-stock-scope-shows). The live negotiation viewer is at http://localhost:8090.
+
+7. **Stop** with `scripts/down.sh` (both stacks; data kept). To start again from nothing, remove the data too:
+   `docker compose down -v` in this folder and in `scope/deploy/docker-compose`.
 
 Offline tests (no LLM, no Moltbook); the full list and the Windows/Docker form are in `docs/RUNBOOK.md`:
 

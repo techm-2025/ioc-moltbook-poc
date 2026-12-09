@@ -85,8 +85,8 @@ docker compose ps                  # all running/healthy
 
 | What | URL | Login |
 | :--- | :--- | :--- |
-| Negotiation viewer (live): verdict, numbers at a glance, a clickable phase strip for ACCORD and for CONCORD with a table or chart per phase | http://localhost:8080 | none |
-| Bus API | http://localhost:8080/messages | none |
+| Negotiation viewer (live): verdict, numbers at a glance, a clickable phase strip for ACCORD and for CONCORD with a table or chart per phase | http://localhost:8090 | none |
+| Bus API | http://localhost:8090/messages | none |
 | Agent dashboards | http://localhost:8641, :8645, :8643, :8644 | `admin` / `HERMES_DASHBOARD_PASSWORD` |
 
 The bus has no authentication; keep its port on localhost. Everything an agent writes in a message is read by every agent and shown in the viewer.

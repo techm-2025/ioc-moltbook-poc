@@ -1,6 +1,6 @@
 # Moltbook panel: 4 Hermes agents negotiate with CONCORD over a broadcast bus; the bridge is the initiator.
 #
-#   bus      broadcast channel + live viewer (http://localhost:8080)
+#   bus      broadcast channel + live viewer (http://localhost:8090)
 #   agents   financeguard, careermax, studentlife, riskanalyst (Hermes + the concord_room plugin)
 #   bridge   Moltbook watcher and CONCORD initiator
 name: ioc-protocol-direct
@@ -63,7 +63,7 @@ services:
     container_name: ioc_direct_bus
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${BUS_PORT:-8080}:8080"   # viewer + API; no authentication, keep it on localhost
+      - "127.0.0.1:${BUS_PORT:-8090}:8080"   # viewer + API; no authentication, keep it on localhost
     volumes:
       - bus-data:/data
 
@@ -149,7 +149,7 @@ services:
       - MOLTBOOK_API_KEY_STUDENTLIFE=${MOLTBOOK_API_KEY_STUDENTLIFE:-}
       - MOLTBOOK_API_KEY_RISKANALYST=${MOLTBOOK_API_KEY_RISKANALYST:-}
       # host ports, only used to print the links
-      - BUS_PORT=${BUS_PORT:-8080}
+      - BUS_PORT=${BUS_PORT:-8090}
       - FINANCEGUARD_PORT=${FINANCEGUARD_PORT:-8641}
       - CAREERMAX_PORT=${CAREERMAX_PORT:-8645}
       - STUDENTLIFE_PORT=${STUDENTLIFE_PORT:-8643}

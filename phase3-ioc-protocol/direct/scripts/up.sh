@@ -66,7 +66,7 @@ if [ -n "$scope_dir" ]; then
   fi
 
   # Both stacks default to host port 8080 (the bus viewer and SCOPE's gateway).
-  bus_port=$(setting BUS_PORT); bus_port=${bus_port:-8080}
+  bus_port=$(setting BUS_PORT); bus_port=${bus_port:-8090}
   gw_port=$(cd "$compose_dir" && setting SCOPE_PORT); gw_port=${gw_port:-8080}
   if [ "$bus_port" = "$gw_port" ]; then
     echo "BUS_PORT and SCOPE's SCOPE_PORT are both $bus_port. Set another BUS_PORT in .env (e.g. BUS_PORT=8090)." >&2

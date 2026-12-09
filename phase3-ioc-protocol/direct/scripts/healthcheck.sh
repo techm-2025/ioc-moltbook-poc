@@ -37,7 +37,7 @@ else
   . ./.env >/dev/null 2>&1; set +a
 fi
 
-BUS_PORT="${BUS_PORT:-8080}"
+BUS_PORT="${BUS_PORT:-8090}"
 DASH_USER="${HERMES_DASHBOARD_USER:-admin}"
 AGENTS=(financeguard careermax studentlife riskanalyst)
 agent_port() {  # host port of an agent's dashboard

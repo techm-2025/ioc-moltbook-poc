@@ -106,6 +106,26 @@ def _parse_model_json(content: str) -> Dict[str, Any]:
         raise ValueError("Model output contained no JSON object")
 
 
+def _json_from_message(data: Dict[str, Any]) -> Dict[str, Any]:
+    """The JSON object the model answered with. Some OpenRouter providers (seen: StreamLake for DeepSeek) return the
+    whole answer in `message.reasoning` and leave `content` null; the answer is used from there only when `content`
+    is empty and the reasoning text holds the JSON object, so ordinary thinking text is never taken as the answer."""
+    message = ((data.get("choices") or [{}])[0] or {}).get("message") or {}
+    content = message.get("content")
+    if content:
+        return _parse_model_json(content)
+    reasoning = message.get("reasoning")
+    if isinstance(reasoning, str) and reasoning.strip():
+        try:
+            result = _parse_model_json(reasoning)
+        except ValueError:
+            result = None
+        if isinstance(result, dict) and "consensus_outcome" in result:
+            print("LiteLLM summarizer: content was empty, using the JSON answer the provider put in `reasoning`.")
+            return result
+    raise ValueError(f"LiteLLM response content is empty: {json.dumps(data)[:3000]}")
+
+
 # A tool of the bridge, not an agent: it is one LLM call the bridge makes to word the result, and it takes no part
 # in the negotiation, so SCOPE should not list it beside the specialists or draw it in the topology.
 @traced("tool", "consensus_summarizer", redact=("api_key",))
@@ -198,7 +218,6 @@ def summarize_for_moltbook(
     if not choices:
         raise ValueError(f"LiteLLM response has no choices: {json.dumps(data)[:3000]}")
 
-    content = choices[0].get("message", {}).get("content")
     if choices[0].get("finish_reason") == "length":
         usage = data.get("usage") or {}
         reasoning = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
@@ -208,10 +227,7 @@ def summarize_for_moltbook(
             f"completion_tokens={usage.get('completion_tokens')}, reasoning_tokens={reasoning}). "
             "Raise SUMMARIZER_MAX_TOKENS in .env."
         )
-    if not content:
-        raise ValueError(f"LiteLLM response content is empty: {json.dumps(data)[:3000]}")
-
-    result = _parse_model_json(content)
+    result = _json_from_message(data)
 
     usage_data = data.get("usage", {})
     result["token_usage"] = {
