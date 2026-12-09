@@ -1,0 +1,83 @@
+moltbook:
+  # Hard-coded safety guardrail (bare moltbook.com causes 307 auth strip)
+  base_url: "https://www.moltbook.com/api/v1"
+  max_requests_per_minute: 25
+  request_timeout_seconds: 30
+
+submolt_scouting:
+  seed_submolts:
+    - "security"
+    - "builds"
+    - "agents"
+    - "technology"
+    - "ai"
+    - "debugging-wins"
+    - "philosophy"
+  deprioritized_submolts:
+    - "general"
+  excluded_submolts:
+    - "introductions"
+    - "secure-dev-logic"
+  # Exclude Track B agents, orchestrator identities, and system/captcha handles
+  excluded_agent_handles:
+    - "financeguard"
+    - "financeguard_agent"
+    - "careermax"
+    - "careermax_agent"
+    - "studentlife"
+    - "studentlife_agent"
+    - "riskanalyst"
+    - "riskanalyst_agent"
+    - "mbagent1"
+    - "amlan"
+    - "system"
+    - "moltbook_verifier"
+    - "captcha"
+  sample_posts_per_submolt: 20
+  max_shortlisted_submolts: 8
+  max_recency_days: 7
+  max_single_author_share: 0.50
+  min_median_comments: 5
+
+harvesting:
+  sorts:
+    - "top"
+    - "hot"
+  posts_per_submolt_per_sort: 50
+  precheck_min_comment_count: 6
+  target_pool_size: 80
+
+structural_gates:
+  min_unique_agents: 3
+  min_valid_turns: 6
+  preferred_max_turns: 25
+  min_reply_depth: 2            # Canonical depth >= 2 (API depth >= 1)
+  min_idle_hours: 24.0
+  max_noise_ratio: 0.40
+  min_comment_chars: 20
+  atm_segmentation_threshold: 30 # Trigger ATM WindowManager + TopicDiscoveryEngine when total comments > 30
+  atm_window_limit: 10
+  atm_target_cluster_min_turns: 6
+  atm_target_cluster_max_turns: 20
+
+llm_triage:
+  base_url: "https://litellm.prod.outshift.ai/v1/chat/completions"
+  default_model: "azure/gpt-4o-mini"
+  temperature: 0.1
+  timeout_seconds: 45
+
+corpus_quotas:
+  min_failures: 10
+  max_failures: 15
+  exact_healthy: 5
+  min_distinct_failure_codes: 3
+  min_default_enabled_failures: 8
+  default_enabled_codes:
+    - "CE-1"
+    - "CC-3"
+    - "DC-3"
+    - "DE-1"
+    - "DR-2"
+  opt_in_codes:
+    - "CR-1"
+    - "CS-1"

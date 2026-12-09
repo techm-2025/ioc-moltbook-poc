@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "track-a-curator"
+version = "0.1.0"
+description = "Stage 2 Track A passive Moltbook harvester, ATM segmenter, triage & corpus validator for SCOPE PoC"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27.0",
+    "pydantic>=2.7.0",
+    "pyyaml>=6.0.1",
+    "tenacity>=9.0.0",
+    # Required for reusing topic_engine.py (WindowManager + TopicDiscoveryEngine)
+    "requests>=2.32.0",
+    "numpy>=1.26.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+track-a-scout = "track_a_curator.scout_submolts:main"
+track-a-harvest = "track_a_curator.harvest_threads:main"
+track-a-triage = "track_a_curator.triage_candidates:main"
+track-a-curate = "track_a_curator.curate_corpus:main"
+track-a-validate = "track_a_curator.validate_corpus:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
