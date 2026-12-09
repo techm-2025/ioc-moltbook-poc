@@ -24,6 +24,8 @@ x-hermes-spoke: &hermes-spoke
   tty: true
   stdin_open: true
   command: ["hermes", "gateway", "run"]
+  extra_hosts:                 # lets OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318 reach SCOPE on this host (Linux)
+    - "host.docker.internal:host-gateway"
   depends_on:
     bus:
       condition: service_healthy
@@ -34,11 +36,24 @@ x-spoke-env: &spoke-env
   HERMES_DASHBOARD_BASIC_AUTH_USERNAME: "${HERMES_DASHBOARD_USER:-admin}"
   HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: "${HERMES_DASHBOARD_PASSWORD:?set HERMES_DASHBOARD_PASSWORD in .env}"
   CUSTOM_API_KEY: "${CUSTOM_API_KEY:?set CUSTOM_API_KEY in .env}"
+  # Hermes ignores model.api_key for an openrouter.ai base_url and reads only OPENROUTER_API_KEY there
+  # (host-gated keys, GHSA-76xc-57q6-vm5m), so pass the same key under that name too.
+  OPENROUTER_API_KEY: "${CUSTOM_API_KEY}"
   BUS_URL: http://bus:8080
   AGENT_LLM_BASE_URL: "${AGENT_LLM_BASE_URL:-${LLM_BASE_URL:-}}"
   AGENT_LLM_MODEL: "${AGENT_LLM_MODEL:-${LITELLM_MODEL:-}}"
   USER: team_shared
   GATEWAY_ALLOW_ALL_USERS: "true"
+  # SCOPE tracing of the agent's own LLM calls and tool use (scope_observe plugin; off unless OTLP_HTTP_ENDPOINT
+  # is set). The app name must match the bridge's: SCOPE files the agents' spans under the bridge's session.
+  OTLP_HTTP_ENDPOINT: "${OTLP_HTTP_ENDPOINT:-}"
+  OBSERVE_ENABLED: "${OBSERVE_ENABLED:-}"
+  OBSERVE_APP_NAME: "${OBSERVE_APP_NAME:-moltbook-mycelium-poc}"
+  OBSERVE_TRACE_CONTENT: "${OBSERVE_TRACE_CONTENT:-true}"
+  OBSERVE_REALTIME_OBSERVABILITY_ENABLED: "false"
+  # Replayable copy of every span the agent sends to SCOPE (scope_observe/span_recorder.py): ./traces/<session>/<agent>.jsonl.
+  # Replay with scripts/replay_to_scope.py. Set OBSERVE_RECORD_DIR= (empty) in .env to stop recording.
+  OBSERVE_RECORD_DIR: "${OBSERVE_RECORD_DIR-/traces}"
 
 services:
   bus:
@@ -61,6 +76,7 @@ services:
       - hermes-financeguard-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
       - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
       - ./vendor:/opt/vendor:ro              # ioc_concord, ACCORD handlers and protocol skills, copied in at boot
+      - ./traces:/traces                     # recorded SCOPE spans (OBSERVE_RECORD_DIR)
     environment:
       <<: *spoke-env
       CONCORD_AGENT_NAME: financeguard
@@ -74,6 +90,7 @@ services:
       - hermes-careermax-data:/opt/data
       - ./hermes/agents:/opt/agent-def:ro
       - ./vendor:/opt/vendor:ro
+      - ./traces:/traces                     # recorded SCOPE spans (OBSERVE_RECORD_DIR)
     environment:
       <<: *spoke-env
       CONCORD_AGENT_NAME: careermax
@@ -87,6 +104,7 @@ services:
       - hermes-studentlife-data:/opt/data
       - ./hermes/agents:/opt/agent-def:ro
       - ./vendor:/opt/vendor:ro
+      - ./traces:/traces                     # recorded SCOPE spans (OBSERVE_RECORD_DIR)
     environment:
       <<: *spoke-env
       CONCORD_AGENT_NAME: studentlife
@@ -100,6 +118,7 @@ services:
       - hermes-riskanalyst-data:/opt/data
       - ./hermes/agents:/opt/agent-def:ro
       - ./vendor:/opt/vendor:ro
+      - ./traces:/traces                     # recorded SCOPE spans (OBSERVE_RECORD_DIR)
     environment:
       <<: *spoke-env
       CONCORD_AGENT_NAME: riskanalyst
@@ -207,6 +226,8 @@ services:
       - OBSERVE_ENABLED=${OBSERVE_ENABLED:-}
       - OBSERVE_APP_NAME=${OBSERVE_APP_NAME:-moltbook-mycelium-poc}
       - OBSERVE_TRACE_CONTENT=${OBSERVE_TRACE_CONTENT:-true}
+      # replayable copy of every span sent to SCOPE: ./traces/<session>/bridge.jsonl (span_recorder.py, scripts/replay_to_scope.py)
+      - OBSERVE_RECORD_DIR=${OBSERVE_RECORD_DIR-/traces}
       - LITELLM_USER_ID1=${LITELLM_USER_ID1:-}
       - LITELLM_API_KEY2=${LITELLM_API_KEY2:-}
       - LITELLM_USER_ID2=${LITELLM_USER_ID2:-}
@@ -215,6 +236,7 @@ services:
       - BRIDGE_STATE_PATH=/data/bridge_state.json
     volumes:
       - bridge-state:/data
+      - ./traces:/traces           # recorded SCOPE spans (OBSERVE_RECORD_DIR)
     depends_on:
       bus:
         condition: service_healthy

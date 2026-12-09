@@ -6,3 +6,6 @@ bridge_state.json
 profiles/
 
 __pycache__/
+
+# Recorded SCOPE spans (prompts and replies; OBSERVE_RECORD_DIR, scripts/replay_to_scope.py)
+traces/

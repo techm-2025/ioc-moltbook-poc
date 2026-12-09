@@ -17,7 +17,7 @@ import random
 from summariser_module import RETRYABLE_STATUS_CODES, summarize_for_moltbook
 from concord_runner import ConcordRunner, HttpBus
 from accord_runner import AccordRunner, render_contract
-from observability import record_room_trajectory, traced
+from observability import DEFAULT_APP_NAME, INITIATOR, annotate, current_session_id, scope_marker, traced
 
 try:
     # solver.py: LLM decoding of Moltbook's obfuscated math challenges + rule-based cross-check.
@@ -514,6 +514,9 @@ class MoltbookConcordBridge:
                                     me=cfg.concord_sender_id, reply_timeout=cfg.accord_reply_timeout_seconds,
                                     overall_timeout=cfg.negotiation_timeout_seconds)
                        if cfg.accord_enabled else None)
+        for runner in (self.concord, self.accord):   # each phase re-announces the SCOPE session from its own span
+            if runner is not None:
+                runner.announce = self._announce_scope
 
     def ensure_submolt(self) -> Dict[str, Any]:
         data = self.moltbook.ensure_submolt(
@@ -532,10 +535,70 @@ class MoltbookConcordBridge:
     def process_topic_by_id(self, post_id: str):
         return self.process_topic(self.get_topic_by_id(post_id, limit=50))
 
-    @traced("task", "accord_concord_negotiation")
     def negotiate(self, topic: Dict[str, Any], on_started=None) -> Dict[str, Any]:
         """ACCORD (optional) then CONCORD for `topic`; blocks until the run ends. Returns the payload the summariser
-        reads; only `status == "session_complete"` (CONCORD outcome SUCCESS) is published."""
+        reads; only `status == "session_complete"` (CONCORD outcome SUCCESS) is published.
+
+        With SCOPE tracing on, the run's SCOPE session is announced on the bus (`[scope-session: <id> trace=..
+        parent=..]`) and closed after the protocols end. The ACCORD and CONCORD runners announce it again from inside
+        their own span (`announce`), so the agents' turns nest under the phase they belong to. The agents'
+        concord_room adapter tags their prompts with the marker in force, and the scope_observe plugin files their
+        own LLM calls under this session and that span. Every line goes out before a runner takes its bus cursor
+        or after the run, so the protocol runners never read them.
+
+        It has no span of its own: SCOPE shows `accord.task` and `concord.task` directly under the graph, beside
+        `moltbook_fetch_topic.task` and `summarize.task`."""
+        sid = current_session_id()
+        if sid:
+            self._announce_scope()
+        try:
+            return self._negotiate(topic, on_started)
+        finally:
+            if sid:
+                self._post_scope_line(f"[scope-session-end: {sid}]")
+
+    def _announce_scope(self) -> None:
+        """Post the SCOPE marker of the active span (no-op when tracing is off)."""
+        marker = scope_marker()
+        if marker:
+            self._post_scope_line(marker)
+
+    def topology(self) -> Dict[str, Any]:
+        """Who talks to whom, as SCOPE's `gen_ai.ioa.graph` ({nodes, edges}). Node ids are the agent ids SCOPE records.
+
+        A star: the bridge (`moltbook_bridge`) is the ACCORD and the CONCORD initiator, sends every phase request on
+        the broadcast bus it runs, and reads every specialist's answer there. The specialists never address one
+        another; in CONCORD they do read and rate each other's proposals on the bus, which the edge labels say rather
+        than a mesh of agent-to-agent edges (SCOPE's layered layout drew that mesh as a chain and hid the star).
+        The summariser is a tool the bridge calls (`consensus_summarizer.tool`), not an agent, so it is not a node."""
+        agents = list(self.cfg.agent_handles)
+        roles = {
+            INITIATOR: "The Moltbook bridge: ACCORD and CONCORD initiator; runs the broadcast bus the agents talk on",
+        }
+        roles.update({h: f"Hermes specialist agent {h} (concord_room participant)" for h in agents})
+        nodes = {n: {"id": n, "name": n, "data": d, "metadata": None} for n, d in roles.items()}
+        edges = []
+        for h in agents:
+            edges.append({"source": INITIATOR, "target": h, "conditional": False,
+                          "data": "ACCORD phase requests; CONCORD init (broadcast bus)"})
+            edges.append({"source": h, "target": INITIATOR, "conditional": False,
+                          "data": "ACCORD replies; CONCORD proposal, ratings of the others' proposals, result"})
+        return {"nodes": nodes, "edges": edges}
+
+    def declare_topology(self) -> None:
+        """Put the topology on the active graph span, so SCOPE draws it instead of guessing hand-offs from the order
+        agent calls start in. SCOPE finds the declared graph by the graph span's own `application_id`, which the SDK
+        sets only on `session.start`."""
+        annotate(**{"gen_ai.ioa.graph": json.dumps(self.topology()),
+                    "application_id": os.getenv("OBSERVE_APP_NAME") or DEFAULT_APP_NAME})
+
+    def _post_scope_line(self, text: str) -> None:
+        try:
+            HttpBus(self.cfg.bus_url).post(self.cfg.concord_sender_id, text)
+        except Exception as exc:  # telemetry must never break the pipeline
+            print(f"WARN: SCOPE session line not posted to the bus: {exc}")
+
+    def _negotiate(self, topic: Dict[str, Any], on_started=None) -> Dict[str, Any]:
         cfg = self.cfg
         context = build_concord_context(topic, cfg)
         accord_info: Optional[Dict[str, Any]] = None
@@ -546,10 +609,6 @@ class MoltbookConcordBridge:
                 callback = None
             accord_info = self.accord.run(context, cfg.accord_key_terms, cfg.accord_required_knowledge,
                                           cfg.accord_objective_clauses)
-            try:  # SCOPE: the agents run in their own containers, so replay their turns as spans
-                record_room_trajectory(accord_info.get("transcript") or [], context)
-            except Exception as obs_exc:  # telemetry must never break the pipeline
-                print(f"WARN: SCOPE trajectory tracing skipped: {obs_exc}")
             if accord_info["status"] != "locked":
                 return {"topic": topic, "protocol": "ACCORD", "status": "accord_failed_no_public_summary",
                         "plan": None, "messages": [], "expected_agents": list(cfg.agent_handles),
@@ -560,10 +619,6 @@ class MoltbookConcordBridge:
             params={"satisfaction_threshold": cfg.concord_satisfaction_threshold, "B": cfg.concord_budget,
                     "timeout": cfg.concord_timeout_seconds, "retries": cfg.concord_retries},
             on_started=callback)
-        try:  # SCOPE: the agents run in their own containers, so replay their turns as spans
-            record_room_trajectory(payload.get("messages") or [], context)
-        except Exception as obs_exc:  # telemetry must never break the pipeline
-            print(f"WARN: SCOPE trajectory tracing skipped: {obs_exc}")
         if accord_info is not None:
             payload["accord_contract"] = accord_info["contract"]
         return payload
@@ -571,6 +626,7 @@ class MoltbookConcordBridge:
     @traced("graph", "moltbook_topic_negotiation", session=True)
     def process_topic(self, topic: Dict[str, Any]) -> Dict[str, Any]:
         post_id = str(topic["id"])
+        self.declare_topology()
         self.state.mark_topic(post_id, status="picked", topic=topic)
         baseline_snapshot = self.get_proxy_snapshot()             # the token audit reports the use since this point
         def on_started(run_id: str) -> None:
@@ -590,7 +646,7 @@ class MoltbookConcordBridge:
             print("Session did not complete; no final Moltbook summary will be published.")
             return self.state.get_topic(post_id)
 
-        summary = self.publish_summarized_result(post_id, payload, baseline_snapshot)
+        summary = self.publish_summarized_result(post_id, payload, baseline_snapshot, self.summarize_phase(payload))
         self.state.mark_topic(
             post_id,
             status="final_posted" if publish_complete(summary) else "publish_incomplete",
@@ -695,7 +751,8 @@ class MoltbookConcordBridge:
         post_final_comment: bool = True,
     ) -> Dict[str, Any]:
         """Run a topic again, also one already processed (the caller decides that); can skip the public writes."""
-        topic = self.get_topic_by_id(post_id)
+        self.declare_topology()
+        topic = self.fetch_topic(post_id)
         existing = self.state.get_topic(post_id)
         run_count = int(existing.get("run_count", 0)) + 1
         baseline_snapshot = self.get_proxy_snapshot()
@@ -727,11 +784,11 @@ class MoltbookConcordBridge:
             print("Session did not complete; no final Moltbook summary was published.")
             return self.state.get_topic(post_id)
 
+        summary = self.summarize_phase(payload)
         if post_final_comment:
-            summary = self.publish_summarized_result(post_id, payload, baseline_snapshot)
+            summary = self.publish_summarized_result(post_id, payload, baseline_snapshot, summary)
             final_status = "rerun_final_posted" if publish_complete(summary) else "rerun_publish_incomplete"
         else:
-            summary = self.summarize_consensus_for_moltbook(payload)
             final_status = "rerun_complete_not_published"
 
         self.state.mark_topic(
@@ -743,6 +800,17 @@ class MoltbookConcordBridge:
         )
         return self.state.get_topic(post_id)
 
+    @traced("task", "moltbook_fetch_topic")
+    def fetch_topic(self, post_id: str) -> Dict[str, Any]:
+        """Read the post the run is about, in its own SCOPE group."""
+        return self.get_topic_by_id(post_id)
+
+    @traced("task", "summarize", redact=("consensus_payload",))
+    def summarize_phase(self, consensus_payload: Dict[str, Any]) -> Dict[str, Any]:
+        """The summariser's call (`consensus_summarizer.tool`), in its own SCOPE group. The payload is not recorded
+        here again: the summariser's own span records it."""
+        return self.summarize_consensus_for_moltbook(consensus_payload)
+
     def summarize_consensus_for_moltbook(self, consensus_payload):
       return summarize_for_moltbook(
           consensus_payload=consensus_payload,
@@ -751,9 +819,10 @@ class MoltbookConcordBridge:
           timeout=300,
       )
 
-    @traced("task", "publish_consensus")
+    @traced("task", "moltbook_publish", redact=("consensus_payload", "summary"))
     def publish_summarized_result(self, post_id: str, consensus_payload: Dict[str, Any],
-                                  baseline_snapshot: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+                                  baseline_snapshot: Dict[str, Dict[str, Any]],
+                                  summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Extracts isolated agent outputs and posts them as nested sub-replies, then prints the token use since
         `baseline_snapshot` (get_proxy_snapshot, taken before the run). Includes a console-print safeguard for demo purposes.
@@ -761,8 +830,9 @@ class MoltbookConcordBridge:
         parent_comment_id: Optional[str] = None
         # What actually reached Moltbook (network or verification errors are caught below).
         published: Dict[str, Any] = {"root": False, "replies": [], "failed_replies": []}
-        # Digest raw telemetry via the LiteLLM extraction block
-        summary = self.summarize_consensus_for_moltbook(consensus_payload)
+        # The summariser's result, from summarize_phase; made here when not given.
+        if summary is None:
+            summary = self.summarize_consensus_for_moltbook(consensus_payload)
         consensus_text = summary.get("consensus_outcome", "").strip()
         agent_comments = summary.get("agent_comments", [])
 

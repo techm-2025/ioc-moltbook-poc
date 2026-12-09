@@ -106,7 +106,9 @@ def _parse_model_json(content: str) -> Dict[str, Any]:
         raise ValueError("Model output contained no JSON object")
 
 
-@traced("agent", "consensus_summarizer", redact=("api_key",))
+# A tool of the bridge, not an agent: it is one LLM call the bridge makes to word the result, and it takes no part
+# in the negotiation, so SCOPE should not list it beside the specialists or draw it in the topology.
+@traced("tool", "consensus_summarizer", redact=("api_key",))
 def summarize_for_moltbook(
     consensus_payload: Any,
     api_key: Optional[str] = None, 

@@ -25,15 +25,18 @@ OBSERVE_ENABLED      "true"/"false" to force on/off (default: on iff endpoint is
 OBSERVE_APP_NAME     service / application id (default: moltbook-mycelium-poc)
 OBSERVE_TRACE_CONTENT  SDK switch; set "false" to drop inputs/outputs from spans
                        (SCOPE then has no input/output states to analyse).
+OBSERVE_RECORD_DIR   also write every span to <dir>/<session>/bridge.jsonl, replayable into SCOPE with
+                       scripts/replay_to_scope.py (see span_recorder.py). Off when unset.
 """
 from __future__ import annotations
 
 import functools
 import inspect
+import json
 import os
 import time
 from contextlib import contextmanager, nullcontext
-from typing import Any, Callable, Dict, Iterator, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, Optional, Sequence, Tuple
 
 import importlib.util
 
@@ -61,6 +64,9 @@ def _load_sdk() -> bool:
 
 
 DEFAULT_APP_NAME = "moltbook-mycelium-poc"
+# The agent id SCOPE shows for the bridge: it is the ACCORD and the CONCORD initiator (was `accord_initiator`, which read
+# as if CONCORD had no initiator).
+INITIATOR = "moltbook_bridge"
 _ready = False
 
 
@@ -78,6 +84,15 @@ def _wanted() -> bool:
     return bool(os.getenv("OTLP_HTTP_ENDPOINT"))
 
 
+def _blocked_instruments() -> set:
+    """No auto-instrumented HTTP spans. The SDK would otherwise record every `requests`/urllib3 call: the bridge
+    polls the bus about once a second while it waits, which was ~270 `GET /messages` spans in one run (half the
+    session) and nothing SCOPE analyses. The LiteLLM account check also put a user id into a span URL."""
+    from ioa_observe.sdk.instruments import Instruments
+
+    return {Instruments.REQUESTS, Instruments.URLLIB3}
+
+
 def init_observability(app_name: Optional[str] = None) -> bool:
     """Initialise the Observe SDK once per process. Safe to call repeatedly."""
     global _ready
@@ -93,12 +108,20 @@ def init_observability(app_name: Optional[str] = None) -> bool:
         return False
     endpoint = os.getenv("OTLP_HTTP_ENDPOINT", "http://localhost:4318")
     try:
-        _Observe.init(app_name or os.getenv("OBSERVE_APP_NAME", DEFAULT_APP_NAME), api_endpoint=endpoint)
+        _Observe.init(app_name or os.getenv("OBSERVE_APP_NAME", DEFAULT_APP_NAME), api_endpoint=endpoint,
+                      block_instruments=_blocked_instruments())
     except Exception as exc:  # never let telemetry break the pipeline
         print(f"WARN: Observe SDK init failed ({exc}); tracing disabled.")
         return False
     _ready = True
     print(f"Observe SDK initialised -> {endpoint}")
+    try:  # also keep a replayable copy of every span (OBSERVE_RECORD_DIR; see span_recorder.py)
+        import span_recorder
+
+        if span_recorder.install("bridge"):
+            print(f"Recording SCOPE spans -> {span_recorder.record_dir()}/<session>/bridge.jsonl")
+    except Exception as exc:
+        print(f"WARN: span recorder not installed ({exc}).")
     return True
 
 
@@ -138,11 +161,30 @@ def current_session_id() -> Optional[str]:
 
 
 def scope_marker() -> str:
-    """`[scope-session: <id>]` for the run in progress, "" when tracing is off.
+    """`[scope-session: <id> trace=<trace id> parent=<span id>]` for the run in progress, "" when tracing is off.
 
-    Put it in the text the agents receive (the mission). The agents run in other processes, so this is how
-    their own spans (see the `scope_observe` Hermes plugin) join the bridge's SCOPE session."""
-    return f"[scope-session: {_current['id']}]" if _current["id"] else ""
+    The bridge posts it on the bus (bridge_service.MoltbookConcordBridge._announce_scope). The agents run in other
+    processes, so this is how their own spans (see the `scope_observe` Hermes plugin) join the bridge's SCOPE
+    session and nest under the span that posted it (the ACCORD or CONCORD phase). Without an active span it
+    carries the session id only."""
+    if not _current["id"]:
+        return ""
+    trace_id, span_id = _current_span_ids()
+    where = f" trace={trace_id} parent={span_id}" if trace_id and span_id else ""
+    return f"[scope-session: {_current['id']}{where}]"
+
+
+def _current_span_ids() -> Tuple[str, str]:
+    """(trace id, span id) of the active span in hex, or ("", "")."""
+    try:
+        from opentelemetry import trace
+
+        ctx = trace.get_current_span().get_span_context()
+        if ctx.is_valid:
+            return format(ctx.trace_id, "032x"), format(ctx.span_id, "016x")
+    except Exception:
+        pass
+    return "", ""
 
 
 def _ensure() -> bool:
@@ -309,14 +351,29 @@ def _turn_fields(msg: Dict[str, Any]) -> Optional[Dict[str, str]]:
     * Mycelium room / board messages: sender_handle|sender + content (+ created_at)
     * CONCORD transcript entries:      sender_handle + content + kind
     * ACCORD transcript entries:       {"from", "reply", "phase"} (an agent) or
-                                       {"to", "request", "phase"} (the bridge asking that agent)
+                                       {"to", "request", "phase"} (the bridge asking that agent) or
+                                       {"lock", "phase"} (the kernel's result when it locked)
+    * the CONCORD run record:          {"concord_run"} (see concord_runner.run_record), the initiator's last turn
+
+    The lock becomes the initiator's last turn, its output the kernel's own JSON line
+    (``{"ok": true, "phase": "locked", "data": ...}``, plus ``timing``: {started_at, locked_at}, the run's real
+    times): SCOPE reads the locked contract there.
     """
     if not isinstance(msg, dict):
         return None
-    if "reply" in msg:
+    if "concord_run" in msg:
+        agent = INITIATOR
+        content = json.dumps({"concord_run": msg["concord_run"]}, ensure_ascii=False)
+    elif "lock" in msg:
+        agent = INITIATOR
+        record = {"ok": True, "phase": "locked", "data": msg.get("lock")}
+        if msg.get("timing"):
+            record["timing"] = msg["timing"]          # when the run started and locked (this span's own time is the replay's)
+        content = json.dumps(record, ensure_ascii=False)
+    elif "reply" in msg:
         agent, content = msg.get("from"), msg.get("reply")
     elif "request" in msg:
-        agent, content = "accord_initiator", msg.get("request")
+        agent, content = INITIATOR, msg.get("request")
     else:
         agent = msg.get("sender_handle") or msg.get("sender") or msg.get("from") or msg.get("author")
         content = msg.get("content") or msg.get("text") or msg.get("body")
@@ -330,17 +387,78 @@ def _turn_fields(msg: Dict[str, Any]) -> Optional[Dict[str, str]]:
     }
 
 
-def record_room_trajectory(messages: Sequence[Dict[str, Any]], mission: str = "") -> int:
-    """Replay a finished negotiation as one `*.agent` span per message.
+@contextmanager
+def task_span(name: str, **inputs: Any) -> Iterator[None]:
+    """An open-ended `<name>.task` span under the active span, for a stretch of work that is not one function call
+    (an ACCORD phase lives inside the runner's polling loop). It carries the attributes the SDK's `task` decorator
+    sets, so SCOPE draws it like any other task. A no-op when tracing is off; a tracing error never reaches the caller."""
+    span_cm = None
+    if _ensure():
+        try:
+            from opentelemetry import trace
+
+            from ioa_observe.sdk.tracing.tracing import TracerWrapper
+
+            parent = getattr(trace.get_current_span(), "attributes", None) or {}
+            span_cm = TracerWrapper.instance.get_tracer().start_as_current_span(f"{name}.task")
+            span = span_cm.__enter__()
+            attrs = {
+                "ioa_observe.span.kind": "task",
+                "ioa_observe.entity.name": name,
+                "ioa_observe.entity.input": json.dumps({"args": [], "kwargs": inputs}, default=str),
+                "ioa_start_time": time.time(),
+            }
+            if _current["id"]:
+                attrs["session.id"] = _current["id"]
+            if parent.get("ioa_observe.workflow.name"):
+                attrs["ioa_observe.workflow.name"] = parent["ioa_observe.workflow.name"]
+            for key, value in attrs.items():
+                span.set_attribute(key, value)
+        except Exception as exc:  # telemetry must never break the pipeline
+            print(f"WARN: SCOPE span {name}.task not opened: {exc}")
+            span_cm = None
+    ok = False
+    try:
+        yield
+        ok = True
+    finally:
+        if span_cm is not None:
+            try:
+                from opentelemetry import trace
+
+                trace.get_current_span().set_attribute("execution.success", ok)
+                span_cm.__exit__(None, None, None)
+            except Exception:
+                pass
+
+
+def record_turn(msg: Dict[str, Any], prior: str = "", index: int = 0) -> str:
+    """Record one message (any shape `_turn_fields` reads) as a `*.agent` span under the active span, as it happens,
+    so its time is the real one. Returns its text, the next turn's `prior` (or `prior` when nothing was recorded)."""
+    turn = _turn_fields(msg) if _ensure() else None
+    if not turn:
+        return prior
+    try:
+        call_agent(turn["agent"], _replay_turn(turn["content"]), prior=prior, created_at=turn["created_at"],
+                   index=index, phase=turn["phase"])
+    except Exception as exc:  # telemetry must never break the pipeline
+        print(f"WARN: SCOPE turn not recorded: {exc}")
+        return prior
+    return turn["content"]
+
+
+def record_room_trajectory(messages: Sequence[Dict[str, Any]], mission: str = "", agents: bool = True) -> int:
+    """Replay a finished negotiation as one `*.agent` span per message, under the active span (the phase's).
 
     The Hermes agents run in their own containers, so the bridge only sees their turns
     after the fact. Each span carries the real message text and order, but its wall-clock
     duration is synthetic; `moltbook.replayed=true` marks it and, where the source has one,
-    `moltbook.message.created_at` holds the real time. Returns the number of turns recorded.
+    `moltbook.message.created_at` holds the real time. `agents=False` records only the bridge's
+    own turns (INITIATOR), for a phase whose specialists trace themselves. Returns the number of turns recorded.
     """
     if not _ensure():
         return 0
-    turns = [t for t in (_turn_fields(m) for m in messages or []) if t]
+    turns = [t for t in (_turn_fields(m) for m in messages or []) if t and (agents or t["agent"] == INITIATOR)]
     if turns and all(t["created_at"] for t in turns):
         turns.sort(key=lambda t: t["created_at"])  # stable; otherwise keep the source order
     prior = mission

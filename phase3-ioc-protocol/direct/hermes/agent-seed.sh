@@ -9,6 +9,7 @@
 #   hermes/agents/<name>/SOUL.md              -> $HERMES_HOME/SOUL.md                       (overwritten)
 #   hermes/agents/common/config.template.yaml -> $HERMES_HOME/config.yaml                   (rendered, overwritten)
 #   hermes/agents/common/plugins/concord_room -> $HERMES_HOME/plugins/concord_room          (replaced)
+#   hermes/agents/common/plugins/scope_observe -> $HERMES_HOME/plugins/scope_observe        (replaced; SCOPE tracing)
 #   vendor/ioc_concord (mounted at /opt/vendor) -> $HERMES_HOME/plugins/concord_room/_vendor/ioc_concord
 #   vendor/accord (ACCORD receiver handlers)    -> $HERMES_HOME/plugins/concord_room/_vendor/accord
 #   vendor/skills (upstream receiver skills)    -> $HERMES_HOME/protocol-skills              (replaced; read-only docs,
@@ -70,6 +71,12 @@ cp -R "$DEF/common/plugins/concord_room" "$HERMES_HOME/plugins/concord_room"
 mkdir -p "$HERMES_HOME/plugins/concord_room/_vendor"
 cp -R "$VENDOR/ioc_concord" "$HERMES_HOME/plugins/concord_room/_vendor/ioc_concord"
 [ -d "$VENDOR/accord" ] && cp -R "$VENDOR/accord" "$HERMES_HOME/plugins/concord_room/_vendor/accord"
+
+# SCOPE tracing plugin (does nothing unless OTLP_HTTP_ENDPOINT is set).
+rm -rf "$HERMES_HOME/plugins/scope_observe"
+if [ -d "$DEF/common/plugins/scope_observe" ]; then
+    cp -R "$DEF/common/plugins/scope_observe" "$HERMES_HOME/plugins/scope_observe"
+fi
 
 # 4. ACCORD / CONCORD receiver skills (upstream, unchanged). Plain files: nothing in them is made executable.
 rm -rf "$HERMES_HOME/protocol-skills"

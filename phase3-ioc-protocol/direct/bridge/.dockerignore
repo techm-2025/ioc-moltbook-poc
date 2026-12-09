@@ -5,6 +5,7 @@
 !accord_runner.py
 !summariser_module.py
 !observability.py
+!span_recorder.py
 !solver.py
 !run_bridge.py
 !requirements.txt

@@ -3,6 +3,9 @@
     bus (SSE) --> ConcordNode.on_message --> due task --> prompt --> Hermes (handle_message)
     bus (POST) <-- node broadcast                                  <-- Hermes reply (send())
 
+The bridge's `[scope-session: <id>]` / `[scope-session-end: <id>]` lines are taken off the stream here and never
+reach the node; while a session is open its marker is appended to each prompt (scope.py, for SCOPE tracing).
+
 Only the gateway glue lives here. `send()` is how Hermes hands back the agent's reply, so it resolves the
 future of the pending task. A reply that has no JSON object in it (progress notes, tool chatter) is ignored
 rather than treated as the answer; if the agent never answers, the ask times out and the node retries.
@@ -27,6 +30,7 @@ import aiohttp
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, MessageEvent, MessageType, SendResult
 
+from . import scope
 from .node import ConcordNode, extract_json
 
 logger = logging.getLogger(__name__)
@@ -50,6 +54,7 @@ class ConcordRoomAdapter(BasePlatformAdapter):
         self._tasks: list[asyncio.Task] = []
         self._pending: Dict[str, asyncio.Future] = {}      # chat_id -> future for the reply being awaited
         self._ask_lock = asyncio.Lock()                    # one model turn at a time
+        self._scope_marker: Optional[str] = None           # SCOPE session of the run in progress (see scope.py)
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -108,7 +113,8 @@ class ConcordRoomAdapter(BasePlatformAdapter):
                             msg = json.loads("\n".join(data_lines))
                             data_lines = []
                             last = max(last, int(msg["seq"]))
-                            if msg.get("from") != self._me:
+                            is_marker, self._scope_marker = scope.update(msg.get("text"), self._scope_marker)
+                            if not is_marker and msg.get("from") != self._me:
                                 await self._node.on_message(msg["text"])
             except asyncio.CancelledError:
                 raise
@@ -137,7 +143,7 @@ class ConcordRoomAdapter(BasePlatformAdapter):
                 source = self.build_source(chat_id=chat_id, chat_name=f"concord/{run_id[:8]}", chat_type="group",
                                            user_id="concord-initiator", user_name="concord-initiator",
                                            message_id=str(uuid.uuid4()))
-                event = MessageEvent(text=prompt, message_type=MessageType.TEXT, source=source,
+                event = MessageEvent(text=scope.tag(prompt, self._scope_marker), message_type=MessageType.TEXT, source=source,
                                      raw_message=None, message_id=str(uuid.uuid4()))
                 await self.handle_message(event)
                 try:

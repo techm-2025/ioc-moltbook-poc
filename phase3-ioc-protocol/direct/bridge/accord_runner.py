@@ -24,8 +24,11 @@ vendored file itself is never modified.
 Fix 1, "not applicable" is not a definition. The upstream receiver skill tells an agent to answer "not applicable" for a key
 term its role does not use, but the upstream merge (`build_glossary`) clusters that answer with the real definitions, so a
 term that only one role uses always comes out `flagged`. Here such answers are left out: the term is judged on the agents
-that use it, and the entry lists the others under `not_applicable`. A term that no agent uses gets the status
-`not_applicable` (not a defect). Two agents that both define a term differently are still `flagged`, as upstream.
+that use it, and the entry lists the others under `not_applicable`. A term that no agent uses is `agreed` (not a defect:
+every agent that answered agrees it does not apply), with a definition that says so, all of them under `not_applicable`
+and `unused: true`. The contract keeps the published glossary statuses, `agreed` and `flagged`, which is what SCOPE's
+ACCORD metrics validate it against (a third status made the whole contract invalid there, so the run read as not
+converged). Two agents that both define a term differently are still `flagged`, as upstream.
 
 Fix 2, similarity by meaning (only with ACCORD_EMBEDDING=litellm). The script scores "do these two texts say the same thing"
 with a local MiniLM model when installed, else with plain text matching, which misses the same fact in other words. This
@@ -48,15 +51,34 @@ import subprocess
 import sys
 import time
 import urllib.request
+from contextlib import ExitStack
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from observability import traced
+from observability import record_turn, task_span, traced
 
 logger = logging.getLogger("accord_runner")
 
 _REPLY = re.compile(r'\A<accord-reply from="([A-Za-z0-9_-]{1,64})" id="([^"\n]{1,200})">\n(.*)\n</accord-reply>\s*\Z', re.S)
 EMBED_LOG_PREFIX = "accord_embed:"
 DEFAULT_EMBEDDING_MODEL = "azure/text-embedding-3-small"
+
+# SCOPE groups the run by ACCORD's phases (CONVENE, FRAME, GROUND, VERIFY, LOCK): one `<group>.task` span each under
+# `accord.task`. The script's own phase names map onto them: `frame_<n>` (one per objective clause) is FRAME, and
+# `clarify` (asking again about a term the agents define alike but not the same) is the end of GROUND.
+PHASE_GROUPS = {"convene": "convene", "frame": "frame", "ground": "ground", "clarify": "ground", "verify": "verify",
+                "locked": "lock"}
+
+
+# Recording a turn waits on the Observe SDK, which sends a topology event to the collector synchronously (~60 ms with
+# SCOPE up, seconds of retries with it down). A turn slower than this many seconds stops live recording for the rest of
+# the run: the remaining turns are recorded after it, under `accord.task`, so a slow or absent SCOPE never stalls ACCORD.
+LIVE_TURN_BUDGET = float(os.getenv("OBSERVE_LIVE_TURN_BUDGET", "2") or 2)
+
+
+def phase_group(phase: str) -> str:
+    """The ACCORD phase a script phase (`convene`, `frame_0`, `clarify`, `locked`, ...) belongs to."""
+    kind = (phase or "").split("_")[0]
+    return PHASE_GROUPS.get(kind, kind or "accord")
 
 
 class AccordCliError(Exception):
@@ -129,7 +151,9 @@ def patch_not_applicable(module) -> None:
         defined = {e["term"] for e in entries}
         for term, agents in unused.items():
             if term not in defined:
-                entries.append({"term": term, "status": "not_applicable", "not_applicable": list(dict.fromkeys(agents))})
+                names = list(dict.fromkeys(agents))
+                entries.append({"term": term, "status": "agreed", "agents": [], "not_applicable": names, "unused": True,
+                                "definition": f"Not used by any role (answered not applicable by: {', '.join(names)})."})
         return entries, ambiguous
 
     module.build_glossary = build_glossary
@@ -218,7 +242,7 @@ def render_contract(contract: Dict[str, Any], max_atoms: int = 12) -> str:
         for a in atoms[:max_atoms]:
             note = "" if a.get("support", 1) > 1 else " [stated by one agent only]"
             lines.append(f"- {a.get('text')}{note}")
-    gloss = [g for g in (contract.get("glossary") or []) if g.get("term") and g.get("status") != "not_applicable"]
+    gloss = [g for g in (contract.get("glossary") or []) if g.get("term") and not g.get("unused")]
     if gloss:
         lines.append("Glossary:")
         for g in gloss:
@@ -252,6 +276,9 @@ class AccordRunner:
         self.reply_timeout, self.resends, self.max_refusals = reply_timeout, resends, max_refusals
         self.poll, self.overall_timeout = poll_seconds, overall_timeout
         self.clock, self.sleep, self.python = clock, sleep, python
+        # Called first thing inside run()'s span, before the bus cursor is taken (the bridge posts its SCOPE
+        # session marker there, so the agents' turns nest under this phase and the run never reads it).
+        self.announce: Optional[Callable[[], None]] = None
 
     # ------------------------------------------------------------------ the merge script
 
@@ -294,77 +321,126 @@ class AccordRunner:
 
     # ------------------------------------------------------------------ the run
 
-    @traced("task", "accord_intent_alignment")
+    @traced("task", "accord")
     def run(self, task: str, key_terms: Sequence[str], required_knowledge: Sequence[str],
             objective_clauses: Sequence[str]) -> Dict[str, Any]:
+        # SCOPE: `_run` opens one span per ACCORD phase inside this one and records every turn there as it happens:
+        # each request, each reply (the specialists' included: only these carry the `<accord-delivery state check>`
+        # line the agents' adapter adds after the model answers, which SCOPE's ACCORD metrics match replies to
+        # requests by; the agents' own live spans hold the model's text) and the lock.
+        return self._run(task, key_terms, required_knowledge, objective_clauses)
+
+    def _run(self, task: str, key_terms: Sequence[str], required_knowledge: Sequence[str],
+             objective_clauses: Sequence[str]) -> Dict[str, Any]:
         rk, oc = json.dumps(list(required_knowledge)), json.dumps(list(objective_clauses))
         if os.path.exists(self.state_path):
             os.remove(self.state_path)                    # one session per file; `init` resets it anyway
+        if self.announce:
+            self.announce()
         cursor = self.bus.last()
         transcript: List[Dict[str, str]] = []
         pending: Dict[Tuple[str, str], Dict[str, Any]] = {}   # (phase, agent) -> {text, sent, attempt, refusals}
+        spans = ExitStack()                               # the open ACCORD phase span (SCOPE)
+        trace = {"group": None, "prior": task, "index": 0, "live": True}
+        deferred: List[Dict[str, Any]] = []               # turns left to record after the run (SCOPE was too slow)
+
+        def enter(phase: str) -> None:
+            """Close the previous phase's span and open this one's, then announce it, so the agents' own turns for
+            this phase nest under it. Every phase starts here, before its first request goes out."""
+            group = phase_group(phase)
+            if group == trace["group"]:
+                return
+            spans.close()
+            spans.enter_context(task_span(group, phase=phase))
+            trace["group"] = group
+            if self.announce:
+                self.announce()
+
+        def log_turn(entry: Dict[str, Any]) -> None:
+            transcript.append(entry)
+            if not trace["live"]:
+                deferred.append(entry)
+                return
+            began = time.monotonic()
+            trace["prior"] = record_turn(entry, trace["prior"], trace["index"])
+            trace["index"] += 1
+            if time.monotonic() - began > LIVE_TURN_BUDGET:
+                trace["live"] = False
+                logger.warning("SCOPE is slow to take spans; the rest of the ACCORD turns are recorded after the run")
 
         def issue(phase: str, agent: str, text: str, attempt: int = 0, refusals: int = 0) -> None:
             rid = f"{phase}:{agent}:{attempt}"
             self.bus.post(self.me, wrap_request(agent, rid, text))
             pending[(phase, agent)] = {"text": text, "sent": self.clock(), "attempt": attempt, "refusals": refusals}
-            transcript.append({"to": agent, "phase": phase, "request": text})
+            log_turn({"to": agent, "phase": phase, "request": text})
 
         def issue_all(phase: str, messages: Dict[str, str]) -> None:
+            if messages:
+                enter(phase)
             for agent, text in messages.items():
                 issue(phase, agent, text)
 
-        def fail(why: str, **extra: Any) -> Dict[str, Any]:
-            logger.error("ACCORD failed: %s", why)
-            return {"status": "failed", "error": why, "contract": None, "transcript": transcript, **extra}
-
         try:
-            first = self._cli("init", "--specialists", ",".join(self.agents), "--key-terms", ",".join(key_terms), "--task", task)
-        except AccordCliError as exc:
-            return fail(f"init refused: {exc}")
-        issue_all(first.get("phase", "convene"), first.get("messages", {}))
+            def fail(why: str, **extra: Any) -> Dict[str, Any]:
+                logger.error("ACCORD failed: %s", why)
+                return {"status": "failed", "error": why, "contract": None, "transcript": transcript, **extra}
 
-        started = self.clock()
-        while self.clock() - started < self.overall_timeout:
-            msgs, cursor = self.bus.fetch(cursor)
-            for m in msgs:
-                parsed = parse_reply(m["text"]) if m.get("from") != self.me else None
-                if not parsed:
-                    continue
-                agent, rid, body = parsed
-                phase = rid.rsplit(":", 2)[0] if rid.count(":") >= 2 else ""
-                slot = pending.get((phase, agent))
-                if slot is None or not rid.startswith(f"{phase}:{agent}:"):
-                    continue                              # stale, duplicate or unexpected reply
-                transcript.append({"from": agent, "phase": phase, "reply": body})
-                try:
-                    out = self._cli("handle", "--agent", agent, "--reply", body, "--required-knowledge", rk,
-                                    "--objective-clauses", oc)
-                except AccordCliError as exc:
-                    if slot["refusals"] >= self.max_refusals:
-                        return fail(f"{agent} could not give a valid {phase} reply: {exc}")
-                    note = f"\n\nREFUSED: {exc}. Nothing was recorded.\nNEXT: {exc.hint or 'answer again in the shape the handler specifies.'}"
-                    issue(phase, agent, slot["text"].split("\n\nREFUSED:")[0] + note, slot["attempt"] + 1, slot["refusals"] + 1)
-                    continue
-                del pending[(phase, agent)]
-                if out.get("status") == "LOCKED":
-                    return {"status": "locked", "contract": out.get("locked_intent_contract"), "transcript": transcript,
-                            "error": None}
-                issue_all(out.get("phase", phase), out.get("messages") or {})
-                if (out.get("status") == "NONE" and out.get("phase") == "clarify" and not out.get("awaiting")
-                        and not out.get("still_waiting_this_phase")):
-                    next_phase, next_messages = self._move_past_clarify()
-                    issue_all(next_phase, next_messages)
-            now = self.clock()
-            for (phase, agent), slot in list(pending.items()):
-                if now - slot["sent"] < self.reply_timeout:
-                    continue
-                if slot["attempt"] >= self.resends:
-                    return fail(f"{agent} did not answer the {phase} request within {self.reply_timeout:.0f}s "
-                                f"({slot['attempt'] + 1} attempts)")
-                issue(phase, agent, slot["text"], slot["attempt"] + 1, slot["refusals"])
-            self.sleep(self.poll)
-        return fail(f"ACCORD did not finish within {self.overall_timeout:.0f}s")
+            opened = self.clock()                             # when the run started, for SCOPE's cost window
+            try:
+                first = self._cli("init", "--specialists", ",".join(self.agents), "--key-terms", ",".join(key_terms), "--task", task)
+            except AccordCliError as exc:
+                return fail(f"init refused: {exc}")
+            issue_all(first.get("phase", "convene"), first.get("messages", {}))
+
+            started = self.clock()
+            while self.clock() - started < self.overall_timeout:
+                msgs, cursor = self.bus.fetch(cursor)
+                for m in msgs:
+                    parsed = parse_reply(m["text"]) if m.get("from") != self.me else None
+                    if not parsed:
+                        continue
+                    agent, rid, body = parsed
+                    phase = rid.rsplit(":", 2)[0] if rid.count(":") >= 2 else ""
+                    slot = pending.get((phase, agent))
+                    if slot is None or not rid.startswith(f"{phase}:{agent}:"):
+                        continue                              # stale, duplicate or unexpected reply
+                    log_turn({"from": agent, "phase": phase, "reply": body})
+                    try:
+                        out = self._cli("handle", "--agent", agent, "--reply", body, "--required-knowledge", rk,
+                                        "--objective-clauses", oc)
+                    except AccordCliError as exc:
+                        if slot["refusals"] >= self.max_refusals:
+                            return fail(f"{agent} could not give a valid {phase} reply: {exc}")
+                        note = f"\n\nREFUSED: {exc}. Nothing was recorded.\nNEXT: {exc.hint or 'answer again in the shape the handler specifies.'}"
+                        issue(phase, agent, slot["text"].split("\n\nREFUSED:")[0] + note, slot["attempt"] + 1, slot["refusals"] + 1)
+                        continue
+                    del pending[(phase, agent)]
+                    if out.get("status") == "LOCKED":
+                        enter("locked")
+                        log_turn({"lock": out, "phase": "locked",                  # the kernel's own result, for SCOPE
+                              "timing": {"started_at": opened, "locked_at": self.clock()}})
+                        return {"status": "locked", "contract": out.get("locked_intent_contract"), "transcript": transcript,
+                                "error": None}
+                    issue_all(out.get("phase", phase), out.get("messages") or {})
+                    if (out.get("status") == "NONE" and out.get("phase") == "clarify" and not out.get("awaiting")
+                            and not out.get("still_waiting_this_phase")):
+                        next_phase, next_messages = self._move_past_clarify()
+                        issue_all(next_phase, next_messages)
+                now = self.clock()
+                for (phase, agent), slot in list(pending.items()):
+                    if now - slot["sent"] < self.reply_timeout:
+                        continue
+                    if slot["attempt"] >= self.resends:
+                        return fail(f"{agent} did not answer the {phase} request within {self.reply_timeout:.0f}s "
+                                    f"({slot['attempt'] + 1} attempts)")
+                    issue(phase, agent, slot["text"], slot["attempt"] + 1, slot["refusals"])
+                self.sleep(self.poll)
+            return fail(f"ACCORD did not finish within {self.overall_timeout:.0f}s")
+        finally:
+            spans.close()                                 # the open phase span, however the run ends
+            for entry in deferred:                        # under accord.task, after the run
+                trace["prior"] = record_turn(entry, trace["prior"], trace["index"])
+                trace["index"] += 1
 
 # =========================================================================== command line (the subprocess)
 

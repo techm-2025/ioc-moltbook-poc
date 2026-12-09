@@ -6,6 +6,7 @@ Run from phase3-ioc-protocol/direct/bridge:   python3 -m unittest tests.test_con
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -106,6 +107,25 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(set(NAMES) <= speakers)               # every agent's own words reach the summariser
         self.assertTrue(any(m["kind"] == "result" for m in payload["messages"]))
         self.assertEqual(payload["expected_agents"], NAMES)
+
+    def test_the_run_record_has_the_whole_run_for_scope(self):
+        payload, _ = run_bridge(models_split())
+        rec = json.loads(json.dumps(payload["concord_run"]))           # what the replayed span carries
+        self.assertEqual(rec["agents"], NAMES)
+        self.assertEqual(rec["outcome"], "SUCCESS")
+        self.assertEqual(rec["winner"], payload["plan"]["winning_candidate"]["id"])
+        self.assertEqual(rec["rounds"], 1)
+        self.assertEqual(set(rec["anchors"]), set(NAMES))
+        self.assertEqual({c["round"] for c in rec["candidates"].values()}, {0, 1})
+        self.assertEqual({c["by"] for c in rec["candidates"].values() if c["round"] == 0}, set(NAMES))
+        for agent in NAMES:                                              # every agent rated every candidate
+            self.assertEqual(set(rec["scores"][agent]), set(rec["candidates"]))
+        self.assertTrue(all(isinstance(v["raw"], float) for a in rec["scores"].values() for v in a.values()))
+        self.assertTrue(0 < rec["params"]["satisfaction_threshold"] <= 1)           # a fraction, not millionths
+        phases = [p for _, p in rec["marks"]]
+        self.assertEqual(phases[0], "anchors")
+        self.assertTrue({"scores", "repair", "after_commit"} <= set(phases))
+        self.assertEqual([t for t, _ in rec["marks"]], sorted(t for t, _ in rec["marks"]))
 
     def test_best_effort_is_not_publishable(self):
         models = models_split()

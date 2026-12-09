@@ -68,6 +68,10 @@ class AccordTests(unittest.TestCase):
         self.assertEqual({r["identity"] for r in c["roster"]}, set(NAMES))
         self.assertTrue(any(a["support"] == 4 for a in c["problem_frame"]))          # all four stated the shared objective
         self.assertEqual({g["term"] for g in c["glossary"]}, set(KEY_TERMS))
+        lock = result["transcript"][-1]                                              # the kernel's own result, last
+        self.assertEqual(lock["phase"], "locked")
+        self.assertEqual(lock["lock"]["locked_intent_contract"], c)
+        self.assertLessEqual(lock["timing"]["started_at"], lock["timing"]["locked_at"])  # the run's real times
         self.assertTrue(c["verifiable_objective"]["checks"])
         text = render_contract(c)
         self.assertIn("Shared problem frame", text)
@@ -195,7 +199,10 @@ class NotApplicableTests(EnvTestCase):
         self.assertEqual(by["campus life"]["status"], "agreed")
         self.assertEqual(by["campus life"]["agents"], ["studentlife"])
         self.assertEqual(by["campus life"]["not_applicable"], ["financeguard", "careermax", "riskanalyst"])
-        self.assertEqual(by["job placement"]["status"], "not_applicable")       # nobody uses it: not a defect
+        self.assertEqual(by["job placement"]["status"], "agreed")               # nobody uses it: not a defect,
+        self.assertTrue(by["job placement"]["unused"])                         # and only the published statuses
+        self.assertIn("not applicable", by["job placement"]["definition"])
+        self.assertTrue({e["status"] for e in by.values()} <= {"agreed", "flagged"})
         self.assertEqual(by["out-of-pocket cost"]["status"], "flagged")         # a real disagreement stays flagged
         self.assertNotIn("not_applicable", by["out-of-pocket cost"])
 

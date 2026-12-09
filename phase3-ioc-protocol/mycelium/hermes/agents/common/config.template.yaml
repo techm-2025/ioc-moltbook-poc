@@ -47,6 +47,15 @@ agent:
     installed in your skills) for the full command reference. Run exactly one `mycelium`
     command per turn, then end your turn; never chain it with `&&`, `;` or a pipe, and
     never run the same command twice. After it succeeds, stop and wait for the next wake.
+    Never put your reply text inside double quotes: the terminal is bash, which expands `$`
+    there, so "$25,000" is posted as "5,000". Pass the text on stdin with `--file -` and a
+    quoted heredoc instead, which keeps `$`, quotes and apostrophes exactly as written:
+    the first line is the wake's command with `--file - <<'EOF'` in place of its text,
+    then your reply, then a line with only `EOF`.
+    When you rate options, write one line per option as the option's capital letter, a
+    colon, the number and your reason, for example `C: 85 - keeps debt low`. Never copy
+    the option's text or name in front of the number: brackets inside it stop the
+    conductor reading the line, and your rating is then recorded as "gave no rating".
   # (No `disabled_toolsets: [coding]`: in Hermes 0.23.4 `coding` is a posture, and disabling it removed no
   # tools, since web, browser, terminal and file tools are all core. platform_toolsets above restricts them.)
   verify_on_stop: false

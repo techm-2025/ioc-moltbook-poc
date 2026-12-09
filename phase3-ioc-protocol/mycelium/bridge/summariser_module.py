@@ -7,7 +7,7 @@ import random
 from http import HTTPStatus
 from typing import Any, Dict, Optional
 
-from observability import traced
+from observability import annotate, traced
 
 
 def _chat_completions_url(url: str) -> str:
@@ -238,7 +238,13 @@ def summarize_for_moltbook(
         if not str(c.get("comment", "")).strip():
             raise ValueError(f"Empty comment for agent: {c.get('agent')!r}")
 
-    
+    # SCOPE: this summary is the negotiation's answer to the topic. Mark this span as the final
+    # response (`mas.response.final`) and repeat the text under `final_answer`, the key SCOPE reads
+    # from a marked span's output. Unmarked, SCOPE's evaluators guess the final answer from the
+    # trajectory and picked an agent's last rating instead (stateful-eval and cognitive-failure
+    # then judged that rating as the answer to the student).
+    result["final_answer"] = str(result["consensus_outcome"]).strip()
+    annotate(**{"mas.response.final": True})
     return result
 
 def process_request(input_body: Dict[str, Any]) -> Dict[str, Any]:

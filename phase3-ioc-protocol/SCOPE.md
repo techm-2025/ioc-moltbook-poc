@@ -47,7 +47,7 @@ Off by default: with no endpoint set, every decorator is a pass-through and the 
 `OBSERVE_ENABLED=true|false` forces it either way; `OBSERVE_APP_NAME` names the application;
 `OBSERVE_TRACE_CONTENT=false` drops span inputs and outputs (SCOPE then has nothing to analyse).
 
-## The agents' own spans (phase 3 Mycelium stack only)
+## The agents' own spans (phase 3 Mycelium and direct stacks)
 
 The `scope_observe` Hermes plugin (`mycelium/hermes/agents/common/plugins/scope_observe/`) makes each of the four
 agents emit its own spans, so SCOPE's judge reads their real prompts and replies and not only the bridge's replay:
@@ -69,12 +69,39 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
 * **Closing the session.** The bridge waits `OBSERVE_SESSION_END_DELAY` (default 8 s) before sending `session.end`,
   so the agents' last spans are in SCOPE when it starts analysing; each agent's SDK is kept from ending the
   session a second time.
-* **Content.** The spans carry full prompts and conversations (each field is cut at `OBSERVE_AGENT_MAX_CHARS`,
-  default 8000), so they go to whatever collector you point at. `OBSERVE_TRACE_CONTENT=false` turns this off.
+* **Content.** The spans carry full prompts and conversations, so they go to whatever collector you point at. A
+  field longer than `OBSERVE_AGENT_MAX_CHARS` (default 8000) keeps its first quarter and its end, with
+  `... [N chars omitted] ...` between: the request an agent answers sits at the end of a long prompt. `OBSERVE_TRACE_CONTENT=false` turns this off.
 * **What you will not see.** During ACCORD and CONCORD the agents answer in one LLM call through the Mycelium
   adapter and use no tools, so their spans are `*.agent` and `*.chat`. A few `*.chat` spans (about 5 in a run of
   73) have no `*.agent` turn: LLM calls Hermes makes outside a normal turn.
-* The plugin is not in the phase 1 stack or the direct stack.
+* **The direct stack** (`direct/hermes/agents/common/plugins/scope_observe/`, the same plugin with
+  `CONCORD_AGENT_NAME` as the agent name) gets the marker another way: the bridge posts
+  `[scope-session: <id> trace=<trace id> parent=<span id>]` on the bus as each phase (`accord`,
+  `concord`) starts, and again as each ACCORD and CONCORD sub-phase opens (so each agent turn sits under the sub-phase that asked for it), before the runner takes its bus cursor, and `[scope-session-end: <id>]` when the run
+  ends. The `concord_room` adapter takes these lines off the stream (the protocol node never sees them) and appends
+  the open marker to every prompt it gives the model (`concord_room/scope.py`); the plugin parents each turn on the
+  span the marker names, so the agents' turns sit under the phase that asked for them, in the bridge's trace. Its
+  image installs the SDK with pip (the venv has none; it is removed again). There is no `OBSERVE_SESSION_END_DELAY`
+  there: `session.end` goes out only after the summariser, minutes after the agents' last turn. The bridge declares
+  the topology on the graph span (`gen_ai.ioa.graph`: initiator, the four agents talking on the broadcast bus,
+  summariser), so the Overview graph shows it instead of a chain guessed from call order. The replayed `*.agent`
+  spans (`moltbook.replayed=true`) are still emitted next to the real ones, as in the Mycelium stack.
+* **Cognition Protocols for the direct stack.** No skill and no conductor runs the protocols there: the bridge's own
+  code does. SCOPE's cognition-protocols worker finds them from their messages (`detectors/wire.py` in SCOPE):
+  CONCORD from its `<concord-*>` elements, ACCORD from replies whose delivery line (`state` and `check`) echoes a
+  request of the session. The evidence is `wire:accord/<phase>` and `wire:concord/<kind>`.
+  The ACCORD metrics (in `ioc-project/cognition-protocols`, `accord_mce_metrics/wire.py`) read the same messages for
+  activation and phase coverage, and the contract from the initiator's last replayed turn: when the kernel locks, the
+  runner adds the kernel's own result to the transcript and the replay records it as `accord_initiator`'s output. The lock
+  record also carries `timing` (the run's real start and lock times), since replayed spans carry the time of the
+  replay; the ACCORD cost window is read from it. The specialists' definitions for the correctness metrics come from
+  their GROUND / CLARIFY replies. For CONCORD the bridge builds a run record from the bus messages it read (anchors,
+  candidates, scores with reasoning, outcome, winner, phase marks; thresholds as fractions) and replays it as
+  `{"concord_run": ...}`, the initiator's last turn; the CONCORD metrics (`session.from_record`) read the run from it.
+  Glossary terms every agent called not applicable get status `not_applicable` from `accord_runner.patch_not_applicable`:
+  the ACCORD spec allows only `agreed`/`flagged`, so SCOPE marks such a contract invalid.
+* The plugin is not in the phase 1 stack.
 
 ## What is emitted
 
@@ -82,12 +109,12 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
 | :--- | :--- |
 | `session.start/end` | one per `process_topic` / `rerun_topic_by_id`; `session.end` as soon as the run returns |
 | `moltbook_topic_negotiation.graph` | `process_topic`, `rerun_topic_by_id` |
-| `accord_concord_negotiation.task` (direct) | `negotiate` |
-| `accord_intent_alignment.task`, `concord_negotiation.task` (direct) | `AccordRunner.run`, `ConcordRunner.run` |
+| `moltbook_fetch_topic.task`, `accord.task`, `concord.task`, `summarize.task`, `moltbook_publish.task` (direct), directly under the graph | `fetch_topic`, `AccordRunner.run`, `ConcordRunner.run`, `summarize_phase`, `publish_summarized_result` |
+| under `accord.task` (direct): `convene.task`, `frame.task`, `ground.task` (incl. CLARIFY), `verify.task`, `lock.task`, each holding that phase's requests and replies, recorded as they happen | `AccordRunner._run` (`phase_group`) |
+| under `concord.task` (direct): `initialize.task`, `propose_score.task`, `select.task` (an instant; input = the engine's decision), `repair.task`, back to `propose_score.task` per repair round, `stop.task` (the run record) | `ConcordRunner._run` (`_Phases`, a shadow engine fed from the bus) |
 | `open_board_task_and_negotiation.task`, `accord_intent_alignment.task`, `await_concord_decision.task` (phase3 mycelium) | `trigger_mycelium`, `run_accord`, `poll_for_summary` |
 | `start_mycelium_negotiation.task`, `await_room_consensus.task` (phase1) | `trigger_mycelium`, `poll_for_summary` |
-| `publish_consensus.task` | `publish_summarized_result` |
-| `consensus_summarizer.agent` | `summarize_for_moltbook` |
+| `consensus_summarizer.tool` (direct), `consensus_summarizer.agent` (phase3 mycelium, phase1) | `summarize_for_moltbook` |
 | `<handle>.agent` (`financeguard`, `careermax`, ..., `accord_initiator`) | replayed negotiation turns |
 | `moltbook_*.tool`, `mycelium_*.tool` | the Moltbook and Mycelium client calls (not the polled ones) |
 
