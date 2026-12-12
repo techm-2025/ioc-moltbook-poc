@@ -93,32 +93,34 @@ def _extract_session_id_from_span(span: Any) -> Optional[str]:
 
 
 def _lookup_session_id_in_clickhouse(
-    trace_id: str,
     *,
+    app_id: str,
+    started_after_unix: float,
     clickhouse_url: str,
     clickhouse_user: str,
     clickhouse_password: str,
-    retries: int = 5,
-    wait_seconds: float = 0.6,
+    retries: int = 8,
+    wait_seconds: float = 1.0,
 ) -> Optional[str]:
-    """Resolves the exact session.id stored by SCOPE's OTel collector for `trace_id`."""
-    if not trace_id or trace_id == "0" * 32:
-        return None
-
-    # ClickHouse stores TraceId either hyphenated or plain hex depending on exporter config
-    hyphenated = (
-        f"{trace_id[0:8]}-{trace_id[8:12]}-{trace_id[12:16]}-"
-        f"{trace_id[16:20]}-{trace_id[20:32]}"
+    """Resolves the exact session.id emitted by session.start for this replay window."""
+    # Subtract 3s clock skew buffer; ClickHouse Timestamp is DateTime64(9) in UTC
+    min_ts = datetime.fromtimestamp(started_after_unix - 3.0, tz=timezone.utc).strftime(
+        "%Y-%m-%d %H:%M:%S.%f"
     )
+    prefix = f"{app_id}_"
     query = (
         "SELECT SpanAttributes['session.id'] AS sid "
         "FROM otel_traces "
-        f"WHERE TraceId IN ('{trace_id}', '{hyphenated}') "
-        "AND SpanAttributes['session.id'] != '' "
+        "WHERE SpanName = 'session.start' "
+        f"AND startsWith(SpanAttributes['session.id'], '{prefix}') "
+        f"AND Timestamp >= toDateTime64('{min_ts}', 6, 'UTC') "
+        "ORDER BY Timestamp DESC "
         "LIMIT 1 FORMAT TabSeparated"
     )
 
     auth = (clickhouse_user, clickhouse_password) if clickhouse_password else None
+    last_error: Optional[str] = None
+
     for _ in range(retries):
         try:
             resp = httpx.post(
@@ -128,12 +130,20 @@ def _lookup_session_id_in_clickhouse(
                 timeout=3.0,
             )
             if resp.status_code == 200:
-                sid = resp.text.strip()
-                if sid:
-                    return sid
-        except httpx.HTTPError:
-            pass
+                raw_sid = resp.text.strip()
+                if raw_sid:
+                    return raw_sid[len(prefix) :] if raw_sid.startswith(prefix) else raw_sid
+            else:
+                last_error = f"HTTP {resp.status_code}: {resp.text.strip()[:200]}"
+        except httpx.HTTPError as exc:
+            last_error = str(exc)
         time.sleep(wait_seconds)
+
+    if last_error:
+        print(
+            f"[WARN] ClickHouse session.id lookup failed ({last_error})",
+            file=sys.stderr,
+        )
     return None
 
 
@@ -213,6 +223,7 @@ def _emit_citation_tool(url: str, comment_id: str) -> str:
 def replay_single_thread(
     item: LoadedThread,
     *,
+    app_id: str,
     run_tag: str,
     emit_tool_spans: bool,
     clickhouse_url: Optional[str],
@@ -269,6 +280,8 @@ def replay_single_thread(
 
         return _agent_turn(tp.entity_input)
 
+    replay_started_unix = time.time()
+
     with session_start() as ctx_session_id:
         if isinstance(ctx_session_id, str) and ctx_session_id.strip():
             captured_session_id = ctx_session_id.strip()
@@ -281,7 +294,8 @@ def replay_single_thread(
 
     if not captured_session_id and clickhouse_url:
         captured_session_id = _lookup_session_id_in_clickhouse(
-            captured_trace_id,
+            app_id=app_id,
+            started_after_unix=replay_started_unix,
             clickhouse_url=clickhouse_url,
             clickhouse_user=clickhouse_user,
             clickhouse_password=clickhouse_password,
@@ -366,7 +380,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--clickhouse-user",
         type=str,
-        default=os.getenv("CLICKHOUSE_USER", "default"),
+        default=os.getenv("CLICKHOUSE_USER", "scope"),
     )
     parser.add_argument(
         "--clickhouse-password",
@@ -448,6 +462,7 @@ def main() -> int:
     for idx, item in enumerate(items):
         receipt = replay_single_thread(
             item,
+            app_id=args.app_id,
             run_tag=args.run_tag,
             emit_tool_spans=args.emit_tool_spans,
             clickhouse_url=args.clickhouse_url,
