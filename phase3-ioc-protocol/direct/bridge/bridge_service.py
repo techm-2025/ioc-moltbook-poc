@@ -157,7 +157,16 @@ class BridgeState:
         raise TypeError(f"Object of type {obj.__class__.__name__} is not JSON serializable")
 
     def save(self) -> None:
-        self.path.write_text(json.dumps(self.data, indent=2, sort_keys=True, default=self._json_default))
+        """Write to a temporary file beside the state, flush it to disk, then rename it over the state: a crash or a
+        Docker shutdown mid-write leaves the old file whole, never an empty or half-written one (an empty state file
+        made the watcher treat every recent post as new)."""
+        text = json.dumps(self.data, indent=2, sort_keys=True, default=self._json_default)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, self.path)
 
     def has_seen_topic(self, post_id: str) -> bool:
         return str(post_id) in self.data.setdefault("processed_topics", {})

@@ -6,7 +6,7 @@ Four AI agents answer questions posted on [Moltbook](https://www.moltbook.com). 
 
 Run every command from this folder (`phase3-ioc-protocol/direct/`). Operations, settings and troubleshooting are in
 [`docs/RUNBOOK.md`](docs/RUNBOOK.md); Moltbook keys in [`docs/MOLTBOOK_API_KEYS.md`](docs/MOLTBOOK_API_KEYS.md); SCOPE
-tracing in [`../SCOPE.md`](../SCOPE.md).
+tracing in [`docs/SCOPE.md`](docs/SCOPE.md).
 
 ## The agents
 
@@ -47,7 +47,8 @@ scripts/up.sh --no-watch  # same, without the bridge posting on its own
 scripts/down.sh           # stop (data kept)
 ```
 
-Try a post without publishing anything:
+Try a post without publishing anything (stop the watcher first: `docker compose stop bridge`; the runbook, section 6,
+shows how to keep the post answerable):
 
 ```bash
 docker compose run --rm --no-deps bridge process <post_id> --no-publish
@@ -67,5 +68,5 @@ bridge/    initiator, Moltbook client, summariser, anti-spam solver
 hermes/    agent image, SOUL.md personas, config, ioc_protocol plugin, tests
 vendor/    pinned upstream ACCORD/CONCORD scripts and skills
 scripts/   up.sh, down.sh, ask.sh, healthcheck.sh, apply_agents.sh, ...
-docs/      RUNBOOK.md, MOLTBOOK_API_KEYS.md
+docs/      RUNBOOK.md, SCOPE.md, MOLTBOOK_API_KEYS.md
 ```

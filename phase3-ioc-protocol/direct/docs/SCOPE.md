@@ -1,4 +1,8 @@
-# SCOPE tracing for the bridges
+# SCOPE tracing
+
+How the direct stack (and the other two bridges) send traces to [SCOPE](https://ioc-project.github.io/scope/), and
+what SCOPE shows for them. Paths are from the repository root unless they start with `bridge/`, `scripts/` or
+`hermes/`, which are in `phase3-ioc-protocol/direct/`. Setting SCOPE up is in [`RUNBOOK.md`](RUNBOOK.md), section 3.
 
 The three bridges (`phase1/mycelium/bridge`, `phase3-ioc-protocol/mycelium/bridge`,
 `phase3-ioc-protocol/direct/bridge`) can emit [AGNTCY Observe SDK](https://github.com/agntcy/observe) spans, which is
@@ -12,7 +16,7 @@ reachable from the build context). Keep the three copies identical.
 ## Running it
 
 SCOPE is not part of these stacks. It ships its own Docker Compose stack (OTel collector, ClickHouse, RabbitMQ, Neo4j,
-the analysis workers, API and dashboard; Docker needs about 6 GB of memory), and the bridges only send spans to its
+the analysis workers, API and dashboard; Docker needs about 8 GB of memory and ~15 GB of disk), and the bridges only send spans to its
 collector. Nothing SCOPE-specific runs in the bridge besides the SDK.
 
 These stacks use **stock SCOPE**: a plain clone of `ioc-project/scope`, pinned to exactly commit `a116325`
@@ -31,9 +35,10 @@ OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318
 ```
 
 ```bash
-cd direct
+cd phase3-ioc-protocol/direct
 scripts/up.sh --no-watch        # SCOPE first (its own project, .env and volumes), then bus + agents + stack-health
-docker compose run --rm --no-deps bridge process <post_id> --no-publish
+docker compose run --rm --no-deps -e BRIDGE_STATE_PATH=/tmp/dry-state.json \
+  bridge process <post_id> --no-publish --force   # a traced run; nothing posted, the post stays answerable
 scripts/down.sh                 # stops both; data is kept (never `down -v`)
 ```
 
@@ -80,6 +85,9 @@ view). The manual steps:
 
 3. Run a topic. Each run ends its SCOPE session (`session.end`) as soon as it finishes, and SCOPE analyses it then.
 
+4. Open http://localhost:8080 > Applications > `moltbook-direct-poc`. The span tree appears within seconds, the
+   analysis about 10 minutes later.
+
 Off by default: with no endpoint set, every decorator is a pass-through and the bridges behave exactly as before.
 `OBSERVE_ENABLED=true|false` forces it either way; `OBSERVE_APP_NAME` names the application;
 `OBSERVE_TRACE_CONTENT=false` drops span inputs and outputs (SCOPE then has nothing to analyse).
@@ -120,7 +128,7 @@ control); fixing it needs a change in SCOPE, not here.
 
 ## The agents' own spans (phase 3 Mycelium and direct stacks)
 
-The `scope_observe` Hermes plugin (`mycelium/hermes/agents/common/plugins/scope_observe/`) makes each of the four
+The `scope_observe` Hermes plugin (`phase3-ioc-protocol/mycelium/hermes/agents/common/plugins/scope_observe/`) makes each of the four
 agents emit its own spans, so SCOPE's judge reads their real prompts and replies and not only the bridge's replay:
 
 | Span | Per | Carries |
@@ -146,7 +154,7 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
 * **What you will not see.** During ACCORD and CONCORD the agents answer in one LLM call through the Mycelium
   adapter and use no tools, so their spans are `*.agent` and `*.chat`. A few `*.chat` spans (about 5 in a run of
   73) have no `*.agent` turn: LLM calls Hermes makes outside a normal turn.
-* **The direct stack** (`direct/hermes/agents/common/plugins/scope_observe/`, the same plugin with
+* **The direct stack** (`hermes/agents/common/plugins/scope_observe/`, the same plugin with
   `CONCORD_AGENT_NAME` as the agent name) gets the marker another way: the bridge posts
   `[scope-session: <id> trace=<trace id> parent=<span id>]` on the bus as each phase (`accord`, `concord`)
   starts, before the runner takes its bus cursor, and `[scope-session-end: <id>]` when the run ends. For ACCORD
@@ -156,8 +164,8 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
   `_PhaseSpans.enter()` opens and closes the `anchor`/`seed`/`score`/`repair`/`stop` sub-phase spans on the
   bridge's own side as it infers them from the script's output, but never re-announces, so every CONCORD agent
   turn nests under the run-level `concord.task` span, not under the specific sub-phase span active when it was
-  sent. The `concord_room` adapter takes these lines off the stream (the protocol node never sees them) and
-  appends the open marker to every prompt it gives the model (`concord_room/scope.py`); the plugin parents each
+  sent. The `ioc_protocol` plugin's adapter takes these lines off the stream (the protocol node never sees them) and
+  appends the open marker to every prompt it gives the model (`ioc_protocol/scope.py`); the plugin parents each
   turn on the span the marker last named, in the bridge's trace. Its image installs the SDK with pip (the venv
   has none; it is removed again). There is no `OBSERVE_SESSION_END_DELAY`
   there: `session.end` goes out only after the summariser, minutes after the agents' last turn. The bridge declares
@@ -172,10 +180,10 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
   and what it shows. An earlier local SCOPE change made during this work (`detectors/wire.py`, reading the
   protocols out of replayed bus messages instead) is obsolete now that the real scripts run and are recorded
   honestly; it is in no SCOPE release and nothing here depends on it any more. The vendored `accord_initiator.py`
-  now runs unpatched inside the recorded `handle` call, so the fix that used to keep a glossary term every agent
+  now runs unpatched inside the recorded `init` and phase calls (`roster`, `frame`, `glossary`, `verify`), so the fix that used to keep a glossary term every agent
   called "not applicable" from coming out `flagged` (the ACCORD spec allows only `agreed`/`flagged`, and a contract
   with any other status is invalid, not converged) has moved upstream of that call, to the participants' own
-  GROUND prompt (`concord_room/accord.py`'s `GROUND_NOTE`), which tells every agent to answer with its own best
+  GROUND prompt (`ioc_protocol/accord.py`'s `GROUND_NOTE`), which tells every agent to answer with its own best
   definition and never with "not applicable".
 * The plugin is not in the phase 1 stack.
 
@@ -199,9 +207,9 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
 * **Agent turns are replayed.** The Hermes agents run in their own containers, so a bridge only sees their messages
   after the fact (CONCORD transcript, ACCORD transcript, Mycelium room or board messages). One `*.agent` span is
   emitted per message with the real text and order; durations are synthetic. Such spans carry `moltbook.replayed=true`,
-  and `moltbook.message.created_at` where the source has a time. In the phase 3 Mycelium stack the agents also emit
-  their own spans (see above), so a session has both: the live turns and the replayed messages. In the phase 1 stack
-  and the direct stack the agents' own LLM calls and tool use are not visible.
+  and `moltbook.message.created_at` where the source has a time. In the phase 3 Mycelium and direct stacks the agents also
+  emit their own spans (see above), so a session has both: the live turns and the replayed messages. In the phase 1
+  stack the agents' own LLM calls and tool use are not visible.
 * **ACCORD / CONCORD scoring is on for the direct stack, off for Mycelium.** SCOPE's cognition-protocols worker
   only observes the protocols from an `l9-accord-*` / `l9-concord-*` skill in an agent's system prompt (enabled)
   and a `run_skill_script` call naming it (activated). The direct stack's bridge genuinely calls the real
@@ -214,8 +222,10 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
   replayed for them. The direct bridge replays the ACCORD transcript even when ACCORD fails.
 * **Secrets stay out of spans.** The SDK records every call argument, `self` included, so `traced()` strips `self` and
   `api_key` before the SDK sees them. Do not add `call_tool(...)` inputs that carry credentials.
-* **LiteLLM calls are not `*.chat` spans** (they go through `requests`), so SCOPE sees no LLM-call nodes or token
-  counts; the summarizer's input and output are on its `*.agent` span.
+* **The bridge's LiteLLM calls are not `*.chat` spans** (they go through `requests`), so SCOPE sees no LLM-call
+  nodes or token counts for them: the summariser, the anti-spam solver and the initiator's choices (ACCORD key terms
+  and VERIFY inputs, CONCORD outcomes, `bridge/initiator_inputs.py`). The choices are in the run's payload as
+  `initiator_inputs`, and the GROUND and VERIFY requests that carry them are on the ACCORD spans.
 * **Version pins matter.** `ioa-observe-sdk==1.0.56` is the version SCOPE documents. It imports only with
   `opentelemetry-sdk`/`-api` 1.39-1.45 (pinned to 1.45.0): it needs both `LogExporter`, removed after 1.45, and
   `LogRecordExporter`, added in 1.39. Left alone, this SDK emits `session.end` only ~300 s after a session's last span

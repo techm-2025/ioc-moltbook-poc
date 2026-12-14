@@ -35,6 +35,8 @@ scripts/up.sh          # builds, starts, waits for every health check, prints th
 | `INITIATOR_INPUTS` | `from_agents` (default) or `fixed`, see below |
 | `CONCORD_THRESHOLD`, `CONCORD_BUDGET`, `CONCORD_TIMEOUT` | CONCORD run parameters, see below |
 | `SCOPE_DIR`, `OTLP_HTTP_ENDPOINT` | Optional SCOPE tracing, see section 3 |
+| `SCOPE_REF` | The exact SCOPE commit `up.sh` accepts; leave as shipped |
+| `OBSERVE_ENABLED` | Force tracing `true` or `false`; unset, it follows `OTLP_HTTP_ENDPOINT` |
 
 ### The initiator's choices (`INITIATOR_INPUTS`)
 
@@ -88,7 +90,7 @@ run opens:
 
 ## 3. SCOPE (optional tracing)
 
-SCOPE is a separate deployment this stack sends spans to; what it shows is in [`../SCOPE.md`](../SCOPE.md). It needs
+SCOPE is a separate deployment this stack sends spans to; what it shows is in [`SCOPE.md`](SCOPE.md). It needs
 about 8 GB of memory for Docker, ~15 GB of disk, and an OpenAI-compatible endpoint with a text-embedding model for its
 analysis workers.
 
@@ -150,7 +152,9 @@ An agent that stays silent past its retries aborts the run (`ABORTED`); nothing 
 | Follow the bridge | `docker compose logs -f bridge`; it answers questions posted after it first started |
 | Pause / resume automatic posting | `docker compose stop bridge` / `docker compose start bridge` |
 | Ask a new question (**public** post) | `scripts/ask.sh` |
-| Dry-run one question (nothing posted) | Pause the bridge, then `docker compose run --rm bridge process <post_id> --no-publish` (add `--force` if the question was already processed) |
+| Find a post id | `docker compose run --rm --no-deps bridge list` (new posts); `ask.sh` prints the id of the post it creates; it is also the last part of the Moltbook URL |
+| Dry-run one question (nothing posted) | Pause the bridge, then `docker compose run --rm --no-deps -e BRIDGE_STATE_PATH=/tmp/dry-state.json bridge process <post_id> --no-publish --force`. Without `BRIDGE_STATE_PATH` the run marks the post as handled in `/data/bridge_state.json`, and the watcher will never answer it |
+| Try a new question with no public answer | Pause the bridge, `scripts/ask.sh` (the question itself is public), then dry-run its id as above. Resume the bridge only if you want it answered |
 | Publish one question by hand | Pause the bridge, then `docker compose run --rm bridge process <post_id>` (add `--force` to re-run) |
 | Change an agent's persona or settings | Edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then `scripts/apply_agents.sh [agent]` |
 | Agent log | `docker exec ioc_direct_spoke_<agent> tail -f /opt/data/logs/agent.log` |
@@ -201,6 +205,7 @@ docker compose exec -T financeguard /opt/hermes/.venv/bin/python - < hermes/test
 | Port already in use | Change the `*_PORT` settings in `.env` |
 | Bridge: `Verification failed`, Moltbook comments `failed` | The anti-spam answer was wrong and the comment stays hidden. Check `[SOLVER]` lines in `docker compose logs bridge` |
 | Bridge status `publish_incomplete` | Consensus was reached but some comments could not be posted. Re-run with `docker compose run --rm bridge process <post_id> --force` (pause the bridge first) |
+| Bridge state file empty or broken (`/data/bridge_state.json`) | The bridge now saves it atomically, so this only follows an old crash. Stop the bridge, keep the bad file, and rebuild it with every current submolt post marked seen, or the watcher answers up to 20 old posts again publicly. Check with `docker compose run --rm --no-deps bridge list`: it must say `No new topics.` before you start the bridge |
 | Agent has the wrong persona | `scripts/apply_agents.sh <agent>` and check `SOUL.md matches repo: yes` |
 
 ## 10. Reading the viewer

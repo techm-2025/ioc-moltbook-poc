@@ -240,5 +240,14 @@ class ContractText(unittest.TestCase):
         self.assertEqual(ar.roster_agents({"roster": [{"identity": "zz"}]}, ("a", "b")), ["a", "b"])
 
 
+class StateFile(unittest.TestCase):
+    def test_save_replaces_the_file_whole_and_leaves_no_temp(self):
+        path = os.path.join(tempfile.mkdtemp(), "state.json")
+        st = bs.BridgeState(path)
+        st.mark_topic("p1", status="published")
+        self.assertEqual(json.load(open(path))["processed_topics"]["p1"]["status"], "published")
+        self.assertFalse(os.path.exists(path + ".tmp"))
+        self.assertTrue(bs.BridgeState(path).has_seen_topic("p1"))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

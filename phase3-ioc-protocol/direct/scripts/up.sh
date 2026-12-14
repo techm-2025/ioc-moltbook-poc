@@ -19,7 +19,7 @@
 # built from source (at this pinned commit its released images don't cover every service any more -- its
 # compose file's failure-detection and ui-lite services have no published image under either name), with its
 # own FF_COGNITION_PROTOCOLS turned on (shows the Cognition Protocols tab, which lists this stack's ACCORD/CONCORD
-# runs) and FF_COGNITIVE_OBSERVABILITY turned on (the separate cognitive-failures view; see ../SCOPE.md); this
+# runs) and FF_COGNITIVE_OBSERVABILITY turned on (the separate cognitive-failures view; see docs/SCOPE.md); this
 # stack starts once SCOPE's collector and API answer. Point the spans at it
 # with OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318. Leave SCOPE_DIR empty to start this stack alone.
 # Stop both with scripts/down.sh.

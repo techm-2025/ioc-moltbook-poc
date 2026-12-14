@@ -8,7 +8,7 @@
 #
 # Each run takes about 2-4 minutes and spends LLM tokens. Pause the auto-answering watcher first
 # (`docker compose stop bridge`) so two negotiations do not share the room. For SCOPE, set
-# OTLP_HTTP_ENDPOINT in .env (see ../SCOPE.md); sessions appear under OBSERVE_APP_NAME.
+# OTLP_HTTP_ENDPOINT in .env (see ../direct/docs/SCOPE.md); sessions appear under OBSERVE_APP_NAME.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/use_dotenv.sh   # .env wins over variables exported in your shell

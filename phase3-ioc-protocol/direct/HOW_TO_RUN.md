@@ -2,7 +2,7 @@
 
 This guide covers the direct stack (ACCORD + CONCORD, no Mycelium) with SCOPE. Run every command from
 `phase3-ioc-protocol/direct`, in **bash** (Git Bash on Windows). What changed recently is in
-[`../CHANGES_2026-12-09.md`](../CHANGES_2026-12-09.md); what SCOPE shows and why is in [`../SCOPE.md`](../SCOPE.md).
+[`../CHANGES_2026-12-09.md`](../CHANGES_2026-12-09.md); what SCOPE shows and why is in [`docs/SCOPE.md`](docs/SCOPE.md).
 
 | Where | URL |
 | :--- | :--- |
@@ -195,7 +195,7 @@ hand-off), a `confidence` (`low` / `medium` / `high`) and the judge's `reasoning
 * `session not found` usually means the bare id was not used (drop the `moltbook-direct-poc_` prefix) or the
   application name is wrong.
 * Ignore SCOPE's **Cost** in stock SCOPE. The Cognition Protocols tab lists ACCORD and CONCORD as enabled and
-  activated, with their metrics (see `../SCOPE.md`).
+  activated, with their metrics (see `docs/SCOPE.md`).
 
 ### 2.5 Re-check a run without spending tokens
 
