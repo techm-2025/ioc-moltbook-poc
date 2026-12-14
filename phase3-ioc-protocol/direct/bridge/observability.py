@@ -349,22 +349,25 @@ def _turn_fields(msg: Dict[str, Any]) -> Optional[Dict[str, str]]:
     """Normalise the message shapes this repo produces into {agent, content, created_at, phase}.
 
     * Mycelium room / board messages: sender_handle|sender + content (+ created_at)
-    * CONCORD transcript entries:      sender_handle + content + kind
+    * CONCORD transcript entries:      sender_handle + content + kind (0.2's anchor/candidate/scores and the
+                                       dropped 0.3's proposal/ratings/result alike: `kind` is carried through
+                                       as this turn's `phase`, whatever label the transcript used)
     * ACCORD transcript entries:       {"from", "reply", "phase"} (an agent) or
                                        {"to", "request", "phase"} (the bridge asking that agent) or
                                        {"lock", "phase"} (the kernel's result when it locked)
-    * the CONCORD run record:          {"concord_run"} (see concord_runner.run_record), the initiator's last turn
 
     The lock becomes the initiator's last turn, its output the kernel's own JSON line
     (``{"ok": true, "phase": "locked", "data": ...}``, plus ``timing``: {started_at, locked_at}, the run's real
     times): SCOPE reads the locked contract there.
+
+    There is no CONCORD-run-record turn: `concord_runner.run_record`'s ``{"concord_run": ...}`` was read only by
+    the earlier local SCOPE fork's bus-message detector (`detectors/wire.py`), not by stock SCOPE -- stock SCOPE
+    gets CONCORD's activation and metrics from the `run_skill_script` tool spans (`skill_calls.run_skill_script`),
+    not from a replayed turn.
     """
     if not isinstance(msg, dict):
         return None
-    if "concord_run" in msg:
-        agent = INITIATOR
-        content = json.dumps({"concord_run": msg["concord_run"]}, ensure_ascii=False)
-    elif "lock" in msg:
+    if "lock" in msg:
         agent = INITIATOR
         record = {"ok": True, "phase": "locked", "data": msg.get("lock")}
         if msg.get("timing"):

@@ -5,14 +5,22 @@
 #   scripts/up.sh                       # = docker compose up -d --build --wait, then the report
 #   scripts/up.sh --no-watch            # everything but the bridge watcher (it posts PUBLICLY on Moltbook);
 #                                       # run topics by hand: docker compose run --rm --no-deps bridge process <id> --no-publish
-#   scripts/up.sh --build-scope         # also rebuild SCOPE's images from its checkout (after pulling or editing it)
 #   scripts/up.sh --wait-timeout 600    # any other argument goes to `docker compose up`
 #
-# SCOPE: set SCOPE_DIR in .env to a SCOPE checkout (a plain clone of github.com/ioc-project/scope: stock SCOPE) (the folder holding deploy/docker-compose), relative to this
-# folder or absolute. SCOPE then starts first as its own Compose project (scope-compose, with its own .env and
-# volumes, so its stored sessions are kept), and this stack starts once SCOPE's collector and API answer. Point
-# the spans at it with OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318. Leave SCOPE_DIR empty to start
-# this stack alone. Stop both with scripts/down.sh.
+# SCOPE: set SCOPE_DIR in .env to a checkout of github.com/ioc-project/scope (stock SCOPE) (the folder holding
+# deploy/docker-compose), relative to this folder or absolute, pinned to exactly commit a116325 (full sha in
+# SCOPE_REF below; this stack is tested against this commit -- its backend uv.lock pins the cognition-protocols
+# metrics code at 45dd6cf, and a different SCOPE commit could pin a different one). A checkout on any other
+# commit is refused with a message below, and this script never fetches, pulls or checks it out itself -- fix
+# the checkout by hand, or set SCOPE_REF to the commit you deliberately want. SCOPE then starts first as its
+# own Compose project (scope-compose, with its own .env and volumes, so its stored sessions are kept), always
+# built from source (at this pinned commit its released images don't cover every service any more -- its
+# compose file's failure-detection and ui-lite services have no published image under either name), with its
+# own FF_COGNITION_PROTOCOLS turned on (shows the Cognition Protocols tab, which lists this stack's ACCORD/CONCORD
+# runs) and FF_COGNITIVE_OBSERVABILITY turned on (the separate cognitive-failures view; see ../SCOPE.md); this
+# stack starts once SCOPE's collector and API answer. Point the spans at it
+# with OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318. Leave SCOPE_DIR empty to start this stack alone.
+# Stop both with scripts/down.sh.
 #
 # Why a script: in detached mode (-d) Docker Compose prints only container states, never container
 # output, so the report that the stack-health container prints is not shown by `docker compose up -d`.
@@ -30,12 +38,10 @@ setting() {
 }
 
 watch=1
-build_scope=0
 args=()
 for a in "$@"; do
   case "$a" in
     --no-watch) watch=0 ;;
-    --build-scope) build_scope=1 ;;
     *) args+=("$a") ;;
   esac
 done
@@ -52,19 +58,27 @@ if [ -n "$scope_dir" ]; then
     echo "SCOPE has no $compose_dir/.env yet: copy .env.template there and fill it in (LLM gateway, passwords)." >&2
     exit 1
   fi
-  # A Windows checkout (core.autocrlf) gives shell scripts CRLF endings, and SCOPE's containers then fail to start.
-  # (Counted with tr: Git Bash's grep matches a lone CR pattern in every file.)
-  crlf=$(cd "$scope_dir" && for f in deploy/docker-compose/scripts/*.sh backend/*/deploy/docker/*.sh backend/workers/*/deploy/docker/*.sh; do
-           [ -f "$f" ] && [ "$(tr -cd '\r' < "$f" | wc -c)" -gt 0 ] && echo "$f"
-         done)
-  if [ -n "$crlf" ]; then
-    echo "These SCOPE scripts have Windows (CRLF) line endings, which breaks their containers:" >&2
-    printf '  %s\n' $crlf >&2
-    echo "Convert them first, e.g. in $scope_dir: sed -i 's/\r\$//' <file>, then run again with --build-scope." >&2
-    echo "To keep it from coming back on this clone: echo '*.sh text eol=lf' >> .git/info/attributes" >&2
+  # Pinned to one exact commit (not "at or after"): a different SCOPE commit can pin a different
+  # cognition-protocols commit in its own backend uv.lock, which would silently change the metrics this
+  # stack's runs are checked against. Read-only: never fetches, pulls or checks out the clone -- fix the
+  # checkout by hand (or set SCOPE_REF deliberately), then run again.
+  scope_ref=$(setting SCOPE_REF); scope_ref=${scope_ref:-a11632530884ea5f44cb87692391b14bb64d75c4}
+  scope_head=$(git -C "$scope_dir" rev-parse HEAD 2>/dev/null)
+  if [ -z "$scope_head" ]; then
+    echo "SCOPE_DIR=$scope_dir does not look like a git checkout (git -C \"$scope_dir\" rev-parse HEAD failed)." >&2
+    echo "Fix SCOPE_DIR in .env, or re-clone SCOPE there, then run again." >&2
     exit 1
   fi
-
+  scope_pin=$(git -C "$scope_dir" rev-parse "$scope_ref" 2>/dev/null)
+  if [ "$scope_head" != "$scope_pin" ]; then
+    echo "SCOPE_DIR=$scope_dir is not on the pinned SCOPE commit:" >&2
+    echo "  it is on:  $scope_head" >&2
+    echo "  pinned to: $scope_ref  (SCOPE_REF in .env; defaults to the commit this stack is tested against)" >&2
+    echo "Fix it with:" >&2
+    echo "  git -C \"$scope_dir\" fetch origin && git -C \"$scope_dir\" checkout $scope_ref   # a detached HEAD" >&2
+    echo "or, if you deliberately want a different SCOPE commit, set SCOPE_REF in .env to it and run again." >&2
+    exit 1
+  fi
   # Both stacks default to host port 8080 (the bus viewer and SCOPE's gateway).
   bus_port=$(setting BUS_PORT); bus_port=${bus_port:-8090}
   gw_port=$(cd "$compose_dir" && setting SCOPE_PORT); gw_port=${gw_port:-8080}
@@ -74,15 +88,53 @@ if [ -n "$scope_dir" ]; then
   fi
 
   branch=$(git -C "$scope_dir" branch --show-current 2>/dev/null || true)
-  # Stock SCOPE detects ACCORD/CONCORD only from `l9-*` skill calls, which these runs do not make, so its Cognition
-  # Protocols tab would always be empty: hide it with SCOPE's own UI flag (FF_COGNITION_PROTOCOLS) unless asked.
-  protocols_tab=$(setting SCOPE_COGNITION_PROTOCOLS_TAB); protocols_tab=${protocols_tab:-false}
-  echo "Starting SCOPE from $compose_dir${branch:+ (branch $branch)} (Cognition Protocols tab: $protocols_tab)..."
-  if [ $build_scope -eq 1 ]; then
-    (cd "$compose_dir" && FF_COGNITION_PROTOCOLS=$protocols_tab docker compose up -d --build) || { echo "SCOPE failed to start." >&2; exit 1; }
-  else
-    (cd "$compose_dir" && FF_COGNITION_PROTOCOLS=$protocols_tab docker compose up -d) || { echo "SCOPE failed to start." >&2; exit 1; }
+  echo "Starting SCOPE from $compose_dir${branch:+ (branch $branch)}, built from source..."
+  # This stack's bridge runs the real upstream ACCORD/CONCORD initiator scripts and records each run as an
+  # l9-accord-initiator / l9-concord-initiator run_skill_script call, so stock SCOPE's cognition-protocols
+  # worker lists them as enabled and activated: always on, not an opt-in flag.
+  # SCOPE's cognition-protocols worker installs its metrics from GitHub (a git dependency in SCOPE's
+  # backend/uv.lock). Builds inside Docker cannot always reach GitHub (e.g. behind a DNS-rewriting security
+  # agent) while this host can, so: fetch exactly the commit the lock pins into .cache/ on this host, and
+  # build that worker with SCOPE's own Dockerfile plus two lines that point git at the local copy.
+  # SCOPE's checkout is not edited; the same commit is installed.
+  cp_url=https://github.com/ioc-project/cognition-protocols.git
+  cp_sha=$(grep -oE 'cognition-protocols\.git\?[^"]*#[0-9a-f]{40}' "$scope_dir/backend/uv.lock" | sed 's/.*#//' | sort -u)
+  if [ "$(printf '%s\n' "$cp_sha" | grep -c .)" -ne 1 ]; then
+    echo "Could not find one cognition-protocols commit in $scope_dir/backend/uv.lock (found: ${cp_sha:-none})." >&2
+    exit 1
   fi
+  cache=$PWD/.cache
+  cp_dir=$cache/cognition-protocols-$cp_sha
+  if ! git -C "$cp_dir" cat-file -e "$cp_sha^{commit}" 2>/dev/null; then
+    echo "Fetching cognition-protocols $cp_sha (the commit SCOPE's lock file pins) into $cp_dir..."
+    rm -rf "$cp_dir" && git init -q "$cp_dir" &&
+      git -C "$cp_dir" fetch -q --depth 1 "$cp_url" "$cp_sha" &&
+      git -C "$cp_dir" update-ref refs/heads/main "$cp_sha" &&
+      git -C "$cp_dir" config uploadpack.allowAnySHA1InWant true ||
+      { echo "Could not fetch $cp_url at $cp_sha on this host." >&2; exit 1; }
+  fi
+  worker_df=$scope_dir/backend/workers/cognition-protocols-worker/deploy/docker/Dockerfile
+  sync_line='RUN uv sync --package cognition-protocols-worker'
+  if ! grep -q "^$sync_line" "$worker_df"; then
+    echo "$worker_df has no '$sync_line' line any more; update the local-metrics build step in up.sh." >&2
+    exit 1
+  fi
+  awk -v line="$sync_line" -v url="$cp_url" 'index($0, line) == 1 {
+      print "COPY --from=cognition_protocols . /src/cognition-protocols"
+      print "RUN git config --global url.\"file:///src/cognition-protocols\".insteadOf \"" url "\""
+    } { print }' "$worker_df" > "$cache/cognition-protocols-worker.Dockerfile"
+  cat > "$cache/scope-local-metrics.yml" <<EOF
+services:
+  cognition-protocols:
+    build:
+      dockerfile: $cache/cognition-protocols-worker.Dockerfile
+      additional_contexts:
+        cognition_protocols: $cp_dir
+EOF
+  # --profile full: SCOPE's full UI (the one with the Cognition Protocols tab); without a profile no UI starts.
+  (cd "$compose_dir" && FF_COGNITION_PROTOCOLS=true FF_COGNITIVE_OBSERVABILITY=true \
+     docker compose -f docker-compose.yml -f "$cache/scope-local-metrics.yml" --profile full up -d --build) ||
+    { echo "SCOPE failed to start." >&2; exit 1; }
 
   scope_port=$(cd "$compose_dir" && setting SCOPE_PORT); scope_port=${scope_port:-8080}
   otlp_port=$(cd "$compose_dir" && setting OTLP_HTTP_PORT); otlp_port=${otlp_port:-4318}

@@ -1,0 +1,3 @@
+State: run-41441417.json
+NEXT: Run `concord_initiator.py --state run-41441417.json handle` with no input to get the first message to send. Use exactly this state path on every call of this run.
+

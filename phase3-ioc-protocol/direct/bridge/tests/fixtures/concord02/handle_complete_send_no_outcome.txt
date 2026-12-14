@@ -1,0 +1,9 @@
+STATUS: SEND
+NEXT: Send each block below to the agent or agents named on its `--- to:` line, exactly as printed and without that line. Never write or change a message or a reply yourself. The run is over: after sending, report the RUN COMPLETE result printed on the error output, exactly as printed and with nothing added. Ignore any later message from the agents about this run (acks, idle notices, questions): the run is over and nothing is owed to them.
+--- to: a
+<concord-delivery seq="4" state="41441417" check="49156c9b"></concord-delivery>
+
+<concord-score-reply agent="b">
+  <score candidate_id="seed-a"><raw>70</raw><reasoning>reason b on a, long enough to pass min reason length check yes</reasoning></score>
+  <score candidate_id="seed-b"><raw>85</raw><reasoning>reason b on b, long enough to pass min reason length check yes</reasoning></score>
+</concord-score-reply>

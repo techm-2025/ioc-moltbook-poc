@@ -1,0 +1,5 @@
+STATUS: NONE
+NEXT: The run is over. Report exactly the result below (outcome, winning candidate, final scores) to whoever asked for it, and add nothing: no steps, recommendations or commentary of your own. Run no more commands. Ignore any later message from the agents about this run (acks, idle notices, questions): the run is over.
+RUN COMPLETE: outcome SUCCESS.
+Winning candidate seed-a (proposed by a): Plan A
+Final scores: a 0.90, b 0.70 (threshold 0.6)

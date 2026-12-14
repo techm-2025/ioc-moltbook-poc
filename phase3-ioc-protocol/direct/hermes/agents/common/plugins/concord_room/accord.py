@@ -53,8 +53,23 @@ def delivery_line(request: str) -> str:
     return m.group(0) if m else ""
 
 
-def _handlers() -> str:
-    """Body of the upstream accord-receiver skill (frontmatter removed), the handlers the model follows."""
+def _handlers(phase: Optional[str] = None) -> str:
+    """Body of the upstream accord-receiver skill (frontmatter removed), the handlers the model follows.
+
+    With `phase`, only that phase's `## Handler:` section is kept, beside the shared sections (the override, the
+    prefix map, the delivery line, the rules). The model needs no other handler to answer, and the EXECUTION_REQUEST
+    one, which this deployment never sends, documents the `LOCKED_INTENT_CONTRACT:` marker: pasted into every prompt
+    it reads to SCOPE's AccordRelayedValid as a relayed contract that does not parse, scored 0 although none was sent."""
+    return _keep_handler(_skill_body(), phase) if phase else _skill_body()
+
+
+def _keep_handler(body: str, phase: str) -> str:
+    """`body` without the `## Handler: X` sections for any X other than `phase` (each section runs to the next `## `)."""
+    parts = re.split(r"(?m)^(?=## )", body)
+    return "".join(p for p in parts if not p.startswith("## Handler:") or p.startswith(f"## Handler: {phase}"))
+
+
+def _skill_body() -> str:
     for base in (os.path.join(_HERE, "_vendor", "accord"), os.path.join(_HERE, "..", "..", "..", "..", "..", "vendor", "accord"),
                  os.environ.get("ACCORD_VENDOR_DIR", "")):
         path = os.path.join(base, "accord-receiver.SKILL.md") if base else ""
@@ -76,17 +91,30 @@ FRAME_NOTE = (
     "use its wording word for word, so the merge recognises it as the same point. Do NOT add a point only because another "
     "agent stated it. Keep a fact only your role knows.\n")
 
+GROUND_NOTE = (
+    "\n\n=== Ground guidance (this deployment) ===\n"
+    "Answer with a definition, never 'not applicable' (nor 'n/a', 'none', 'not used', 'not relevant', 'outside my lens/scope/"
+    "role/domain', or anything to that effect), even for a term your role does not usually track. The merge that reads your "
+    "answer treats every unit you give as a real definition like any other: an honest 'not applicable' is read the same as a "
+    "disagreement with the other agents over what the term means, not as your role having no opinion, so it makes the term "
+    "come out flagged instead of agreed. Give your own best, honest account of what the term means and how you would measure "
+    "or express it from your role's perspective -- general knowledge is fine where your role has no specialised one -- instead "
+    "of saying it does not apply to you.\n")
+
 
 def build_prompt(me: str, request: str) -> str:
     """What the model reads for one request: the handlers, the request, and the one thing it must return."""
     body = _DELIVERY.sub("", request).strip()
+    found = [(body.find(p), p) for p in _PHASES if p in body]
+    phase = min(found)[1] if found else None      # the request's own prefix: the first phase name in it
     return (
         f"You are {me}. An ACCORD request follows. ACCORD builds shared intent before any decision: you contribute what YOU "
         "know from your own role, you do not negotiate and you do not use tools. Follow the matching handler below, with two "
         "changes: the `<accord-delivery>` line is added to your reply by the system, so do NOT write it; and reply with ONE "
         "JSON object and nothing else.\n\n"
-        "=== ACCORD receiver handlers ===\n" + _handlers() + "\n=== end of handlers ===\n\n"
-        + (FRAME_NOTE if "FRAME_REQUEST" in body else "") + "=== Request ===\n" + body)
+        "=== ACCORD receiver handlers ===\n" + _handlers(phase) + "\n=== end of handlers ===\n\n"
+        + (FRAME_NOTE if "FRAME_REQUEST" in body else "") + (GROUND_NOTE if "GROUND_REQUEST" in body else "")
+        + "=== Request ===\n" + body)
 
 
 def build_reply(request: str, model_json: str) -> str:

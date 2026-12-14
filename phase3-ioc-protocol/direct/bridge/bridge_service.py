@@ -15,7 +15,8 @@ import urllib3
 import random
 
 from summariser_module import RETRYABLE_STATUS_CODES, summarize_for_moltbook
-from concord_runner import ConcordRunner, HttpBus
+from concord_runner import HttpBus
+from concord_script_runner import ConcordScriptRunner
 from accord_runner import AccordRunner, render_contract
 from observability import DEFAULT_APP_NAME, INITIATOR, annotate, current_session_id, scope_marker, traced
 
@@ -74,12 +75,22 @@ class BridgeConfig:
 
     # CONCORD (replaces Mycelium): the bus is the broadcast channel, the bridge is the initiator.
     bus_url: str = ""
+    # Which CONCORD runner build_concord_runner() builds. Only "scripts" (ConcordScriptRunner, driving the
+    # real concord-initiator 0.2.0 script) is supported; see build_concord_runner's docstring.
+    protocol_driver: str = "scripts"
     concord_sender_id: str = "bridge"
-    concord_state_path: str = "concord_bridge.json"
+    # Named so the 0.2 script's own `-<8hex>.json` suffix (added at `init` time) lands on
+    # `concord-state-<8hex>.json` -- the exact filename SCOPE's cognition-protocols metrics source matches
+    # with `concord-state-([0-9a-f]+)\.json` to find this run's state_id. A stem SCOPE's regex does not
+    # recognise (e.g. the old `concord_bridge.json`) makes every reply SCOPE reads carry a `state=` it
+    # cannot anchor to a run, so it skips every one of them -- CONCORD's step/candidate/round metrics come
+    # out empty although the run itself succeeded.
+    concord_state_path: str = "concord-state.json"
     concord_satisfaction_threshold: str = "0.6"
     concord_budget: int = 5                  # repair rounds before BEST_EFFORT
-    concord_timeout_seconds: int = 120       # must exceed the slowest agent turn
-    concord_retries: int = 2
+    # Must exceed the slowest agent turn (Hermes' own `ask_timeout`, default 240s -- see
+    # hermes/agents/common/plugins/concord_room/adapter.py); 300 gives it margin.
+    concord_timeout_seconds: int = 300       # ConcordScriptRunner's reply_timeout: bus silence before mark-missing
     # ACCORD (optional pre-step): the agents first establish shared intent (roster, problem frame, glossary, acceptance
     # checks); the locked Intent Contract goes into the CONCORD `context`. Off by default.
     accord_enabled: bool = False
@@ -496,6 +507,28 @@ Four agents are reviewing this topic from finance, career value, student experie
 """)
 
 
+def build_concord_runner(cfg: BridgeConfig, bus) -> ConcordScriptRunner:
+    """The CONCORD runner for `cfg.protocol_driver` (`PROTOCOL_DRIVER` in the environment).
+
+    Only `"scripts"` (the default) is supported: `ConcordScriptRunner`, driving the real
+    concord-initiator 0.2.0 script as a subprocess. `"legacy"` -- the 0.3.0 `concord_runner.ConcordRunner`
+    this replaced -- was dropped once the agents' `concord_room` plugin moved to the concord-receiver 0.2.0
+    script: `ConcordRunner`'s vendored `ioc_concord` 0.3.0 `Agent` has no `version` attribute on its
+    messages and the 0.2 receiver ignores them, so a run under `legacy` would never get a reply and hang
+    until `overall_timeout`. Asking for it fails loudly here instead."""
+    if cfg.protocol_driver == "legacy":
+        raise ValueError(
+            "PROTOCOL_DRIVER=legacy is no longer supported: the 0.3.0 ConcordRunner cannot talk to the "
+            "0.2 concord-receiver script the agents now run (it ignores 0.3's un-versioned messages). "
+            "Use PROTOCOL_DRIVER=scripts (the default)."
+        )
+    if cfg.protocol_driver != "scripts":
+        raise ValueError(f"Unknown PROTOCOL_DRIVER: {cfg.protocol_driver!r} (supported: 'scripts')")
+    return ConcordScriptRunner(
+        bus, cfg.agent_handles, me=cfg.concord_sender_id,
+        state_path=cfg.concord_state_path, overall_timeout=cfg.negotiation_timeout_seconds)
+
+
 class MoltbookConcordBridge:
     def __init__(self, cfg: BridgeConfig):
         if not isinstance(cfg, BridgeConfig):
@@ -507,9 +540,7 @@ class MoltbookConcordBridge:
         self.cfg = cfg
         self.state = BridgeState(cfg.state_path)
         self.moltbook = MoltbookClient(cfg.moltbook_api_key, cfg.moltbook_base_url)
-        self.concord = ConcordRunner(
-            HttpBus(cfg.bus_url), cfg.agent_handles, me=cfg.concord_sender_id,
-            state_path=cfg.concord_state_path, overall_timeout=cfg.negotiation_timeout_seconds)
+        self.concord = build_concord_runner(cfg, HttpBus(cfg.bus_url))
         self.accord = (AccordRunner(HttpBus(cfg.bus_url), cfg.agent_handles, state_path=cfg.accord_state_path,
                                     me=cfg.concord_sender_id, reply_timeout=cfg.accord_reply_timeout_seconds,
                                     overall_timeout=cfg.negotiation_timeout_seconds)
@@ -535,6 +566,7 @@ class MoltbookConcordBridge:
     def process_topic_by_id(self, post_id: str):
         return self.process_topic(self.get_topic_by_id(post_id, limit=50))
 
+    @traced("agent", INITIATOR, redact=("on_started",))
     def negotiate(self, topic: Dict[str, Any], on_started=None) -> Dict[str, Any]:
         """ACCORD (optional) then CONCORD for `topic`; blocks until the run ends. Returns the payload the summariser
         reads; only `status == "session_complete"` (CONCORD outcome SUCCESS) is published.
@@ -546,8 +578,11 @@ class MoltbookConcordBridge:
         own LLM calls under this session and that span. Every line goes out before a runner takes its bus cursor
         or after the run, so the protocol runners never read them.
 
-        It has no span of its own: SCOPE shows `accord.task` and `concord.task` directly under the graph, beside
-        `moltbook_fetch_topic.task` and `summarize.task`."""
+        It runs as the bridge's own agent span (`moltbook_bridge`, the ACCORD and CONCORD initiator): SCOPE shows
+        `accord.task` and `concord.task` under it, and it beside `moltbook_fetch_topic.task` and `summarize.task`.
+        That span is what files the protocol scripts' `run_skill_script` calls under an agent in SCOPE: the SDK stamps
+        `ioa_observe.agent.span_id` only on spans inside an `@agent` span, and SCOPE links a tool call to its agent by
+        that id alone. Without it SCOPE's Cognition protocols worker sees none of those calls."""
         sid = current_session_id()
         if sid:
             self._announce_scope()
@@ -614,10 +649,13 @@ class MoltbookConcordBridge:
                         "plan": None, "messages": [], "expected_agents": list(cfg.agent_handles),
                         "session": {"state": "ACCORD_FAILED", "reason": accord_info.get("error")}, "context": context}
             context += "\n\nIntent agreed by the agents before negotiating (ACCORD):\n" + render_contract(accord_info["contract"])
+        # ConcordScriptRunner's params (unlike the dropped 0.3 ConcordRunner) are "tau" (the 0.2 script's
+        # own --satisfaction-threshold flag, not "satisfaction_threshold") and "reply_timeout" (seconds of
+        # bus silence before mark-missing, not "timeout"/"retries" -- the 0.2 script has no retry knob).
         payload = self.concord.run(
             topic, context, cfg.concord_x_reject, cfg.concord_x_ideal,
-            params={"satisfaction_threshold": cfg.concord_satisfaction_threshold, "B": cfg.concord_budget,
-                    "timeout": cfg.concord_timeout_seconds, "retries": cfg.concord_retries},
+            params={"tau": cfg.concord_satisfaction_threshold, "B": cfg.concord_budget,
+                    "reply_timeout": cfg.concord_timeout_seconds},
             on_started=callback)
         if accord_info is not None:
             payload["accord_contract"] = accord_info["contract"]
@@ -932,12 +970,12 @@ def make_config_from_env() -> BridgeConfig:
         submolt_display_name=os.getenv("MOLTBOOK_SUBMOLT_DISPLAY", defaults.submolt_display_name),
         submolt_description=os.getenv("MOLTBOOK_SUBMOLT_DESCRIPTION", defaults.submolt_description),
         bus_url=os.getenv("BUS_URL", ""),
+        protocol_driver=(os.getenv("PROTOCOL_DRIVER") or defaults.protocol_driver).strip().lower(),
         concord_sender_id=os.getenv("CONCORD_SENDER_ID", defaults.concord_sender_id),
         concord_state_path=os.getenv("CONCORD_STATE_PATH", defaults.concord_state_path),
         concord_satisfaction_threshold=os.getenv("CONCORD_THRESHOLD", defaults.concord_satisfaction_threshold),
         concord_budget=int(os.getenv("CONCORD_BUDGET", defaults.concord_budget)),
         concord_timeout_seconds=int(os.getenv("CONCORD_TIMEOUT", defaults.concord_timeout_seconds)),
-        concord_retries=int(os.getenv("CONCORD_RETRIES", defaults.concord_retries)),
         accord_enabled=os.getenv("ACCORD_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
         accord_state_path=os.getenv("ACCORD_STATE_PATH", defaults.accord_state_path),
         accord_reply_timeout_seconds=int(os.getenv("ACCORD_REPLY_TIMEOUT", defaults.accord_reply_timeout_seconds)),

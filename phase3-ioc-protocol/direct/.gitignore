@@ -9,3 +9,6 @@ __pycache__/
 
 # Recorded SCOPE spans (prompts and replies; OBSERVE_RECORD_DIR, scripts/replay_to_scope.py)
 traces/
+
+# Local build cache (cognition-protocols at the commit SCOPE pins; generated build files)
+.cache/

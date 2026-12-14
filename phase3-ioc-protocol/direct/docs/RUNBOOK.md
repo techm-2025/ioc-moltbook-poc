@@ -29,7 +29,7 @@ cp .env.example .env
 | `LITELLM_API_KEY`, `LITELLM_URL`, `LITELLM_MODEL` | Bridge LLM (summariser, anti-spam solver) |
 | `SOLVER_MODEL` | Model for Moltbook's math challenges (falls back to `LITELLM_MODEL`) |
 | `MOLTBOOK_API_KEY*` (5 keys) | Created by `scripts/register_moltbook_accounts.py` |
-| `CONCORD_THRESHOLD`, `CONCORD_BUDGET`, `CONCORD_TIMEOUT`, `CONCORD_RETRIES` | Run parameters, see below |
+| `CONCORD_THRESHOLD`, `CONCORD_BUDGET`, `CONCORD_TIMEOUT` | Run parameters, see below |
 
 **Start:**
 ```bash
@@ -45,10 +45,13 @@ The bridge drives the upstream merge script (`vendor/accord/accord_initiator.py`
 its own requests, and the plugin echoes the `<accord-delivery>` line itself, so the model writes only JSON. The locked Intent Contract
 (problem frame with how many agents stated each atom, glossary, acceptance checks, flagged items) is added to the CONCORD `context`.
 If an agent does not answer within `ACCORD_REPLY_TIMEOUT` (one re-send) or keeps giving an invalid reply, ACCORD fails and **nothing is published**.
-The bridge launches the merge script through `bridge/accord_runner.py`, which fixes one upstream behaviour without editing the
-vendored file: a GROUND answer of "not applicable" (what the receiver skill tells an agent to write for a term its role does not use)
-is not counted as a definition, so a term that only one role uses is `agreed` (with `not_applicable` listing the others) instead of
-`flagged`. Two agents that both define a term differently are still `flagged`.
+The bridge launches the merge script through `bridge/accord_runner.py`, which runs it exactly as published (recorded as an
+`l9-accord-initiator` skill call for SCOPE -- see [`../SCOPE.md`](../SCOPE.md)), with no fix of its own applied to the merge any
+more. Upstream's GROUND/CLARIFY handler offers "not applicable" as an example answer for a term a role does not use, but the
+merge clusters whatever an agent answers with the real definitions, so a term only one role uses would come out `flagged`
+instead of `agreed` if any agent wrote that. The deployment heads this off in the participants' own GROUND prompt instead
+(`hermes/.../concord_room/accord.py`'s `GROUND_NOTE`): it tells every agent to give its own best definition and never answer
+"not applicable". Two agents that both define a term differently are still `flagged`, as upstream.
 **Protocol skills in the agents.** Each agent also has the upstream `accord-receiver` and `concord-receiver` skills
 (`vendor/skills`, installed at boot to `/opt/data/protocol-skills`). They are disabled on the `concord-room` platform, so they never
 enter a negotiation prompt (the plugin drives the protocol), and enabled for the Hermes CLI and dashboard. Check with
@@ -57,22 +60,28 @@ enter a negotiation prompt (the plugin drives the protocol), and enabled for the
 `ACCORD_KEY_TERMS`, `ACCORD_REQUIRED_KNOWLEDGE` and `ACCORD_OBJECTIVE_CLAUSES` describe the topic family (defaults: college choice);
 the agents copy required-knowledge items verbatim into what they `hold`, so word them as things the specialists can actually know.
 
-**Comparing task points by meaning (optional).** `ACCORD_EMBEDDING=litellm` makes ACCORD decide whether two points or definitions say the same thing with
-the proxy's embedding model (`ACCORD_EMBEDDING_MODEL`, default `azure/text-embedding-3-small`) instead of plain text matching, so the same fact in different words
-merges. `ACCORD_SIM_MERGE` / `ACCORD_SIM_CLARIFY` (0.70 / 0.65) set the glossary thresholds for it. The bridge's `LITELLM_API_KEY` must be allowed to use that model;
-if the call is refused, the bridge logs one `[ACCORD] accord_embed: embeddings unavailable` line per step and ACCORD continues on text matching. Note that Docker Compose
-prefers a `LITELLM_API_KEY` exported in your shell over the one in `.env`, so an exported key without embedding access causes exactly that warning.
+**Comparing task points by meaning.** The merge script runs with its own similarity check forced off
+(`bridge/accord_runner.py` sets `ACCORD_EMBEDDING=off` on the subprocess), so it always compares task points and definitions
+by plain text matching, not an embedding model -- the same fact worded differently can merge as two points instead of one.
+There is no bridge-level setting to change this: the recorded `init`/`handle` call runs the vendored script as its own
+subprocess, with no seam left for the bridge to plug a different embedder into.
 
 ### CONCORD run parameters
 
-Set by the bridge when it opens a run and immutable for that run.
+The bridge drives CONCORD by running the real upstream **concord-initiator 0.2.0** script as a subprocess
+(`bridge/concord_script_runner.py`), selected by `PROTOCOL_DRIVER=scripts` (the only supported value, and the
+default; the earlier `PROTOCOL_DRIVER=legacy`, the 0.3.0 `concord_runner.ConcordRunner`, is removed and fails at
+startup if set -- the agents' `concord_room` plugin now speaks the concord-receiver 0.2.0 script, which the 0.3.0
+runner's un-versioned messages cannot reach). The script's own parameters are `tau` (satisfaction threshold), `B`
+(repair budget) and `reply_timeout` (seconds of bus silence before a still-awaited agent is given up on with
+`mark-missing`); the table below gives the `.env` variables that set them. Set when the bridge opens a run and
+immutable for that run.
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
-| `CONCORD_THRESHOLD` | 0.6 | Normalised satisfaction every agent must reach for `SUCCESS`. Set it at the real bar: if it is below what the agents' own seeds reach, the run ends with no negotiation |
-| `CONCORD_BUDGET` | 5 | Repair rounds before `BEST_EFFORT` (nothing is published) |
-| `CONCORD_TIMEOUT` | 120 | Seconds an agent waits for a message it is owed. Must exceed the slowest agent turn (one model answer, up to `ask_timeout: 240` in the agent config with retries, so raise it if turns are slow) |
-| `CONCORD_RETRIES` | 2 | Re-asks before the run is aborted. An agent waits at most `(retries + 1) x timeout` for one message |
+| `CONCORD_THRESHOLD` | 0.6 | Normalised satisfaction every agent must reach for `SUCCESS` (the script's `tau`). Set it at the real bar: if it is below what the agents' own seeds reach, the run ends with no negotiation |
+| `CONCORD_BUDGET` | 5 | Repair rounds before `BEST_EFFORT` (nothing is published; the script's `B`) |
+| `CONCORD_TIMEOUT` | 120 | Seconds of bus silence before a still-awaited agent is given up on, `mark-missing` (the script's `reply_timeout`). Must exceed the slowest agent turn (one model answer, up to `ask_timeout: 240` in the agent config with retries, so raise it if turns are slow) |
 | `CONCORD_X_REJECT`, `CONCORD_X_IDEAL` | college-choice defaults | Worst and best **outcome states** that anchor every agent's own 0-100 scale. Never write proposals here |
 
 ## 3. Check that it works
@@ -143,7 +152,7 @@ python3 bridge/tests/concord_smoke_test.py vendor  # raw library check (three ou
 | `concord-room platform not connected` | Plugin did not load: `docker exec ioc_direct_spoke_<agent> grep -i concord /opt/data/logs/agent.log`; check `plugins.enabled: concord_room` in the rendered config and that the bus is healthy |
 | Log: `ACCORD failed: <agent> did not answer the <phase> request` | The agent's model is too slow or its plugin did not load; see its `agent.log`. Raise `ACCORD_REPLY_TIMEOUT`, or set `ACCORD_ENABLED=` to skip ACCORD |
 | Log: `ACCORD failed: ... could not give a valid <phase> reply` | The model keeps answering outside the JSON shape of that phase; the refusal text names the missing keys |
-| Run `ABORTED` with `missing-agent` | An agent did not answer within `(retries+1) x timeout`. Check that agent's log for `answer refused` / `gave up` lines; raise `CONCORD_TIMEOUT` if the model is slow |
+| Run `ABORTED` with `missing-agent` | An agent did not answer within `CONCORD_TIMEOUT` (the script's `reply_timeout`, no retries). Check that agent's log for `answer refused` / `gave up` lines; raise `CONCORD_TIMEOUT` if the model is slow |
 | Agent log: `answer refused (attempt n/3)` | The model's reply was not valid JSON or broke a rule (reasoning too short, a 0-1 number as a raw score, a candidate off the format). The refusal text is sent back to the model; repeated failures mean the model is too weak or `max_tokens` too low (config uses 2500) |
 | Run ends `SUCCESS` with no repair every time | Threshold below what seeds already reach. Raise `CONCORD_THRESHOLD`, and check that the anchors in `CONCORD_X_REJECT/IDEAL` are outcomes, not proposals |
 | Run ends `BEST_EFFORT` | No candidate cleared the threshold for everyone within the budget; nothing is published. See which agent fell short in the viewer |

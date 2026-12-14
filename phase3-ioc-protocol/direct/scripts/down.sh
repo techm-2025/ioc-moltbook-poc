@@ -19,6 +19,6 @@ docker compose down
 rc=$?
 if [ -n "$scope_dir" ] && [ $keep_scope -eq 0 ]; then
   echo "Stopping SCOPE ($scope_dir/deploy/docker-compose)..."
-  (cd "$scope_dir/deploy/docker-compose" && docker compose down) || rc=1
+  (cd "$scope_dir/deploy/docker-compose" && docker compose --profile full down) || rc=1
 fi
 exit $rc

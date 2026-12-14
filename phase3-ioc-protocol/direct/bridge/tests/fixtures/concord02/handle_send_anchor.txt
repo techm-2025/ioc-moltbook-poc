@@ -1,0 +1,21 @@
+STATUS: SEND
+NEXT: Send each block below to the agent or agents named on its `--- to:` line, exactly as printed and without that line. Never write or change a message or a reply yourself. Pass every reply you receive to `handle`, exactly as received (several replies in one call is fine). Do not stop before the script prints RUN COMPLETE. If sending to an agent fails (an error, or the message did not go out), try once more with the full block as the message; if it fails again, stop and report which agent could not be reached and quote the error: do not keep retrying.
+--- to: a, b
+<concord-delivery seq="1" state="41441417"></concord-delivery>
+
+<concord-anchor>
+  <satisfaction_threshold>0.6</satisfaction_threshold>
+  <x_reject>worst</x_reject>
+  <x_ideal>best</x_ideal>
+  <state_id>41441417</state_id>
+  <participants>
+    <agent>a</agent>
+    <agent>b</agent>
+  </participants>
+  <params><satisfaction_threshold>0.6</satisfaction_threshold><eps>0.05</eps><budget>8</budget></params>
+  <addressed_to>
+    <agent>a</agent>
+    <agent>b</agent>
+  </addressed_to>
+  <instructions>Rate the two outcomes above on your own raw 0-100 scale, from your role's perspective. raw_reject is how satisfied your role would be if x_reject happened (it should be LOW). raw_ideal is how satisfied your role would be if x_ideal happened (it should be HIGH, above raw_reject). Rate the two outcomes, not the current state. Your answer to this message is only the reply the script tells you to send, with nothing before or after it. Pass this message to concord_receiver.py handle and do what it says; never write the reply yourself.</instructions>
+</concord-anchor>

@@ -3,13 +3,20 @@
 
     moltbook_topic_negotiation.graph
       moltbook_fetch_topic.task   (the Moltbook read)
-      accord.task
-      concord.task
+      moltbook_bridge.agent       (the bridge as ACCORD and CONCORD initiator)
+        accord.task
+        concord.task
       summarize.task              (consensus_summarizer.tool inside)
       moltbook_publish.task       (only when publishing)
 
 Uses the real Observe SDK with an unreachable collector; spans are read from an in-memory exporter. The ACCORD and
-CONCORD runners' `run` is called with their `_run` stubbed, so no bus or agent is needed.
+CONCORD runners' `run` is called with their `_run` stubbed, so no bus or agent is needed. CONCORD here is
+`ConcordScriptRunner` (the script-driven 0.2 runner `build_concord_runner` actually builds, see bridge_service.py)
+-- not the dropped 0.3 `concord_runner.ConcordRunner`, which nothing in this stack runs any more.
+
+The protocol phases sit under the bridge's own agent span because SCOPE files a tool call under an agent only
+through the `ioa_observe.agent.span_id` the SDK stamps on spans inside an `@agent` span: without it the
+`run_skill_script` calls have no owning agent and SCOPE's Cognition protocols worker never sees them.
     docker run --rm -v <bridge dir>:/w -w /w --entrypoint python ioc-direct-bridge:latest tests/test_span_tree.py
 """
 import os
@@ -19,7 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true")
 import observability as obs  # noqa: E402
 from accord_runner import AccordRunner  # noqa: E402
-from concord_runner import ConcordRunner  # noqa: E402
+from concord_script_runner import ConcordScriptRunner  # noqa: E402
 from test_publish import make_bridge  # noqa: E402
 
 
@@ -34,18 +41,30 @@ def tree(spans):
     return {s.name: (by_id[s.parent.span_id].name if s.parent and s.parent.span_id in by_id else None) for s in spans}
 
 
+class _Accord:
+    """Stands in for `bridge.accord`: the real `accord.task` span, plus one real `run_skill_script` call in it."""
+
+    def run(self, *a, **k):
+        from skill_calls import run_skill_script
+        AccordRunner.run(_Stub({"transcript": []}), "task", [], [], [])
+        run_skill_script("l9-accord-initiator", sys.executable, ["-c", "pass"])
+        return {"status": "locked", "contract": {}}
+
+
+class _Concord:
+    """Stands in for `bridge.concord`: the real `concord.task` span."""
+
+    def run(self, topic, *a, **k):
+        return ConcordScriptRunner.run(_Stub({"status": "session_complete"}), topic, "ctx", "x-", "x+")
+
+
 def run(publish: bool, exporter):
     exporter.clear()
     bridge = make_bridge(False)
-
-    def negotiate(topic, on_started=None):        # the real phases' spans, without the bus or the agents
-        AccordRunner.run(_Stub({"transcript": []}), "task", [], [], [])
-        ConcordRunner.run(_Stub({"status": "session_complete"}), topic, "ctx", "x-", "x+")
-        return {"status": "session_complete"}
-
-    bridge.negotiate = negotiate
+    bridge.accord, bridge.concord = _Accord(), _Concord()   # the real `negotiate`, without the bus or the agents
+    del bridge.negotiate                                    # make_bridge stubs it on the instance
     bridge.rerun_topic_by_id("p1", post_kickoff_comment=False, post_final_comment=publish)
-    return tree(exporter.get_finished_spans())
+    return exporter.get_finished_spans()
 
 
 def main() -> int:
@@ -59,16 +78,23 @@ def main() -> int:
     exporter = InMemorySpanExporter()
     trace.get_tracer_provider().add_span_processor(SimpleSpanProcessor(exporter))
     graph = "moltbook_topic_negotiation.graph"
-    phases = ["moltbook_fetch_topic.task", "accord.task", "concord.task", "summarize.task"]
+    agent = "moltbook_bridge.agent"
     checks = []
     for publish in (False, True):
-        t = run(publish, exporter)
+        spans = run(publish, exporter)
+        t = tree(spans)
         label = "publish" if publish else "no publish"
-        for p in phases:
+        for p in ["moltbook_fetch_topic.task", agent, "summarize.task"]:
             checks.append((f"{label}: {p} directly under the graph", t.get(p) == graph))
+        for p in ["accord.task", "concord.task"]:
+            checks.append((f"{label}: {p} under the bridge's agent span", t.get(p) == agent))
         checks.append((f"{label}: no extra negotiation group", "accord_concord_negotiation.task" not in t))
         checks.append((f"{label}: moltbook_publish.task " + ("under the graph" if publish else "absent"),
                        (t.get("moltbook_publish.task") == graph) if publish else "moltbook_publish.task" not in t))
+        agent_ids = {format(s.context.span_id, "016x") for s in spans if s.name == agent}
+        tools = [s for s in spans if s.name == "run_skill_script.tool"]
+        checks.append((f"{label}: run_skill_script names its owning agent span (SCOPE files it under the agent)",
+                       bool(tools) and all(s.attributes.get("ioa_observe.agent.span_id") in agent_ids for s in tools)))
     for name, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {name}")
     failed = sum(not ok for _, ok in checks)

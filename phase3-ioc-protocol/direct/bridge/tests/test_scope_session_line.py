@@ -173,12 +173,6 @@ class LockTurn(unittest.TestCase):
                                            "timing": {"started_at": 1.0, "locked_at": 2.0}})
         self.assertEqual(json.loads(turn["content"])["timing"], {"started_at": 1.0, "locked_at": 2.0})
 
-    def test_the_concord_run_record_is_the_initiators_turn(self):
-        rec = {"version": 1, "outcome": "SUCCESS"}
-        turn = observability._turn_fields({"concord_run": rec})
-        self.assertEqual(turn["agent"], "moltbook_bridge")
-        self.assertEqual(json.loads(turn["content"]), {"concord_run": rec})
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

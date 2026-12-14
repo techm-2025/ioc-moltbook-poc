@@ -21,10 +21,14 @@ This guide covers the direct stack (ACCORD + CONCORD, no Mycelium) with SCOPE. R
 
 ### First time
 
-1. Clone SCOPE next to this repository, keeping Linux line endings (with Windows endings its containers do not start):
+1. Clone SCOPE next to this repository, keeping Linux line endings (with Windows endings its containers do not
+   start), and check it out at exactly commit `a116325` (pinned in `SCOPE_REF`, full sha
+   `a11632530884ea5f44cb87692391b14bb64d75c4`): `scripts/up.sh` checks it is on that commit and refuses
+   (without fetching, pulling or checking out anything itself) if it is not.
 
    ```bash
    git clone --config core.autocrlf=false https://github.com/ioc-project/scope.git
+   cd scope && git checkout a11632530884ea5f44cb87692391b14bb64d75c4 && cd ..   # a detached HEAD
    ```
 
 2. SCOPE's settings, in `scope/deploy/docker-compose`:
@@ -63,7 +67,8 @@ scripts/down.sh              # stop both stacks; data is kept
 ```
 
 `up.sh` ends with `stack health: ALL CHECKS PASSED` and the links. `--no-watch` keeps the bridge watcher off, so
-nothing is posted to Moltbook on its own. Add `--build-scope` after you change or pull SCOPE.
+nothing is posted to Moltbook on its own. It always builds SCOPE from the checkout, so a change there is
+picked up on the next `up.sh` (as long as the checkout stays on the pinned commit).
 
 To wipe all data: `docker compose down -v` here and in `scope/deploy/docker-compose`.
 
@@ -189,7 +194,8 @@ hand-off), a `confidence` (`low` / `medium` / `high`) and the judge's `reasoning
   again. If the dashboard shows groundedness and relevancy scores, the analysis is done.
 * `session not found` usually means the bare id was not used (drop the `moltbook-direct-poc_` prefix) or the
   application name is wrong.
-* Ignore SCOPE's **Cost** in stock SCOPE, and expect the Cognition Protocols tab to be hidden (see `../SCOPE.md`).
+* Ignore SCOPE's **Cost** in stock SCOPE. The Cognition Protocols tab lists ACCORD and CONCORD as enabled and
+  activated, with their metrics (see `../SCOPE.md`).
 
 ### 2.5 Re-check a run without spending tokens
 
@@ -245,7 +251,7 @@ docker compose run --rm --no-deps -v $PWD/scripts/dry_run_concord.py:/tmp/run.py
 | SCOPE containers exit with `set: illegal option -` | SCOPE's scripts have Windows line endings. Re-clone with `core.autocrlf=false`, or `sed -i 's/\r$//'` the `.sh` files and rebuild. |
 | `BUS_PORT and SCOPE's SCOPE_PORT are both 8080` | Set `BUS_PORT=8090` in `.env`. |
 | Spans in SCOPE but no session | Check the `session-end-trigger` service: `docker logs scope-compose-session-end-trigger-1`. |
-| Analysis never arrives | SCOPE's LLM key may be out of budget: `docker logs scope-compose-cognitive-failure-1`. |
+| Analysis never arrives | SCOPE's LLM key may be out of budget: `docker logs scope-compose-failure-detection-1`. |
 | Docker hangs | Too many stacks at once. Restart Docker Desktop, run `wsl --shutdown`, and run SCOPE with one POC stack only. |
 | `process` says the topic was already processed | Pick a fresh post. `--force` reruns it, but a rerun of a used post usually fails to open the run. |
 | Test runs show up as junk sessions in SCOPE | `docker compose run ... bridge tests/...` loads `.env` and traces. Run tests in the image without `.env` (see `docs/RUNBOOK.md`). |

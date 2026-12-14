@@ -1,7 +1,7 @@
 """Hermes side of the concord_room plugin: bus in, Hermes agent as the model, bus out.
 
-    bus (SSE) --> ConcordNode.on_message --> due task --> prompt --> Hermes (handle_message)
-    bus (POST) <-- node broadcast                                  <-- Hermes reply (send())
+    bus (SSE) --> ReceiverNode.on_message --> concord-receiver 0.2 script --> prompt --> Hermes (handle_message)
+    bus (POST) <-- node broadcast                                                      <-- Hermes reply (send())
 
 The bridge's `[scope-session: <id>]` / `[scope-session-end: <id>]` lines are taken off the stream here and never
 reach the node; while a session is open its marker is appended to each prompt (scope.py, for SCOPE tracing).
@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import uuid
 from typing import Any, Dict, Optional
 
@@ -31,7 +30,8 @@ from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, MessageEvent, MessageType, SendResult
 
 from . import scope
-from .node import ConcordNode, extract_json
+from .node import extract_json
+from .receiver02 import ReceiverNode, default_script_path
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ class ConcordRoomAdapter(BasePlatformAdapter):
         self._ask_timeout = float(extra.get("ask_timeout") or 240)
         self._grace = float(extra.get("non_json_grace") or 8)   # seconds a non-JSON reply waits for a JSON one
         self._http: Optional[aiohttp.ClientSession] = None
-        self._node: Optional[ConcordNode] = None
+        self._node: Optional[ReceiverNode] = None
         self._tasks: list[asyncio.Task] = []
         self._pending: Dict[str, asyncio.Future] = {}      # chat_id -> future for the reply being awaited
         self._ask_lock = asyncio.Lock()                    # one model turn at a time
@@ -63,9 +63,9 @@ class ConcordRoomAdapter(BasePlatformAdapter):
             self._set_fatal_error("bad_config", "platforms.concord-room.extra needs bus_url and agent", retryable=False)
             return False
         self._http = aiohttp.ClientSession()
-        self._node = ConcordNode(
+        self._node = ReceiverNode(
             self._me, broadcast=self._post, ask=self._ask,
-            store_path=os.path.join(self._store_dir, f"{self._me}.json"))
+            script_path=default_script_path(), state_dir=self._store_dir)
         self._tasks = [
             asyncio.create_task(self._node.run_forever(), name="concord-node"),
             asyncio.create_task(self._subscribe(), name="concord-bus-sse"),
@@ -115,7 +115,7 @@ class ConcordRoomAdapter(BasePlatformAdapter):
                             last = max(last, int(msg["seq"]))
                             is_marker, self._scope_marker = scope.update(msg.get("text"), self._scope_marker)
                             if not is_marker and msg.get("from") != self._me:
-                                await self._node.on_message(msg["text"])
+                                await self._node.on_message(msg["text"], msg.get("from"))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - reconnect; the protocol's timers cover any gap

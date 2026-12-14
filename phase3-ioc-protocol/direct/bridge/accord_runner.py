@@ -14,31 +14,42 @@ Request/reply envelopes (see hermes/.../concord_room/accord.py):
     <accord-request to="<agent>" id="<phase>:<agent>:<attempt>"> ... </accord-request>
     <accord-reply   from="<agent>" id="<phase>:<agent>:<attempt>"> ... </accord-reply>
 
-This file is also the script's launcher: the runner starts every merge step as
+Every merge step (`init`, then one phase subcommand per completed phase: `roster`, `frame`, `glossary`, `verify`;
+see `_record_reply`) runs the vendored `accord_initiator.py` exactly as published, through
+`skill_calls.run_skill_script(skill="l9-accord-initiator", ...)` (`_cli`): one subprocess, one recorded
+`run_skill_script` tool span, so SCOPE sees the call and lists ACCORD as activated. The session's state path goes in
+the `$ACCORD_STATE` environment variable (the script reads it itself, `vendor/accord/accord_initiator.py:28`), never
+as a `--state` argument, so the recorded `args[0]` is always the subcommand -- what SCOPE reads as the phase. The
+vendored file itself is never modified, and nothing the bridge used to apply at load time runs inside that recorded
+subprocess call any more:
 
-    python accord_runner.py <path to accord_initiator.py> <the script's own arguments...>
+Fix 1 used to be, "not applicable" is not a definition: the upstream receiver skill's GROUND/CLARIFY handler offers
+"not applicable" as an example answer for a key term a role does not use, but the upstream merge (`build_glossary`)
+used to cluster that answer with the real definitions, so a term only one role uses always came out `flagged`
+instead of `agreed`. That merge now runs unpatched inside the recorded `glossary` call (the same `build_glossary` the
+vendored script ships), so the fix had to move upstream of it, to where the "not applicable" text gets written in
+the first place: the deployment's own note in the participants' GROUND prompt (`concord_room/accord.py`'s
+`GROUND_NOTE`) tells every agent to answer every key term with its own best definition and never with "not
+applicable" (or any of its synonyms), so the situation `build_glossary` mishandled stops arising. `render_contract`
+still leaves out any glossary entry marked `unused` (a backstop for a contract from before this deployment note
+existed, or from a model that ignores it) exactly as it already did.
 
-which loads the vendored script, applies this deployment's two fixes (`install_fixes`) and runs its command line. The
-vendored file itself is never modified.
-
-Fix 1, "not applicable" is not a definition. The upstream receiver skill tells an agent to answer "not applicable" for a key
-term its role does not use, but the upstream merge (`build_glossary`) clusters that answer with the real definitions, so a
-term that only one role uses always comes out `flagged`. Here such answers are left out: the term is judged on the agents
-that use it, and the entry lists the others under `not_applicable`. A term that no agent uses is `agreed` (not a defect:
-every agent that answered agrees it does not apply), with a definition that says so, all of them under `not_applicable`
-and `unused: true`. The contract keeps the published glossary statuses, `agreed` and `flagged`, which is what SCOPE's
-ACCORD metrics validate it against (a third status made the whole contract invalid there, so the run read as not
-converged). Two agents that both define a term differently are still `flagged`, as upstream.
-
-Fix 2, similarity by meaning (only with ACCORD_EMBEDDING=litellm). The script scores "do these two texts say the same thing"
-with a local MiniLM model when installed, else with plain text matching, which misses the same fact in other words. This
-plugs the proxy's embedding model into the script's own `sim` object (the seam it provides). Settings: ACCORD_EMBEDDING_MODEL
-(default azure/text-embedding-3-small), ACCORD_EMBEDDING_URL (default: the LITELLM_URL base + /embeddings), LITELLM_API_KEY,
-ACCORD_SIM_MERGE (glossary merge, default 0.70) and ACCORD_SIM_CLARIFY (lower edge of the "near match" band that triggers
-CLARIFY, default 0.65). The script's own 0.72 / 0.55 were set for MiniLM: with this model short definitions such as "not
-applicable ..." score 0.6-0.7 whatever the term, so the 0.55 edge flagged every term. The task-point merge threshold
-(GROUP_THRESHOLD, 0.72) is left as published. If the endpoint fails, the script uses text matching from then on and one
-line starting with EMBED_LOG_PREFIX goes to stderr; the runner forwards it to the bridge log.
+Fix 2 used to be, similarity by meaning (only with ACCORD_EMBEDDING=litellm): it plugged the proxy's embedding
+model into the script's own `sim` object in place of the local MiniLM model the vendored script tries to load by
+default (`sentence-transformers`, usually not installed in this image, so in practice the script's own plain-text
+matching ran anyway). That seam only existed on an in-process module object the bridge loaded and patched itself
+(`load_script`/`install_fixes`); the recorded `init` and phase-merge calls now run the vendored script as its own, separate
+subprocess, which the bridge never loads as a module, so there is nothing left to plug the embedder into inside the
+recorded call. It is dropped there, not replaced: `_cli` forces `ACCORD_EMBEDDING=off` in that subprocess's own
+environment (text matching, the published default for every deployment that never set `ACCORD_EMBEDDING=litellm`
+to begin with) rather than pass a bridge-only value ("litellm") through to the vendored script's own, unrelated
+native reading of that same variable name, where it is not a known setting and reads as "on" -- which would
+silently try the local MiniLM model the fix was written to avoid. `install_fixes`/`patch_not_applicable`/
+`patch_similarity` and the `LiteLLMEmbedder` below are unused by `_cli` and by `_move_past_clarify` now (neither
+`current_action` nor `_mark_issued`, all `_move_past_clarify` reads from its own separately loaded module, ever
+calls `build_glossary` or `sim`, so installing the fixes there had no effect either way -- removed rather than
+left as a no-op call). They stay only for `main()` below, a leftover manual entry point
+(`python accord_runner.py <script> <args>`) this deployment's `_cli` no longer uses to run anything.
 """
 from __future__ import annotations
 
@@ -55,6 +66,7 @@ from contextlib import ExitStack
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from observability import record_turn, task_span, traced
+from skill_calls import run_skill_script
 
 logger = logging.getLogger("accord_runner")
 
@@ -90,6 +102,15 @@ class AccordCliError(Exception):
 
 
 # =========================================================================== the vendored merge script and its fixes
+
+class AccordMergeError(Exception):
+    """A phase merge the script refused: the run cannot go on (unlike a refused reply, which the agent retries)."""
+
+
+# The script's phase subcommand that merges each completed phase (`frame_N` -> `frame`). CLARIFY re-grounds the
+# ambiguous terms, which the script merges with `glossary` too.
+MERGE_COMMAND = {"convene": "roster", "ground": "glossary", "clarify": "glossary", "verify": "verify"}
+
 
 def find_script(explicit: str = "") -> str:
     here = os.path.dirname(os.path.abspath(__file__))
@@ -283,17 +304,29 @@ class AccordRunner:
     # ------------------------------------------------------------------ the merge script
 
     def _cli(self, *args: str) -> Dict[str, Any]:
-        env = dict(os.environ, ACCORD_EMBEDDING=os.environ.get("ACCORD_EMBEDDING", "off"))
+        """Run one merge step of the vendored, unmodified `accord_initiator.py` as a recorded `run_skill_script`
+        call. `args[0]` is the subcommand (`init` or a phase merge); the state path is never a `--state` argument, so it
+        stays the first recorded argument, which is what SCOPE reads as the phase.
+
+        `ACCORD_EMBEDDING` is forced to `off` in the subprocess's own environment: that name means something
+        different to this vendored script (`on`/`off` its own local-MiniLM embedder) than it does to this
+        deployment's now-removed load-time fix (`off`/`litellm`), and passing a bridge-only value such as
+        `litellm` straight through would not disable the script's own embedder -- it is not one of the strings the
+        script recognises as off, so the script would read it as "on" and try to load a local model that was never
+        the intended embedder (see the module docstring, Fix 2). `off` is also the value every deployment that
+        never opted into `ACCORD_EMBEDDING=litellm` already ran with, so this is no behaviour change for the common
+        case.
+        """
         os.makedirs(os.path.dirname(self.state_path) or ".", exist_ok=True)
-        cmd = [self.python, os.path.abspath(__file__), self.script, "--state", self.state_path, *args]
-        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120)
-        for line in (proc.stderr or "").splitlines():
-            if line.startswith(EMBED_LOG_PREFIX):                  # the embedding endpoint failed and text matching was used
-                print(f"[ACCORD] {line}", flush=True)
+        env = dict(os.environ, ACCORD_STATE=self.state_path, ACCORD_EMBEDDING="off")
         try:
-            out = json.loads(proc.stdout)
+            run = run_skill_script("l9-accord-initiator", self.script, list(args), env=env, python=self.python)
+        except subprocess.TimeoutExpired as exc:
+            raise AccordCliError(f"{args[0]} timed out after {exc.timeout}s")
+        try:
+            out = json.loads(run.stdout)
         except json.JSONDecodeError:
-            raise AccordCliError(f"unreadable output (exit {proc.returncode}): {(proc.stdout or proc.stderr)[:300]}")
+            raise AccordCliError(f"unreadable output (exit {run.exit_code}): {(run.stdout or run.stderr)[:300]}")
         if not out.get("ok"):
             raise AccordCliError(str(out.get("error", "error")), str(out.get("next", "")))
         return out["data"]
@@ -308,9 +341,8 @@ class AccordRunner:
         the next action. The vendored script itself is not modified.
         """
         from pathlib import Path
-        mod = load_script(self.script, "accord_initiator_vendored")
-        install_fixes(mod)                                       # the same fixes and similarity as the subprocess calls
-        with mod.locked_state(Path(self.state_path)) as st:
+        mod = load_script(self.script, "accord_initiator_vendored")   # no install_fixes: current_action/_mark_issued
+        with mod.locked_state(Path(self.state_path)) as st:           # below never call build_glossary or sim either
             left = sorted({str(c.get("term")) for c in st.get("clarify_terms") or []})
             st["clarify_terms"] = []
             st["defects"].append(f"clarify_unresolved: {', '.join(left)}")
@@ -318,6 +350,74 @@ class AccordRunner:
             mod._mark_issued(st, action["phase"], list(action["messages"]), action["messages"])
         logger.warning("ACCORD: CLARIFY left %s ambiguous; moving on to %s with the term(s) flagged", left, action["phase"])
         return action["phase"], action["messages"]
+
+    def _script_module(self):
+        """The vendored script imported in-process (once), for the per-reply bookkeeping `_record_reply` does."""
+        if getattr(self, "_mod", None) is None:
+            self._mod = load_script(self.script, "accord_initiator_vendored")
+        return self._mod
+
+    def _record_reply(self, agent: str, reply: str, rk: str, oc: str) -> Dict[str, Any]:
+        """What the script's self-driving `handle` does with one reply, with its merge made visible.
+
+        `handle` checks the reply (its delivery line, then its shape), stores it and, once every specialist has
+        answered the phase, runs that phase's merge itself. SCOPE's AccordPhaseCoverage only sees the merge phases
+        the recorded `run_skill_script` calls name in `args[0]`, so under `handle` every run read as `init` alone
+        (20%) although every phase ran. Here the same checks and bookkeeping run in-process, through the script's
+        own functions, and the merge is a recorded call of the script's own phase subcommand (`roster`, `frame`,
+        `glossary`, `verify`), which performs the same merge on the same state. The next requests come from the
+        script's `current_action`, as under `handle`; the returned dict has `handle`'s shape."""
+        from pathlib import Path
+        mod = self._script_module()
+        path = Path(self.state_path)
+        agent, reply = agent.strip(), (reply or "").strip()
+        try:
+            with mod.locked_state(path) as st:
+                if st.get("locked_contract"):
+                    return {"status": "LOCKED", "phase": "locked", "awaiting": [], "messages": {}}
+                st["required_knowledge"], st["objective_clauses"] = json.loads(rk), json.loads(oc)
+                phase_key = mod._infer_phase_key(st)
+                mod.verify_reply_check(st, phase_key, agent, reply)
+                if reply:
+                    mod.validate_reply(st, phase_key, agent, reply)
+                replies = st["handle_replies"].setdefault(phase_key, {})
+                replies[agent] = reply
+                pending_after = [a for a in st["specialists"] if a not in replies]
+                raw = list(replies.values())
+        except mod.AccordError as exc:
+            raise AccordCliError(str(exc), mod._hint_for(str(exc)))
+        extras = {} if pending_after else self._merge(phase_key, raw, rk, oc)
+        with mod.locked_state(path) as st:
+            action = mod.current_action(st)
+            messages = {r: m for r, m in (action.get("messages") or {}).items() if not mod._is_issued(st, action["phase"], r)}
+            if action.get("messages"):
+                mod._mark_issued(st, action["phase"], list(messages), messages)
+            if action["phase"] == "locked":
+                return {"status": "LOCKED", "phase": "locked", "awaiting": [], "messages": {},
+                        "locked_intent_contract": st.get("locked_contract"), **extras}
+        return {"status": "SEND" if messages else "NONE", "phase": action["phase"],
+                "awaiting": action.get("recipients", []), "messages": messages,
+                "still_waiting_this_phase": pending_after, **extras}
+
+    def _merge(self, phase_key: str, raw: List[str], rk: str, oc: str) -> Dict[str, Any]:
+        """Run the completed phase's merge as the script's own subcommand (a recorded skill call)."""
+        command = "frame" if phase_key.startswith("frame_") else MERGE_COMMAND.get(phase_key)
+        if command is None:
+            raise AccordMergeError(f"no merge command for ACCORD phase {phase_key!r}")
+        args = [command, "--responses", json.dumps(raw)]
+        if command == "verify":
+            args += ["--required-knowledge", rk, "--objective-clauses", oc]
+        try:
+            data = self._cli(*args)
+        except AccordCliError as exc:
+            raise AccordMergeError(f"the {phase_key} merge ({command}) failed: {exc}")
+        if phase_key in ("ground", "clarify"):
+            # `handle` keeps the still-ambiguous terms for CLARIFY; the `glossary` subcommand only reports them.
+            mod = self._script_module()
+            from pathlib import Path
+            with mod.locked_state(Path(self.state_path)) as st:
+                st["clarify_terms"] = data.get("ambiguous") or []
+        return data
 
     # ------------------------------------------------------------------ the run
 
@@ -407,8 +507,9 @@ class AccordRunner:
                         continue                              # stale, duplicate or unexpected reply
                     log_turn({"from": agent, "phase": phase, "reply": body})
                     try:
-                        out = self._cli("handle", "--agent", agent, "--reply", body, "--required-knowledge", rk,
-                                        "--objective-clauses", oc)
+                        out = self._record_reply(agent, body, rk, oc)
+                    except AccordMergeError as exc:
+                        return fail(str(exc))
                     except AccordCliError as exc:
                         if slot["refusals"] >= self.max_refusals:
                             return fail(f"{agent} could not give a valid {phase} reply: {exc}")
@@ -443,11 +544,15 @@ class AccordRunner:
                 trace["prior"] = record_turn(entry, trace["prior"], trace["index"])
                 trace["index"] += 1
 
-# =========================================================================== command line (the subprocess)
+# =========================================================================== command line (manual entry point)
 
 
 def main(argv: Sequence[str]) -> int:
-    """Run the vendored script's own command line with the fixes installed: argv = [script path, its arguments...]."""
+    """Run the vendored script's own command line with the fixes installed: argv = [script path, its arguments...].
+
+    A manual entry point only -- `python accord_runner.py <script> <args>` -- kept for ad hoc use (e.g. trying the
+    embedding fix by hand). `AccordRunner._cli` no longer invokes this as a subprocess: it runs `accord_initiator.py`
+    itself, unpatched, through `run_skill_script` (see the module docstring)."""
     if not argv:
         print(__doc__, file=sys.stderr)
         return 2

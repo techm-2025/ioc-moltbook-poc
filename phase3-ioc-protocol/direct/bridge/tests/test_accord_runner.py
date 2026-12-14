@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -147,6 +148,89 @@ class AccordTests(unittest.TestCase):
         self.assertIn("Shared problem frame", init)
         concord_prompt = next(p for p in models["careermax"].prompts if "How you decide together" in p)
         self.assertIn("Choose between NYU and Arizona State University", concord_prompt)
+
+
+def _record_calls(test_case):
+    """Monkeypatches `accord_runner.run_skill_script` to keep calling the real implementation while recording
+    every call, so a test can assert on the sequence and shape of script invocations without mocking the actual
+    `accord_initiator.py` subprocess (mirrors `test_concord_script_runner._record_calls`)."""
+    calls = []
+    real = accord_runner.run_skill_script
+
+    def recording(skill, script_path, args, stdin="", **kw):
+        result = real(skill, script_path, args, stdin=stdin, **kw)
+        calls.append({"skill": skill, "script": os.path.basename(script_path), "args": list(args),
+                      "stdout": result.stdout})
+        return result
+
+    accord_runner.run_skill_script = recording
+    test_case.addCleanup(lambda: setattr(accord_runner, "run_skill_script", real))
+    return calls
+
+
+class AccordScriptCallTests(unittest.TestCase):
+    """Every ACCORD merge step is a `run_skill_script` call, so SCOPE records it as an `l9-accord-initiator`
+    skill call (Task 6): the script run directly, no `--state` argument (the state path goes in `$ACCORD_STATE`,
+    so the recorded `args[0]` stays the bare subcommand), and the locking call's own recorded stdout -- not
+    anything the bridge computed -- carries the locked contract."""
+
+    def test_accord_script_calls_are_recorded_as_skill_calls(self):
+        import json as _json
+
+        calls = _record_calls(self)
+        result, _bus = run_accord(accord_models())
+        self.assertEqual(result["status"], "locked", result.get("error"))
+
+        self.assertTrue(calls, "run_skill_script was never called")
+        self.assertTrue(all(c["skill"] == "l9-accord-initiator" for c in calls))
+        self.assertTrue(all(c["script"] == "accord_initiator.py" for c in calls))
+        self.assertEqual(calls[0]["args"][0], "init")                     # the first call is the init phase
+        # One recorded call per phase merge, named by the script's own phase subcommand, so SCOPE's
+        # AccordPhaseCoverage sees every phase (it reads `args[0]`); `handle` merges them invisibly.
+        commands = [c["args"][0] for c in calls]
+        self.assertEqual(set(commands), {"init", "roster", "frame", "glossary", "verify"}, commands)
+        self.assertNotIn("handle", commands)
+        self.assertEqual(commands.count("roster"), 1, commands)
+        self.assertEqual(commands.count("frame"), 2, commands)                 # MAX_FRAME_ROUNDS rounds
+        self.assertEqual(commands[-1], "verify", commands)                     # the lock is the last merge
+
+        locked = [c for c in calls if c["args"][0] == "verify"
+                  and (_json.loads(c["stdout"]).get("data") or {}).get("locked_intent_contract", {}).get("status")
+                  == "INTENT-LOCKED"]
+        self.assertTrue(locked, "expected the verify call's recorded stdout to carry the locked contract")
+        self.assertEqual(_json.loads(locked[0]["stdout"])["data"]["locked_intent_contract"],
+                         result["contract"])            # the recorded stdout, unmodified, is the real contract
+
+    def test_a_hung_script_call_fails_the_run_cleanly(self):
+        """`run_skill_script` lets `subprocess.TimeoutExpired` propagate (its own docstring); `_cli` must catch
+        it like every other script failure, not let it escape `AccordRunner.run`."""
+        real = accord_runner.run_skill_script
+
+        def hangs(skill, script_path, args, **kw):
+            raise subprocess.TimeoutExpired(cmd=[script_path, *args], timeout=120)
+
+        accord_runner.run_skill_script = hangs
+        self.addCleanup(lambda: setattr(accord_runner, "run_skill_script", real))
+
+        result, _bus = run_accord(accord_models())
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("timed out", result["error"])
+        self.assertIsNone(result["contract"])
+
+    def test_cli_turns_a_timeout_into_an_accord_cli_error(self):
+        """The same catch, exercised directly against `_cli` rather than through a full run."""
+        runner = AccordRunner(MemBus(), NAMES, state_path=os.path.join(tempfile.mkdtemp(), "accord.json"))
+        real = accord_runner.run_skill_script
+
+        def hangs(skill, script_path, args, **kw):
+            raise subprocess.TimeoutExpired(cmd=[script_path, *args], timeout=120)
+
+        accord_runner.run_skill_script = hangs
+        self.addCleanup(lambda: setattr(accord_runner, "run_skill_script", real))
+
+        with self.assertRaises(accord_runner.AccordCliError) as ctx:
+            runner._cli("init", "--specialists", "a", "--key-terms", "t", "--task", "x")
+        self.assertIn("init timed out after 120", str(ctx.exception))
 
 
 # --------------------------------------------------------------------------- the fixes to the vendored script

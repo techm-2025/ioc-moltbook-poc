@@ -217,11 +217,39 @@ class ConcordNodeTests(unittest.TestCase):
 
 
 class AccordPromptTests(unittest.TestCase):
+    def test_only_the_matching_handler_is_given(self):
+        """Each request gets the skill's shared sections and its own handler only. The EXECUTION_REQUEST handler,
+        which this deployment never sends, documents the `LOCKED_INTENT_CONTRACT:` marker; pasted into every
+        prompt it made SCOPE's AccordRelayedValid read the documentation as a malformed relayed contract."""
+        import accord
+        os.environ.setdefault("ACCORD_VENDOR_DIR", os.path.join(V3, "vendor", "accord"))
+        phases = ("CONVENE_REQUEST", "FRAME_REQUEST", "GROUND_REQUEST", "CLARIFY_REQUEST", "VERIFY_REQUEST")
+        for phase in phases:
+            prompt = accord.build_prompt("a", f"<accord-delivery state=\"s\" check=\"c\"></accord-delivery>\n\n{phase}\nTASK: x")
+            self.assertIn(f"## Handler: {phase}", prompt, phase)
+            for other in phases + ("EXECUTION_REQUEST",):
+                if other != phase:
+                    self.assertNotIn(f"## Handler: {other}", prompt, (phase, other))
+            self.assertNotIn("LOCKED_INTENT_CONTRACT", prompt, phase)
+            self.assertIn("## MANDATORY OVERRIDE", prompt, phase)
+            self.assertIn("## Rules", prompt, phase)
+
     def test_frame_guidance_only_on_frame_requests(self):
         import accord
         os.environ.setdefault("ACCORD_VENDOR_DIR", os.path.join(V3, "vendor", "accord"))
         self.assertIn("Frame guidance", accord.build_prompt("a", "FRAME_REQUEST\nTASK: x"))
         self.assertNotIn("Frame guidance", accord.build_prompt("a", "VERIFY_REQUEST\nTASK: x"))
+
+    def test_ground_guidance_only_on_ground_requests_and_rejects_not_applicable(self):
+        """Task 6: the not-applicable fix moved here (the merge no longer filters it out of the recorded
+        script call), so the model has to be told not to answer that way in the first place."""
+        import accord
+        os.environ.setdefault("ACCORD_VENDOR_DIR", os.path.join(V3, "vendor", "accord"))
+        prompt = accord.build_prompt("a", "GROUND_REQUEST\nTASK: x")
+        self.assertIn("Ground guidance", prompt)
+        self.assertIn("not applicable", prompt)              # the guidance names the exact phrase to avoid
+        self.assertNotIn("Ground guidance", accord.build_prompt("a", "VERIFY_REQUEST\nTASK: x"))
+        self.assertNotIn("Ground guidance", accord.build_prompt("a", "CLARIFY_REQUEST\nTASK: x"))
 
 
 if __name__ == "__main__":
