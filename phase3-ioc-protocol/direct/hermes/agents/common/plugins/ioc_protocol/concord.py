@@ -1,22 +1,18 @@
-"""One CONCORD participant, driven by the upstream concord-receiver 0.2.0 script instead of `ioc_concord.Agent`
-0.3.0: every CONCORD message on the bus is handed to `concord_receiver.py --me <me> handle`, and the script's own
-decision engine (bundled inline in the script, unmodified) says what is due. The model only ever writes the JSON
-judgement the script's `ASK` prompt asks for; this module runs the script, feeds that JSON to `answer`, and
-broadcasts whatever the script prints under `SEND`, exactly as printed.
+"""One CONCORD participant, driven by the upstream concord-receiver 0.2.0 script: every CONCORD message on the bus is
+handed to `concord_receiver.py --me <me> handle`, and the script's own decision engine (bundled inline in the script,
+unmodified) says what is due. The model only ever writes the JSON judgement the script's `ASK` prompt asks for; this
+module runs the script, feeds that JSON to `answer`, and broadcasts whatever the script prints under `SEND`, exactly
+as printed.
 
-    node = ReceiverNode("careermax", broadcast=post_to_bus, ask=ask_hermes,
-                         script_path=default_script_path(), state_dir="/opt/data/concord")
-    await node.on_message(text, sender)   # every message that arrives on the bus (own messages are skipped by the caller)
-    await node.run_forever()              # kept running so the adapter's task group has something to await; cancel to stop
+    node = ConcordParticipant("careermax", broadcast=post_to_bus, ask=ask_hermes,
+                              script_path=default_script_path(), state_dir="/opt/data/concord")
+    await node.on_message(text, sender)   # every message on the bus (own messages are skipped by the caller)
 
 `ask(prompt, run_id)` returns the model's reply text for one task. `broadcast(text)` sends one message to every
-other agent. Both are async callables, same as `node.ConcordNode`'s.
+other agent. Both are async callables. ACCORD requests never come here: the adapter routes them to accord.py.
 
-The ACCORD path is untouched: `accord.parse_request` is tried first, exactly as `ConcordNode.on_message` did, and
-a matching request is answered the same way (`accord.build_prompt` / `accord.wrap_reply`). Only when a message is
-not an ACCORD request addressed to this agent is it even considered for CONCORD, and only when it carries at
-least one `<concord-...>...</concord-...>` element -- an ACCORD envelope addressed elsewhere, a SCOPE session
-marker, or plain chat never does -- is it handed to the script at all. That check matters, not just saves a
+Only a message that carries at least one `<concord-...>...</concord-...>` element -- an ACCORD envelope, a SCOPE
+session marker, or plain chat never does -- is handed to the script at all. That check matters, not just saves a
 subprocess call: once a real CONCORD task has been asked and refused `MAX_ANSWER_ATTEMPTS` times, it stays due
 in the script's own state (nothing was ever recorded for it), and `handle` on a message that carries no CONCORD
 document at all falls back to printing that *same* pending task again (see `concord_receiver.py`'s `cmd_observe`,
@@ -41,13 +37,11 @@ from typing import Awaitable, Callable, List, Optional, Tuple
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
 try:
-    from . import accord  # when loaded as a package (Hermes)
-    from .node import ANSWER_FORMATS, extract_json
+    from .replies import extract_json  # when loaded as a package (Hermes)
 except ImportError:  # pragma: no cover - flat import in tests
-    import accord  # type: ignore
-    from node import ANSWER_FORMATS, extract_json  # type: ignore
+    from replies import extract_json  # type: ignore
 
-logger = logging.getLogger("concord_room.receiver02")
+logger = logging.getLogger("ioc_protocol.concord")
 
 Broadcast = Callable[[str], Awaitable[None]]
 Ask = Callable[[str, str], Awaitable[str]]
@@ -64,11 +58,25 @@ RULE_TEXT = (
     "nothing else: no greeting, no explanation outside the JSON, never protocol XML, never a tool call."
 )
 
-# The repair guard from `node.py`'s own `ANSWER_FORMATS["repair"]` (the 0.1-based protocol), minus its trailing
-# "ANSWER FORMAT: ..." line: the JSON shape comes from the script's own task text (see `_as_json_task`), but not
-# this guard against re-proposing the same rejected decision with new wording. Sliced out at import time, not
-# copied, so the two never drift apart.
-REPAIR_RULE = ANSWER_FORMATS["repair"].partition("\n\nANSWER FORMAT:")[0].strip()
+# Added to every repair task. The script's task text gives the JSON shape (see `_as_json_task`) and lets an agent
+# fall back to its own earlier proposal. In practice a model then re-sent the same option on every round, after the
+# others had already rated it below the bar, and the run spent its whole budget on one candidate. Adding loans,
+# conditions or safeguards to that option did not help either: the others rate the decision, so the same decision
+# got the same numbers every round. This rule makes the fallback a last resort and tells the agent to change the
+# decision, not its details.
+REPAIR_RULE = (
+    'BEFORE YOU FALL BACK: the others rate the DECISION a candidate recommends (which option is chosen), not its details. A '
+    'candidate that chooses the same option as one already rated below the bar by another agent (your own earlier proposal '
+    'included) is the SAME decision, even with added loans, funding plans, conditions, safeguards, fallbacks or new wording, '
+    'and it will get the same ratings again. So:\n'
+    '1. Start from the option the other agents rated highest (their ratings of the incumbent and of every candidate).\n'
+    '2. Keep that option and add what serves YOUR criteria: a condition, a step or a safeguard within that option.\n'
+    '3. Propose that if you would rate it at or above the bar. Rate it honestly from your criteria: with your additions it may '
+    'meet them well enough, even if it is not the option you would pick first.\n'
+    'Choose an option the others rated below the bar only if you can name a NEW fact, not yet in the run, that changes the very '
+    'property they objected to; then state that fact and that property at the start of your rationale. In every case, say in '
+    "your rationale which version of the others' preferred option you considered and, if you rejected it, why it fails your "
+    'criteria.')
 
 # The script tells an agent to answer by running it with flags ("Answer by running: python3 <this script> ... answer
 # --reject N --ideal N", and the same command in its refusals). Here the model never runs anything: it replies with
@@ -137,7 +145,8 @@ _CONCORD_DOC_RE = re.compile(r"<(concord-[a-z-]+)\b[^>]*>.*?</\1\s*>", re.DOTALL
 _NO_CONCORD_DOC_NOTE = "no CONCORD message was found"
 
 
-def _looks_like_concord(text: str) -> bool:
+def looks_like_concord(text: str) -> bool:
+    """True if `text` carries at least one complete `<concord-...>` element (see the module docstring)."""
     return bool(_CONCORD_DOC_RE.search(text))
 
 
@@ -172,7 +181,7 @@ def _extract_state_id(payload: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
-class ReceiverNode:
+class ConcordParticipant:
     def __init__(self, me: str, broadcast: Broadcast, ask: Ask, script_path: str, state_dir: str,
                  max_answer_attempts: int = MAX_ANSWER_ATTEMPTS, script_timeout: float = DEFAULT_SCRIPT_TIMEOUT) -> None:
         os.makedirs(state_dir, exist_ok=True)
@@ -183,18 +192,11 @@ class ReceiverNode:
         self._ask = ask
         self._max_answer_attempts = max_answer_attempts
         self._script_timeout = script_timeout
-        self._bg: set = set()   # background ACCORD answers
 
     # ------------------------------------------------------------------ input
 
     async def on_message(self, text: str, sender: str) -> None:
-        req = accord.parse_request(text, self.me)
-        if req is not None:                    # an ACCORD phase request addressed to this agent: unchanged path
-            task = asyncio.create_task(self._answer_accord(*req))
-            self._bg.add(task)
-            task.add_done_callback(self._bg.discard)
-            return
-        if not _looks_like_concord(text):
+        if not looks_like_concord(text):
             # Not even considered: an ACCORD envelope addressed to someone else, a SCOPE session marker, plain
             # chat. Must not reach `handle` at all -- on a message with no CONCORD document it falls back to
             # re-printing whatever is still due from a *previous* real task (see the module docstring), which
@@ -229,28 +231,7 @@ class ReceiverNode:
             logger.error("%s: concord-receiver: unexpected output (exit %s): %r", self.me, proc.returncode,
                          proc.stdout or proc.stderr)
 
-    # ------------------------------------------------------------------ ACCORD (unchanged)
-
-    async def _answer_accord(self, req_id: str, request: str) -> None:
-        """Answer one ACCORD phase request: the model writes the JSON, code adds the delivery line and the envelope.
-        Identical to `ConcordNode._answer_accord`: the ACCORD path is kept unchanged, only CONCORD switches to the
-        0.2 script."""
-        state = re.search(r'state="([^"]+)"', request)
-        chat = "accord-" + (state.group(1) if state else req_id)
-        prompt = accord.build_prompt(self.me, request)
-        for attempt in range(1, self._max_answer_attempts + 1):
-            data = extract_json(await self._ask(prompt, chat))
-            if data is not None:
-                await self._broadcast(accord.wrap_reply(
-                    self.me, req_id, accord.build_reply(request, json.dumps(data, ensure_ascii=False))))
-                return
-            logger.warning("%s: ACCORD %s: no JSON object in the reply (attempt %d/%d)", self.me, req_id, attempt,
-                           self._max_answer_attempts)
-            prompt = ("refused: your reply had no JSON object. Nothing was sent.\nNEXT: reply with ONE JSON object in the "
-                      "shape the handler for this request specifies, and nothing else.\n\n" + accord.build_prompt(self.me, request))
-        logger.error("%s: ACCORD %s: gave up; the initiator's timeout will decide", self.me, req_id)
-
-    # ------------------------------------------------------------------ CONCORD (0.2 script)
+    # ------------------------------------------------------------------ answering
 
     async def _resolve_ask(self, ask_payload: str) -> None:
         """Ask the model, feed its JSON to `answer`, and broadcast the `SEND` it prints. A refused answer comes
@@ -310,11 +291,3 @@ class ReceiverNode:
             None,
             lambda: subprocess.run(cmd, input=stdin, capture_output=True, text=True, env=env,
                                    timeout=self._script_timeout))
-
-    # ------------------------------------------------------------------ loop
-
-    async def run_forever(self) -> None:
-        """Kept running for the adapter's task group to await (same call site as `ConcordNode.run_forever`); the
-        0.2 script is purely reactive to messages it is handed -- there is nothing of its own to poll or tick --
-        so this never returns on its own. Cancel the task to stop it."""
-        await asyncio.Event().wait()

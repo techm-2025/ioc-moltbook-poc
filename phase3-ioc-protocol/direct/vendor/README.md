@@ -1,18 +1,13 @@
-# vendor/ioc_concord
+# vendor/
 
-Unmodified copy of `packages/ioc-concord/src/ioc_concord/` (CONCORD wire version 0.3.0, Apache-2.0,
-Copyright 2026 Cisco Systems, Inc. and its affiliates) from
-https://github.com/ioc-project/cognition-protocols at commit `45dd6cff9fa4188c5aa8de40bfdcf963bd1643cd`.
+Pinned upstream copies from https://github.com/ioc-project/cognition-protocols (Apache-2.0, Copyright 2026 Cisco Systems,
+Inc. and its affiliates; `LICENSE.txt` here is the upstream license). The CONCORD 0.3.0 library that used to sit in
+`vendor/ioc_concord` is gone: both the initiator (`bridge/concord_script_runner.py`) and the agents' `ioc_protocol` plugin
+(`hermes/.../ioc_protocol/concord.py`) run the 0.2 scripts in `concord-0.2/`, and the old code that still imported 0.3
+(`bridge/concord_runner.py`, the plugin's `node.py` and their tests) was deleted with it.
 
-Stdlib only, Python >= 3.11. No longer used to run CONCORD: both the initiator (`bridge/`) and the Hermes
-`concord_room` plugin's four participants now drive the real upstream `vendor/concord-0.2/` scripts as
-subprocesses instead (`bridge/concord_script_runner.py`, `hermes/.../concord_room/receiver02.py`). This 0.3
-library is still imported by the dropped code each side kept alongside the switch -- `bridge/concord_runner.py`
-and `hermes/.../concord_room/node.py` (the latter still loaded by the platform's own dependency check at
-startup) -- removing which is a separate follow-up. `LICENSE.txt` is the upstream Apache-2.0 license.
-
-To upgrade: replace the folder from a newer commit, update the commit above, run the tests
-(`bridge/tests/`, `hermes/tests/`).
+To upgrade a folder: replace it from a newer commit, update the commit named below, run the tests (`bridge/tests/`,
+`hermes/tests/`).
 
 # vendor/accord
 
@@ -32,14 +27,14 @@ Unmodified copies of two whole upstream skill folders, same commit (`45dd6cf`, A
 - `concord-receiver/` = `protocols/concord/skills/concord-receiver/` (with `references/details.md` and `scripts/concord_receiver.py`)
 
 `hermes/agent-seed.sh` copies them to `/opt/data/protocol-skills` in each agent (plain 644 files, nothing executable) and the config lists
-that folder in `skills.external_dirs`. They are **off on the `concord-room` platform** (`skills.platform_disabled`): there the
-concord_room plugin drives both protocols and puts the task in each prompt, so the skills would only be a second, conflicting set of
+that folder in `skills.external_dirs`. They are **off on the `ioc-protocol` platform** (`skills.platform_disabled`): there the
+ioc_protocol plugin drives both protocols and puts the task in each prompt, so the skills would only be a second, conflicting set of
 instructions. Elsewhere (Hermes CLI, dashboard) they are on, so an agent can explain the protocols. Upgrade by replacing the folders.
 
 # vendor/concord-0.2
 
-Unmodified copies of three whole upstream items, used in place of `vendor/ioc_concord` (0.3.0) wherever CONCORD 0.2 itself runs
-(the bridge's CONCORD initiator, the Hermes `concord_room` plugin's receiver):
+Unmodified copies of three whole upstream items, used wherever CONCORD runs (the bridge's CONCORD initiator, the Hermes
+`ioc_protocol` plugin's receiver):
 
 - `concord-initiator/` = `protocols/concord/skills/concord-initiator/` (concord-initiator, Apache-2.0, Copyright 2026 Cisco
   Systems, Inc. and its affiliates), from https://github.com/ioc-project/cognition-protocols at commit `22d36f8`. Script:
@@ -62,7 +57,7 @@ script paths, not the library.
 
 - Bridge image: `/app/_vendor/concord-0.2/{concord-initiator,concord-receiver}/...` (`bridge/Dockerfile`,
   `COPY --from=vendor concord-0.2 /app/_vendor/concord-0.2`, the `vendor` named build context).
-- Each agent's `concord_room` plugin: `$HERMES_HOME/plugins/concord_room/_vendor/concord-0.2/...`
+- Each agent's `ioc_protocol` plugin: `$HERMES_HOME/plugins/ioc_protocol/_vendor/concord-0.2/...`
   (`hermes/agent-seed.sh`, copied from `$VENDOR/concord-0.2` i.e. `./vendor/concord-0.2` mounted at `/opt/vendor`).
 - `bridge/skill_calls.concord02_path("initiator" | "receiver")` finds the right script in either layout: it looks under
   `_vendor/concord-0.2/...` first (both of the above), then `../vendor/concord-0.2/...` (running from this repo's

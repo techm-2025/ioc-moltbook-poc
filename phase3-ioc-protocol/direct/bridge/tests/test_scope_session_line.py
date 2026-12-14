@@ -21,7 +21,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import accord_runner  # noqa: E402
 import bridge_service as bs  # noqa: E402
-import concord_runner  # noqa: E402
+import concord_script_runner  # noqa: E402
 import observability  # noqa: E402
 
 POSTS = []
@@ -50,6 +50,7 @@ def make_bridge():
                  ("ACCORD_ENABLED", "")):
         os.environ[k] = v
     bridge = bs.MoltbookConcordBridge(bs.make_config_from_env())
+    bridge.frame_ask = None                    # no LLM: the topic frame falls back to the fixed values
     seen_at_start = []
 
     def run(topic, context, x_reject, x_ideal, params=None, on_started=None):
@@ -108,7 +109,7 @@ class RunnersAnnounceFirst(unittest.TestCase):
         self.assertEqual(runner.bus.events, ["announce", "cursor"])
 
     def test_concord_runner(self):
-        r = concord_runner.ConcordRunner(FakeBus(), AGENTS, state_path=os.path.join(tempfile.mkdtemp(), "c.json"))
+        r = concord_script_runner.ConcordScriptRunner(FakeBus(), AGENTS, state_path=os.path.join(tempfile.mkdtemp(), "c.json"))
         self.check(r, lambda: r.run(TOPIC, "context", "reject", "ideal"))
 
     def test_accord_runner(self):

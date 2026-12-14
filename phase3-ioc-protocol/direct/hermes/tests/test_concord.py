@@ -1,10 +1,10 @@
-"""`ReceiverNode`: a CONCORD participant driven by the real, vendored concord-receiver 0.2.0 script, with a fake
+"""`ConcordParticipant`: a CONCORD participant driven by the real, vendored concord-receiver 0.2.0 script, with a fake
 `ask` (the model) and a fake `broadcast` (the bus). Both sides of the CONCORD wire are the actual vendored script
 (not mocked); only the model is scripted.
 
 No Hermes, no network. Run from phase3-ioc-protocol/direct/hermes/:
 
-    python3 -m unittest tests.test_receiver02 -v
+    python3 -m unittest tests.test_concord -v
 """
 from __future__ import annotations
 
@@ -19,10 +19,9 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 V3 = os.path.abspath(os.path.join(HERE, "..", ".."))
-sys.path.insert(0, os.path.join(V3, "vendor"))  # ioc_concord 0.1.0, imported by node.py (ANSWER_FORMATS, extract_json)
-sys.path.insert(0, os.path.join(V3, "hermes", "agents", "common", "plugins", "concord_room"))
+sys.path.insert(0, os.path.join(V3, "hermes", "agents", "common", "plugins", "ioc_protocol"))
 
-from receiver02 import ReceiverNode  # noqa: E402
+from concord import ConcordParticipant  # noqa: E402
 
 SCRIPT_PATH = os.path.join(V3, "vendor", "concord-0.2", "concord-receiver", "scripts", "concord_receiver.py")
 FIXTURES = Path(V3) / "bridge" / "tests" / "fixtures" / "concord02"
@@ -65,14 +64,14 @@ class FakeBroadcast:
         self.texts.append(text)
 
 
-class ReceiverNodeTests(unittest.IsolatedAsyncioTestCase):
+class ConcordParticipantTests(unittest.IsolatedAsyncioTestCase):
     def _state_dir(self) -> str:
-        tmp = tempfile.mkdtemp(prefix="receiver02-test-")
+        tmp = tempfile.mkdtemp(prefix="concord-test-")
         self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
         return tmp
 
-    def _node(self, me: str, ask, broadcast) -> ReceiverNode:
-        return ReceiverNode(me, broadcast=broadcast, ask=ask, script_path=SCRIPT_PATH, state_dir=self._state_dir())
+    def _node(self, me: str, ask, broadcast) -> ConcordParticipant:
+        return ConcordParticipant(me, broadcast=broadcast, ask=ask, script_path=SCRIPT_PATH, state_dir=self._state_dir())
 
     async def test_anchor_request_answered(self):
         ask = FakeAsk(['{"anchor": {"raw_reject": 10, "raw_ideal": 95}}'])

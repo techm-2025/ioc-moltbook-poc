@@ -8,16 +8,16 @@
 #
 #   hermes/agents/<name>/SOUL.md              -> $HERMES_HOME/SOUL.md                       (overwritten)
 #   hermes/agents/common/config.template.yaml -> $HERMES_HOME/config.yaml                   (rendered, overwritten)
-#   hermes/agents/common/plugins/concord_room -> $HERMES_HOME/plugins/concord_room          (replaced)
+#   hermes/agents/common/plugins/ioc_protocol -> $HERMES_HOME/plugins/ioc_protocol          (replaced)
 #   hermes/agents/common/plugins/scope_observe -> $HERMES_HOME/plugins/scope_observe        (replaced; SCOPE tracing)
-#   vendor/ioc_concord (mounted at /opt/vendor) -> $HERMES_HOME/plugins/concord_room/_vendor/ioc_concord
-#   vendor/accord (ACCORD receiver handlers)    -> $HERMES_HOME/plugins/concord_room/_vendor/accord
-#   vendor/concord-0.2 (CONCORD 0.2 initiator/receiver skills + ioc-concord 0.1.0)
-#                                                -> $HERMES_HOME/plugins/concord_room/_vendor/concord-0.2
+#   vendor/accord (ACCORD receiver handlers, mounted at /opt/vendor)
+#                                                -> $HERMES_HOME/plugins/ioc_protocol/_vendor/accord
+#   vendor/concord-0.2 (CONCORD 0.2 initiator/receiver skills)
+#                                                -> $HERMES_HOME/plugins/ioc_protocol/_vendor/concord-0.2
 #   vendor/skills/accord-receiver (upstream, unchanged) and vendor/concord-0.2/concord-receiver (the 0.2 skill
-#   matching the receiver the concord_room plugin actually runs, not vendor/skills' stale 0.3-era copy)
+#   matching the receiver the ioc_protocol plugin actually runs, not vendor/skills' stale 0.3-era copy)
 #                                                -> $HERMES_HOME/protocol-skills              (replaced; read-only docs,
-#       listed in config.yaml skills.external_dirs, disabled on the concord-room platform: the plugin drives the protocol)
+#       listed in config.yaml skills.external_dirs, disabled on the ioc-protocol platform: the plugin drives the protocol)
 #
 # If SOUL.md changed since the last boot, state.db is archived to backups/ first: Hermes
 # stores each conversation's system prompt, so old conversations would keep the old persona.
@@ -32,7 +32,9 @@ log() { echo "[agent-seed] $*"; }
 
 if [ -z "$NAME" ]; then log "CONCORD_AGENT_NAME unset; skipping"; exit 0; fi
 if [ ! -d "$DEF" ]; then log "$DEF not mounted; skipping"; exit 0; fi
-if [ ! -d "$VENDOR/ioc_concord" ]; then log "$VENDOR/ioc_concord not mounted; refusing to start without the CONCORD library" >&2; exit 1; fi
+for lib in accord concord-0.2; do
+    if [ ! -d "$VENDOR/$lib" ]; then log "$VENDOR/$lib not mounted; refusing to start without the protocol files" >&2; exit 1; fi
+done
 SOUL_SRC="$DEF/$NAME/SOUL.md"
 if [ ! -f "$SOUL_SRC" ]; then log "missing $SOUL_SRC; refusing to start with a stock persona" >&2; exit 1; fi
 
@@ -68,14 +70,14 @@ render() {  # render <template> <dest>: fill __AGENT__ and ${VAR} for each RENDE
 }
 render "$DEF/common/config.template.yaml" "$HERMES_HOME/config.yaml"
 
-# 3. concord_room plugin, with the vendored protocol library inside it.
+# 3. ioc_protocol plugin, with the vendored protocol files inside it. concord_room is the plugin's old name:
+#    removed so a volume seeded before the rename does not keep a second, stale copy.
 mkdir -p "$HERMES_HOME/plugins" "$HERMES_HOME/concord"
-rm -rf "$HERMES_HOME/plugins/concord_room"
-cp -R "$DEF/common/plugins/concord_room" "$HERMES_HOME/plugins/concord_room"
-mkdir -p "$HERMES_HOME/plugins/concord_room/_vendor"
-cp -R "$VENDOR/ioc_concord" "$HERMES_HOME/plugins/concord_room/_vendor/ioc_concord"
-[ -d "$VENDOR/accord" ] && cp -R "$VENDOR/accord" "$HERMES_HOME/plugins/concord_room/_vendor/accord"
-[ -d "$VENDOR/concord-0.2" ] && cp -R "$VENDOR/concord-0.2" "$HERMES_HOME/plugins/concord_room/_vendor/concord-0.2"
+rm -rf "$HERMES_HOME/plugins/concord_room" "$HERMES_HOME/plugins/ioc_protocol"
+cp -R "$DEF/common/plugins/ioc_protocol" "$HERMES_HOME/plugins/ioc_protocol"
+mkdir -p "$HERMES_HOME/plugins/ioc_protocol/_vendor"
+cp -R "$VENDOR/accord" "$HERMES_HOME/plugins/ioc_protocol/_vendor/accord"
+cp -R "$VENDOR/concord-0.2" "$HERMES_HOME/plugins/ioc_protocol/_vendor/concord-0.2"
 
 # SCOPE tracing plugin (does nothing unless OTLP_HTTP_ENDPOINT is set).
 rm -rf "$HERMES_HOME/plugins/scope_observe"
@@ -84,7 +86,7 @@ if [ -d "$DEF/common/plugins/scope_observe" ]; then
 fi
 
 # 4. ACCORD / CONCORD receiver skills: ACCORD's doc is the upstream one, unchanged; CONCORD's is the 0.2
-#    concord-receiver skill (matching the 0.2 receiver the concord_room plugin actually runs), not
+#    concord-receiver skill (matching the 0.2 receiver the ioc_protocol plugin actually runs), not
 #    vendor/skills' stale 0.3-era copy. Plain files: nothing in them is made executable.
 rm -rf "$HERMES_HOME/protocol-skills"
 mkdir -p "$HERMES_HOME/protocol-skills"
@@ -95,7 +97,7 @@ chown -R hermes:hermes "$HERMES_HOME/SOUL.md" "$HERMES_HOME/config.yaml" "$HERME
     "$HERMES_HOME/concord" "$HERMES_HOME/protocol-skills" "$HERMES_HOME/.agent-seed.soul.sha256" 2>/dev/null || true
 # Files copied from a Windows bind mount arrive with +x; make them plain files again.
 chmod 644 "$HERMES_HOME/SOUL.md" "$HERMES_HOME/config.yaml"
-find "$HERMES_HOME/plugins/concord_room" "$HERMES_HOME/protocol-skills" -type f -exec chmod 644 {} + 2>/dev/null || true
+find "$HERMES_HOME/plugins/ioc_protocol" "$HERMES_HOME/protocol-skills" -type f -exec chmod 644 {} + 2>/dev/null || true
 [ -d "$HERMES_HOME/backups" ] && chown -R hermes:hermes "$HERMES_HOME/backups" 2>/dev/null || true
 
 log "applied definition for '$NAME' (SOUL sha256 ${new_sum%"${new_sum#????????????}"})"

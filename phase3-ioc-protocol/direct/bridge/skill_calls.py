@@ -1,6 +1,6 @@
 """`run_skill_script`: run an upstream cognition-protocols skill script as a subprocess and record the run
 as one `run_skill_script` tool span, so SCOPE lists the skill (ACCORD's or CONCORD's initiator) as enabled
-and activated for the post. Every later task (the ACCORD and CONCORD runners, the `concord_room` plugin)
+and activated for the post. Every later task (the ACCORD and CONCORD runners, the `ioc_protocol` plugin)
 calls this instead of invoking the vendored scripts directly.
 
 Recording goes through `observability.call_tool(name, fn, **inputs)`: it records `inputs` as the tool
@@ -143,7 +143,7 @@ def concord02_path(kind: str) -> str:
     `vendor/README.md`).
 
     Searches, relative to this file's own directory: `_vendor/concord-0.2/...` first (the layout the
-    bridge Docker image and each agent's `concord_room` plugin are seeded with), then
+    bridge Docker image and each agent's `ioc_protocol` plugin are seeded with), then
     `../vendor/concord-0.2/...` (running from a source checkout, i.e. this file in `bridge/` with
     `vendor/` as its sibling). Raises `FileNotFoundError` if neither has it.
     """

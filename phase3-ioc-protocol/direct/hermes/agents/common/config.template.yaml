@@ -23,7 +23,8 @@ toolsets:
 
 agent:
   system_prompt: >-
-    You are __AGENT__, one participant of a group that must choose a single outcome (CONCORD). Apply your SOUL.md role
+    You are __AGENT__, one participant of a group that first agrees on what is being asked (ACCORD) and then chooses a
+    single outcome (CONCORD). Apply your SOUL.md role
     strictly: rate options only against your own criteria. Each task you receive asks for ONE JSON object in the answer
     format it shows. Reply with that JSON object and nothing else: no greeting, no explanation outside the JSON, never
     protocol XML, never a tool call.
@@ -75,28 +76,28 @@ telemetry:
     offer_version: 2
 
 # ACCORD / CONCORD receiver skills (upstream, copied from vendor/skills by agent-seed.sh). They are listed so the agent
-# can explain the protocols when asked (CLI, dashboard), but are off on the concord-room platform: there the concord_room
+# can explain the protocols when asked (CLI, dashboard), but are off on the ioc-protocol platform: there the ioc_protocol
 # plugin drives both protocols and states the task in each prompt, so a skill must not add a second set of instructions.
 skills:
   external_dirs:
     - /opt/data/protocol-skills
   platform_disabled:
-    concord-room:
+    ioc-protocol:
       - accord-receiver
       - concord-receiver
 
 plugins:
   enabled:
-    - concord_room
+    - ioc_protocol
     - scope_observe        # SCOPE spans of the agent's own LLM calls; off unless OTLP_HTTP_ENDPOINT is set
 
 platforms:
-  concord-room:
+  ioc-protocol:
     enabled: true
     extra:
-      bus_url: ${BUS_URL}                # the CONCORD bus on the compose network
-      agent: __AGENT__                   # this agent's CONCORD id
-      store_dir: /opt/data/concord       # node state: a restart resumes a run
+      bus_url: ${BUS_URL}                # the ACCORD / CONCORD bus on the compose network
+      agent: __AGENT__                   # this agent's id in both protocols
+      store_dir: /opt/data/concord       # the CONCORD receiver's state: a restart resumes a run
       ask_timeout: 240                   # seconds to wait for one model answer; keep below the run's `timeout`
 
 logging:

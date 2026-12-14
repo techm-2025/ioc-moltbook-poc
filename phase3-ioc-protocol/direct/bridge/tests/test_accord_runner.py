@@ -1,30 +1,33 @@
-"""accord_runner: the fixes it applies to the vendored merge script (no network: a fake embedder stands in), AccordRunner
-driving that script, and the full ACCORD -> CONCORD flow, against four participants with scripted models on an in-memory
-bus. Run from phase3-ioc-protocol/direct/bridge:  python3 tests/test_accord_runner.py
+"""accord_runner: the fixes it applies to the vendored merge script (no network: a fake embedder stands in), and
+AccordRunner driving that script against four participants on an in-memory bus. Each participant is the agents' own
+ACCORD code (`accord.answer` of the ioc_protocol plugin) with a scripted model in place of Hermes.
+Run from phase3-ioc-protocol/direct/bridge:  python3 tests/test_accord_runner.py
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 V3 = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(V3, "vendor"))
-sys.path.insert(0, os.path.join(V3, "hermes", "agents", "common", "plugins", "concord_room"))
-sys.path.insert(0, os.path.join(V3, "hermes", "tests"))
+sys.path.insert(0, os.path.join(V3, "hermes", "agents", "common", "plugins", "ioc_protocol"))
 os.environ["ACCORD_EMBEDDING"] = "off"
+os.environ.setdefault("ACCORD_VENDOR_DIR", os.path.join(V3, "vendor", "accord"))
 
 import accord_runner  # noqa: E402
 from accord_runner import AccordRunner, parse_reply, render_contract, wrap_request  # noqa: E402
-from concord_runner import ConcordRunner  # noqa: E402
-from test_concord_node import NAMES, AccordFakeModel  # noqa: E402
-from test_concord_runner import MemBus, Participants  # noqa: E402
+import accord as participant  # noqa: E402  (the plugin's ACCORD side: what each agent runs)
+
+NAMES = ["financeguard", "careermax", "studentlife", "riskanalyst"]
 
 KEY_TERMS = ["out-of-pocket cost", "scholarship renewal"]
 RK = ["Yearly cost of each option", "Scholarship renewal terms", "Internship outcomes", "Campus life"]
@@ -32,11 +35,99 @@ OC = ["The student can afford the option", "The student has job prospects", "Cam
 TASK = "Choose NYU (no aid) or ASU ($25k/yr scholarship)"
 
 
+class MemBus:
+    def __init__(self):
+        self.lock, self.msgs = threading.Lock(), []
+
+    def post(self, sender, text):
+        with self.lock:
+            self.msgs.append({"seq": len(self.msgs) + 1, "from": sender, "text": text, "ts": time.time()})
+            return len(self.msgs)
+
+    def fetch(self, after):
+        with self.lock:
+            out = [m for m in self.msgs if m["seq"] > after]
+        return out, (out[-1]["seq"] if out else after)
+
+    def last(self):
+        with self.lock:
+            return len(self.msgs)
+
+
+class AccordFakeModel:
+    """Answers ACCORD phase requests with canned, valid JSON (the lens decides what each agent holds)."""
+
+    LENS = {"financeguard": "cost", "careermax": "careers", "studentlife": "campus", "riskanalyst": "risk"}
+
+    def __init__(self, name, bad_first=0):
+        self.name, self.bad_first = name, bad_first
+        self.accord_prompts = []
+
+    @staticmethod
+    def _json_after(label, text):
+        m = re.search(label + r":\s*(\[\]|\[.*?\n\])", text, re.S)
+        return json.loads(m.group(1)) if m else []
+
+    async def __call__(self, prompt, run_id):
+        self.accord_prompts.append(prompt)
+        if self.bad_first > 0:
+            self.bad_first -= 1
+            return "I would be glad to help, but here is prose instead."
+        req = prompt.split("=== Request ===", 1)[1]
+        me, lens = self.name, self.LENS[self.name]
+        if "CONVENE_REQUEST" in req:
+            out = {"agent": me, "roles": [lens + " specialist"], "capabilities": ["assess " + lens], "access_scopes": [lens + " data"],
+                   "holdings_summary": "knows about " + lens}
+        elif "FRAME_REQUEST" in req:
+            out = {"agent": me, "atoms": [{"text": "Choose between NYU and Arizona State University", "type": "objective"},
+                                          {"text": f"Judge the options on {lens} only", "type": "constraint"}]}
+        elif "GROUND_REQUEST" in req:
+            terms = self._json_after("KEY_TERMS", req)
+            out = {"agent": me, "units": {t: "US dollars per year" for t in terms}}
+        elif "CLARIFY_REQUEST" in req:
+            out = {"agent": me, "term": "term", "extended_definition": "a fuller definition", "distinguishing_context": "used in " + lens}
+        else:  # VERIFY_REQUEST
+            required = self._json_after("REQUIRED_KNOWLEDGE", req)
+            clauses = self._json_after("OBJECTIVE_CLAUSES", req)
+            idx = list(self.LENS).index(me)
+            out = {"agent": me, "holds": required[idx:idx + 1],
+                   "checks": [{"criterion": f"{lens} evidence is stated for both options", "covers": clauses[idx:idx + 1]}]}
+        return json.dumps(out)
+
+
+class Participants(threading.Thread):
+    """The four agents: each reads the bus and answers the ACCORD requests addressed to it, as the plugin does."""
+
+    def __init__(self, bus, models):
+        super().__init__(daemon=True)
+        self.bus, self.models, self.stop = bus, models, threading.Event()
+
+    def run(self):
+        asyncio.run(self._main())
+
+    async def _main(self):
+        tasks, cursor = set(), 0
+        while not self.stop.is_set():
+            msgs, cursor = self.bus.fetch(cursor)
+            for m in msgs:
+                for n in NAMES:
+                    req = participant.parse_request(m["text"], n) if m["from"] != n else None
+                    if req is None:
+                        continue
+
+                    async def post(text, n=n):
+                        self.bus.post(n, text)
+                    task = asyncio.create_task(participant.answer(n, *req, ask=self.models[n], broadcast=post))
+                    tasks.add(task)
+                    task.add_done_callback(tasks.discard)
+            await asyncio.sleep(0.05)
+        for t in list(tasks):
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def accord_models(**kw):
-    ratings = {n: {"safeguards": 85, "ASU": 85, "NYU": 80} for n in NAMES}
-    seeds = {n: "ASU with scholarship" for n in NAMES}
-    return {n: AccordFakeModel(n, ratings[n], seeds[n], "unused", 85, **({"accord_bad_first": kw.get("bad_first", 0)} if n == "careermax" else {}))
-            for n in NAMES}
+    return {n: AccordFakeModel(n, bad_first=kw.get("bad_first", 0) if n == "careermax" else 0) for n in NAMES}
 
 
 def run_accord(models, **kw):
@@ -125,29 +216,14 @@ class AccordTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertIn("studentlife", result["error"])
 
-    def test_accord_then_concord_carries_the_contract_into_the_context(self):
-        models = accord_models()
-        bus = MemBus()
-        parts = Participants(bus, models)
-        parts.start()
-        try:
-            acc = AccordRunner(bus, NAMES, state_path=os.path.join(tempfile.mkdtemp(), "a.json"), poll_seconds=0.05,
-                               reply_timeout=20, overall_timeout=60)
-            res = acc.run(TASK, KEY_TERMS, RK, OC)
-            self.assertEqual(res["status"], "locked", res.get("error"))
-            context = TASK + "\n\nIntent agreed by the agents before negotiating (ACCORD):\n" + render_contract(res["contract"])
-            payload = ConcordRunner(bus, NAMES, poll_seconds=0.05, overall_timeout=60,
-                                    state_path=os.path.join(tempfile.mkdtemp(), "c.json")).run(
-                {"id": "t"}, context, "bad outcome", "good outcome",
-                params={"satisfaction_threshold": "0.6", "B": 3, "timeout": 10, "retries": 1})
-        finally:
-            parts.stop.set()
-            parts.join(timeout=3)
-        self.assertEqual(payload["status"], "session_complete")
-        init = next(m["text"] for m in bus.msgs if "<concord-init " in m["text"])
-        self.assertIn("Shared problem frame", init)
-        concord_prompt = next(p for p in models["careermax"].prompts if "How you decide together" in p)
-        self.assertIn("Choose between NYU and Arizona State University", concord_prompt)
+    def test_the_locked_contract_is_what_the_concord_context_gets(self):
+        """The bridge appends `render_contract(contract)` to the CONCORD context (bridge_service._negotiate)."""
+        result, _ = run_accord(accord_models())
+        self.assertEqual(result["status"], "locked", result.get("error"))
+        text = render_contract(result["contract"])
+        self.assertIn("Choose between NYU and Arizona State University", text)
+        for term in KEY_TERMS:
+            self.assertIn(term, text)
 
 
 def _record_calls(test_case):

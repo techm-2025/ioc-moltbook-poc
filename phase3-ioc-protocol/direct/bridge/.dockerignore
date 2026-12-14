@@ -1,13 +1,14 @@
 # Allow-list: only the bridge runtime enters the image.
 *
 !bridge_service.py
-!concord_runner.py
+!bus_client.py
 !accord_runner.py
 !summariser_module.py
 !observability.py
 !span_recorder.py
 !skill_calls.py
 !concord_script_runner.py
+!topic_frame.py
 !solver.py
 !run_bridge.py
 !requirements.txt

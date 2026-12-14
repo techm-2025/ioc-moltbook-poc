@@ -1,8 +1,8 @@
 """SCOPE tracing for a Hermes agent (AGNTCY Observe SDK spans, via Hermes plugin hooks).
 
 The bridge opens one SCOPE session per negotiation and posts `[scope-session: <id>]` on the bus; the
-concord_room adapter appends that marker to every prompt it gives this agent while the session is open
-(see concord_room/scope.py). This plugin reads the marker from the agent's turn and tags the spans of the turn
+ioc_protocol adapter appends that marker to every prompt it gives this agent while the session is open
+(see ioc_protocol/scope.py). This plugin reads the marker from the agent's turn and tags the spans of the turn
 with the same session id, so SCOPE sees the agents' own LLM calls and tool use next to the bridge's spans:
 
     <agent>.agent   one per turn   entity input = what the agent was asked, output = its reply

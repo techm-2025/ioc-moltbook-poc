@@ -5,6 +5,7 @@
 #   scripts/up.sh                       # = docker compose up -d --build --wait, then the report
 #   scripts/up.sh --no-watch            # everything but the bridge watcher (it posts PUBLICLY on Moltbook);
 #                                       # run topics by hand: docker compose run --rm --no-deps bridge process <id> --no-publish
+#   scripts/up.sh --restart-scope       # start/rebuild SCOPE even when it is already running
 #   scripts/up.sh --wait-timeout 600    # any other argument goes to `docker compose up`
 #
 # SCOPE: set SCOPE_DIR in .env to a checkout of github.com/ioc-project/scope (stock SCOPE) (the folder holding
@@ -13,7 +14,8 @@
 # metrics code at 45dd6cf, and a different SCOPE commit could pin a different one). A checkout on any other
 # commit is refused with a message below, and this script never fetches, pulls or checks it out itself -- fix
 # the checkout by hand, or set SCOPE_REF to the commit you deliberately want. SCOPE then starts first as its
-# own Compose project (scope-compose, with its own .env and volumes, so its stored sessions are kept), always
+# own Compose project (scope-compose, with its own .env and volumes, so its stored sessions are kept) -- unless it
+# is already running and answering, in which case it is left as it is (pass --restart-scope to start it anyway) --
 # built from source (at this pinned commit its released images don't cover every service any more -- its
 # compose file's failure-detection and ui-lite services have no published image under either name), with its
 # own FF_COGNITION_PROTOCOLS turned on (shows the Cognition Protocols tab, which lists this stack's ACCORD/CONCORD
@@ -38,16 +40,23 @@ setting() {
 }
 
 watch=1
+restart_scope=0
 args=()
 for a in "$@"; do
   case "$a" in
     --no-watch) watch=0 ;;
+    --restart-scope) restart_scope=1 ;;
     *) args+=("$a") ;;
   esac
 done
 
 # --------------------------------------------------------------------------- SCOPE (optional)
 scope_dir=$(setting SCOPE_DIR)
+if [ -z "$scope_dir" ] && [ $restart_scope -eq 1 ]; then
+  echo "--restart-scope: SCOPE is not enabled (SCOPE_DIR is empty in .env), so there is no SCOPE to restart."
+  echo "Starting only the ioc-protocol-direct stack."
+  echo
+fi
 if [ -n "$scope_dir" ]; then
   compose_dir="$scope_dir/deploy/docker-compose"
   if [ ! -f "$compose_dir/docker-compose.yml" ]; then
@@ -87,6 +96,31 @@ if [ -n "$scope_dir" ]; then
     exit 1
   fi
 
+  scope_port=$(cd "$compose_dir" && setting SCOPE_PORT); scope_port=${scope_port:-8080}
+  otlp_port=$(cd "$compose_dir" && setting OTLP_HTTP_PORT); otlp_port=${otlp_port:-4318}
+  scope_answers() {
+    curl -s -o /dev/null --max-time 3 "http://localhost:$otlp_port/" &&
+      [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://localhost:$scope_port/api/v1/ui/applications")" = 200 ]
+  }
+  # SCOPE already up: every service of its full profile running, except one-shot jobs that exited cleanly
+  # (clickhouse-setup), and its collector and API answering. Then it is left alone -- no rebuild, no restart.
+  scope_is_up() {
+    local svc state code missing=0
+    while read -r svc; do
+      read -r state code < <(cd "$compose_dir" &&
+        docker compose --profile full ps -a --format '{{.State}} {{.ExitCode}}' "$svc" 2>/dev/null | head -1)
+      case "$state" in
+        running) ;;
+        exited) [ "$code" = 0 ] || missing=1 ;;
+        *) missing=1 ;;
+      esac
+    done < <(cd "$compose_dir" && docker compose --profile full config --services 2>/dev/null)
+    [ $missing -eq 0 ] && scope_answers
+  }
+
+  if [ $restart_scope -eq 0 ] && scope_is_up; then
+    echo "SCOPE is already running; leaving it as it is (pass --restart-scope to start or rebuild it anyway)."
+  else
   branch=$(git -C "$scope_dir" branch --show-current 2>/dev/null || true)
   echo "Starting SCOPE from $compose_dir${branch:+ (branch $branch)}, built from source..."
   # This stack's bridge runs the real upstream ACCORD/CONCORD initiator scripts and records each run as an
@@ -135,16 +169,12 @@ EOF
   (cd "$compose_dir" && FF_COGNITION_PROTOCOLS=true FF_COGNITIVE_OBSERVABILITY=true \
      docker compose -f docker-compose.yml -f "$cache/scope-local-metrics.yml" --profile full up -d --build) ||
     { echo "SCOPE failed to start." >&2; exit 1; }
+  fi
 
-  scope_port=$(cd "$compose_dir" && setting SCOPE_PORT); scope_port=${scope_port:-8080}
-  otlp_port=$(cd "$compose_dir" && setting OTLP_HTTP_PORT); otlp_port=${otlp_port:-4318}
   echo "Waiting for SCOPE's collector (:$otlp_port) and API (:$scope_port)..."
   ready=0
   for _ in $(seq 1 90); do
-    if curl -s -o /dev/null --max-time 3 "http://localhost:$otlp_port/" &&
-       [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://localhost:$scope_port/api/v1/ui/applications")" = 200 ]; then
-      ready=1; break
-    fi
+    if scope_answers; then ready=1; break; fi
     sleep 4
   done
   if [ $ready -eq 0 ]; then
@@ -164,6 +194,11 @@ if [ $watch -eq 0 ]; then
   docker compose build bridge || exit 1          # built for manual runs, not started
   echo "Leaving the bridge watcher off (--no-watch)."
 fi
+# A fresh stack-health on every run: an old one keeps its "all passed" marker for a few seconds after the
+# agents are recreated, so `up --wait` would return while they are still booting. A new one starts with no
+# marker (and a 300 s grace period), so --wait returns only after a full pass against the containers as they
+# are now. It is a light container (a bash loop); the agents themselves are not touched by this.
+docker compose rm -sf stack-health >/dev/null 2>&1
 docker compose up -d --build --wait "${args[@]}" "${services[@]}"
 rc=$?
 
@@ -177,6 +212,18 @@ if [ -n "$report" ]; then
 else
   echo "No health report yet: stack-health did not start (a service it waits for failed)."
   echo "Check:  docker compose ps -a ; docker compose logs bus ; docker compose logs bridge"
+fi
+
+# SCOPE's links, when SCOPE was started (or found running) above. Its databases' ports are bound to 127.0.0.1.
+if [ -n "$scope_dir" ]; then
+  neo4j_port=$(cd "$compose_dir" && setting NEO4J_HTTP_PORT); neo4j_port=${neo4j_port:-7474}
+  rabbit_port=$(cd "$compose_dir" && setting RABBITMQ_MANAGEMENT_PORT); rabbit_port=${rabbit_port:-15672}
+  echo
+  echo "SCOPE"
+  printf '  %-34s %s\n' "SCOPE dashboard" "http://localhost:$scope_port   (open a session: Cognition Protocols tab)"
+  printf '  %-34s %s\n' "OTLP collector (traces in)" "http://localhost:$otlp_port/v1/traces   (an endpoint, not a web page)"
+  printf '  %-34s %s\n' "Neo4j browser (knowledge graph)" "http://localhost:$neo4j_port   (login: NEO4J_AUTH in SCOPE's .env)"
+  printf '  %-34s %s\n' "RabbitMQ management (queues)" "http://localhost:$rabbit_port  (login: SCOPE's .env)"
 fi
 
 if [ $rc -ne 0 ]; then

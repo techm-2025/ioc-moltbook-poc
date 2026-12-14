@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Health check for the whole stack: containers, the CONCORD bus, the 4 Hermes agents (gateway,
-# concord-room platform, dashboard login), the LLM proxy and the 5 Moltbook API keys. Ends with the list of
+# ioc-protocol platform, dashboard login), the LLM proxy and the 5 Moltbook API keys. Ends with the list of
 # UIs / dashboards / APIs you can open.
 #
 # On the host:
@@ -9,9 +9,11 @@
 #   scripts/healthcheck.sh --wait 300  # custom timeout in seconds
 #
 # Inside Docker (the `stack-health` service in docker-compose.yml runs this automatically):
-#   healthcheck.sh --watch             # re-check every HC_INTERVAL s (default 60), print the report
+#   healthcheck.sh --watch             # re-check every HC_INTERVAL s (default 10), print the report
 #                                      # whenever the result changes, and mark the container healthy
-#                                      # (/tmp/stack-healthy) while everything passes.
+#                                      # (/tmp/stack-healthy) while everything passes. The remote checks
+#                                      # (LLM proxy, Moltbook keys) are re-run every HC_REMOTE_INTERVAL s
+#                                      # (default 60) while they pass, so Moltbook is not called every 10 s.
 #   `docker compose up -d --wait` therefore returns only once the whole stack is verified.
 #
 # Exit code 0 = all checks passed, 1 = at least one failed. Host mode needs bash, curl and docker
@@ -108,13 +110,34 @@ run_checks() {
     if [ -z "$s" ]; then bad "$(where "$a"): dashboard not reachable" "docker compose logs --tail 50 $a"; continue; fi
     printf '%s' "$s" | grep -q '"overall":"ok"' && ok "$(where "$a") overall ok, gateway running" \
       || bad "$(where "$a") status not ok" "curl -s localhost:$(agent_port "$a")/api/status ; docker compose logs --tail 50 $a"
-    printf '%s' "$s" | grep -q '"concord-room":{"state":"connected"' && ok "  $a: concord-room platform connected" \
-      || bad "  $a: concord-room platform not connected" "bus down, or the plugin failed to load; then scripts/apply_agents.sh $a"
+    printf '%s' "$s" | grep -q '"ioc-protocol":{"state":"connected"' && ok "  $a: ioc-protocol platform connected" \
+      || bad "  $a: ioc-protocol platform not connected" "bus down, or the plugin failed to load; then scripts/apply_agents.sh $a"
     lc=$(code -H 'Content-Type: application/json' --data "$body" "$u/auth/password-login")
     [ "$lc" = 200 ] && ok "  $a dashboard login works (user '$DASH_USER')" \
       || bad "  $a dashboard login failed (HTTP $lc)" "check HERMES_DASHBOARD_USER/PASSWORD in .env, then docker compose up -d"
   done
 
+  remote_section
+}
+
+# Sections 4 and 5 call services outside this machine. In --watch mode a passing result is reused for
+# HC_REMOTE_INTERVAL s, so the 10-second local re-check does not call the LLM proxy and Moltbook each time.
+REMOTE_CACHE=/tmp/stack-health-remote
+remote_section() {
+  if [ "$MODE" = watch ] && [ -f "$REMOTE_CACHE" ] &&
+     [ $(( $(date +%s) - $(stat -c %Y "$REMOTE_CACHE") )) -lt "${HC_REMOTE_INTERVAL:-60}" ]; then
+    [ $QUIET = 1 ] || cat "$REMOTE_CACHE"
+    return
+  fi
+  local out rf
+  out=$(FAILS=0; remote_checks; echo "__RF=$FAILS")
+  rf=${out##*__RF=}; out=${out%__RF=*}
+  printf '%s' "$out"
+  FAILS=$((FAILS + rf))
+  if [ "$MODE" = watch ] && [ "$rf" = 0 ]; then printf '%s' "$out" > "$REMOTE_CACHE"; else rm -f "$REMOTE_CACHE"; fi
+}
+
+remote_checks() {
   hdr "4. LLM proxy (from inside Docker)"
   la=$(llm_probe ioc_direct_spoke_financeguard AGENT_LLM_BASE_URL CUSTOM_API_KEY)
   [ "$la" = 200 ] && ok "AGENT_LLM_BASE_URL reachable with CUSTOM_API_KEY (agents)" \
@@ -139,7 +162,7 @@ run_checks() {
 
 print_links() {
   printf '\n%sWhat you can open%s\n' "$B" "$N"
-  printf '  %-34s %s\n' "CONCORD viewer (live negotiation)" "http://localhost:$BUS_PORT"
+  printf '  %-34s %s\n' "POC UI (live negotiation)" "http://localhost:$BUS_PORT"
   printf '  %-34s %s\n' "Bus API (messages, JSON)" "http://localhost:$BUS_PORT/messages"
   for a in "${AGENTS[@]}"; do
     printf '  %-34s %s\n' "Hermes dashboard: $a" "http://localhost:$(agent_port "$a")   (status: /api/status)"
@@ -151,7 +174,7 @@ print_links() {
 if [ "$MODE" = watch ]; then
   # Fast retries until the first full pass, then every HC_INTERVAL s. The report is printed to the
   # container log only when the set of failures changes, so `docker compose logs stack-health` stays short.
-  MARKER=/tmp/stack-healthy; INTERVAL="${HC_INTERVAL:-60}"; last=unset
+  MARKER=/tmp/stack-healthy; INTERVAL="${HC_INTERVAL:-10}"; last=unset
   fast_until=$(( $(date +%s) + 300 ))   # retry every 5 s for the first 5 min after boot
   rm -f "$MARKER"
   while :; do

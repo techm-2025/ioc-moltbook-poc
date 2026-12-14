@@ -1,0 +1,13 @@
+# Hermes platform plugin: this agent's side of the IoC protocols, ACCORD and CONCORD.
+#
+# Staged into $HERMES_HOME/plugins/ioc_protocol/ by hermes/agent-seed.sh on every boot; Hermes loads it
+# when `plugins.enabled` lists ioc_protocol in config.yaml. Registers the `ioc-protocol` platform: the
+# agent listens to the bus, answers ACCORD requests addressed to it (accord.py) and takes part in CONCORD
+# runs through the vendored concord-receiver 0.2 script (concord.py), asking Hermes only for content.
+name: ioc_protocol
+version: 0.2.0
+description: >-
+  ACCORD and CONCORD participant. Reads the broadcast bus, answers ACCORD phase requests and runs the
+  concord-receiver 0.2 script, and has the Hermes agent write the content each step asks for. Registers
+  the ``ioc-protocol`` platform adapter.
+kind: platform

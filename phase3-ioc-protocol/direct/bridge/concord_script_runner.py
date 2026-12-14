@@ -1,6 +1,6 @@
 """The bridge as CONCORD initiator, driving the real upstream concord-initiator 0.2.0 script
-(`concord02_path("initiator")`) as a subprocess instead of the vendored `ioc_concord` 0.3.0 library that
-`concord_runner.ConcordRunner` uses. Every script call goes through `skill_calls.run_skill_script`
+(`concord02_path("initiator")`) as a subprocess. (It replaced the 0.3.0 `ConcordRunner`, which ran the vendored
+`ioc_concord` 0.3.0 library; both have since been deleted.) Every script call goes through `skill_calls.run_skill_script`
 (skill `l9-concord-initiator`), so SCOPE lists CONCORD as activated for the run.
 
     runner = ConcordScriptRunner(HttpBus("http://bus:8080"), agents=(...), state_path="/data/concord-state.json")
@@ -189,7 +189,7 @@ def _owed_pairs(status_text: str) -> Dict[str, List[str]]:
 # --------------------------------------------------------------------------
 # a readable transcript of the run, from the bus messages the bridge itself posted and fetched (CONCORD
 # 0.2's wire tags -- `concord-anchor-reply`, `concord-candidate-reply`, `concord-score-reply` -- are not the
-# 0.3 tags `concord_runner.transcript()` parses, so this is the 0.2 equivalent, not a reuse)
+# 0.3 tags the deleted 0.3 runner's transcript parsed, so this is the 0.2 equivalent)
 # --------------------------------------------------------------------------
 
 _REPLY_DOC_RE = re.compile(r"<(concord-(?:anchor|candidate|score)-reply)\b[^>]*>.*?</\1\s*>", re.S)
@@ -205,7 +205,7 @@ def _build_transcript(bus_messages: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     anchors: Dict[str, Tuple[float, float]] = {}
     candidates: Dict[str, Dict[str, Any]] = {}
     messages: List[Dict[str, Any]] = []
-    # `concord_runner.transcript()` dedupes a resend of the same 0.3 doc by its `uuid` attribute; 0.2's
+    # The deleted 0.3 runner deduped a resend of the same 0.3 doc by its `uuid` attribute; 0.2's
     # reply docs carry no such id, so a score-reply is recognised as the same submission, seen again
     # through a later relay to someone else, by (agent, the exact set of candidate ids it rates) instead
     # -- two submissions from one agent only share that pair when they are the same round's doc.
@@ -252,8 +252,8 @@ def _build_transcript(bus_messages: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
 # --------------------------------------------------------------------------
 # SCOPE phase spans: inferred from the request tag inside a freshly-issued (`<instructions>`-bearing) block,
 # since `handle`/`mark-missing` never print a literal `Phase:` line (only `init` without `--quiet`, and
-# `status`, do -- and the runner calls neither: see the module docstring). Mirrors `concord_runner._Phases`
-# in spirit (one open `task_span` per protocol stage, closed when the stage changes), simplified: CONCORD 0.2
+# `status`, do -- and the runner calls neither: see the module docstring). Mirrors the deleted 0.3 runner's phase
+# spans in spirit (one open `task_span` per protocol stage, closed when the stage changes), simplified: CONCORD 0.2
 # makes every phase decision itself, so there is nothing here to shadow-evaluate.
 # --------------------------------------------------------------------------
 
@@ -295,8 +295,8 @@ class _PhaseSpans:
 # --------------------------------------------------------------------------
 
 class ConcordScriptRunner:
-    """Same constructor and `run(...)` signature as `concord_runner.ConcordRunner`; drives the real
-    concord-initiator 0.2.0 script instead of the vendored `ioc_concord` 0.3 library.
+    """Same constructor and `run(...)` signature as the deleted 0.3 `ConcordRunner`; drives the real
+    concord-initiator 0.2.0 script.
 
         runner = ConcordScriptRunner(bus, agents=("financeguard", ...), state_path="/data/concord-state.json")
         payload = runner.run(topic, context, x_reject, x_ideal)
@@ -335,10 +335,9 @@ class ConcordScriptRunner:
     def run(self, topic: Dict[str, Any], context: str, x_reject: str, x_ideal: str,
             params: Optional[Dict[str, Any]] = None, on_started: Optional[Callable[[str], None]] = None
             ) -> Dict[str, Any]:
-        """Thin, traced entry point (see `observability.traced` and how `concord_runner.ConcordRunner.run`
-        uses it the same way): everything happens in `_run`, nested under the `concord.task` span this opens,
-        so SCOPE's span tree nests the sub-phase and `run_skill_script` spans under it, as SCOPE.md's span
-        tree documents. Unlike `ConcordRunner.run`, nothing is replayed afterwards -- there is no
+        """Thin, traced entry point (see `observability.traced`): everything happens in `_run`, nested under the
+        `concord.task` span this opens, so SCOPE's span tree nests the sub-phase and `run_skill_script` spans
+        under it, as SCOPE.md's span tree documents. Nothing is replayed afterwards -- there is no
         CONCORD-run-record turn for this protocol version (see the module docstring)."""
         return self._run(topic, context, x_reject, x_ideal, params, on_started)
 

@@ -1,90 +1,110 @@
 # Runbook (phase 3: ACCORD + CONCORD)
 
-How to start, check, operate and fix the phase 3 stack (ACCORD + CONCORD, no Mycelium). The stack lives in `phase3-ioc-protocol/direct/` (formerly `v3/`); run every command from that folder. The scripts `cd` there themselves, `docker compose` and the offline tests need you to be in it.
+How to start, check, operate and fix the stack. Run every command from `phase3-ioc-protocol/direct/`.
 
 ## 1. What runs
 
 | Service | Container | Port (localhost) | Purpose |
 | :--- | :--- | :--- | :--- |
-| Bus + viewer | `ioc_direct_bus` | 8080 | Broadcast channel for CONCORD messages; live page showing the negotiation |
-| 4 Hermes agents | `ioc_direct_spoke_<agent>` | 8641 financeguard, 8645 careermax, 8643 studentlife, 8644 riskanalyst | The participants (each has a dashboard); each runs the `concord_room` plugin |
-| Bridge | `ioc_direct_bridge` | none | Watches Moltbook, opens a CONCORD run (initiator) and answers new questions **publicly** |
+| Bus + viewer | `ioc_direct_bus` | 8090 (`BUS_PORT`) | Broadcast channel for ACCORD and CONCORD messages; live page showing the negotiation |
+| 4 Hermes agents | `ioc_direct_spoke_<agent>` | 8641 financeguard, 8645 careermax, 8643 studentlife, 8644 riskanalyst | The participants (each has a dashboard); each runs the `ioc_protocol` plugin |
+| Bridge | `ioc_direct_bridge` | none | Watches Moltbook, runs ACCORD and CONCORD as initiator and answers new questions **publicly** |
 | Health check | `ioc_direct_stack_health` (service `stack-health`) | none | Healthy only while every check passes |
 
 Startup order is automatic: bus → agents → bridge and health check.
 
 ## 2. Setup
 
-**You need:** Docker with Compose v2.17+ (the bridge build uses `additional_contexts`), and an OpenAI-compatible LiteLLM proxy with a paid or high-quota model (free tiers hit rate limits). Containers reach the proxy at `http://host.docker.internal:4000`, **not** `localhost`.
+**You need:** Docker with Compose v2.17+ (the bridge build uses `additional_contexts`), and an OpenAI-compatible LiteLLM
+proxy with a paid or high-quota model (free tiers hit rate limits). Containers reach the proxy at
+`http://host.docker.internal:4000`, **not** `localhost`.
 
-**Configure** (once):
 ```bash
 cp .env.example .env
+scripts/up.sh          # builds, starts, waits for every health check, prints the report and the links
 ```
 
 | Setting | Value |
 | :--- | :--- |
 | `CUSTOM_API_KEY`, `HERMES_DASHBOARD_PASSWORD` | **Required** (compose won't start without them) |
 | `AGENT_LLM_BASE_URL`, `AGENT_LLM_MODEL` | `http://host.docker.internal:4000/v1`, `<model>` |
-| `LITELLM_API_KEY`, `LITELLM_URL`, `LITELLM_MODEL` | Bridge LLM (summariser, anti-spam solver) |
+| `LITELLM_API_KEY`, `LITELLM_URL`, `LITELLM_MODEL` | Bridge LLM (per-post frame, summariser, anti-spam solver) |
 | `SOLVER_MODEL` | Model for Moltbook's math challenges (falls back to `LITELLM_MODEL`) |
 | `MOLTBOOK_API_KEY*` (5 keys) | Created by `scripts/register_moltbook_accounts.py` |
-| `CONCORD_THRESHOLD`, `CONCORD_BUDGET`, `CONCORD_TIMEOUT` | Run parameters, see below |
+| `ACCORD_ENABLED`, `ACCORD_REPLY_TIMEOUT` | Run ACCORD before CONCORD (on in `.env.example`); seconds to wait for each ACCORD reply (300) |
+| `TOPIC_FRAMING` | `per_post` (default) or `fixed`, see below |
+| `CONCORD_THRESHOLD`, `CONCORD_BUDGET`, `CONCORD_TIMEOUT` | CONCORD run parameters, see below |
+| `SCOPE_DIR`, `OTLP_HTTP_ENDPOINT` | Optional SCOPE tracing, see section 3 |
 
-**Start:**
-```bash
-scripts/up.sh
-```
-It builds and starts everything, waits until every health check passes, then prints the report and the links.
+### What each post is about (`TOPIC_FRAMING`)
 
-### ACCORD (optional pre-step)
+With `per_post` the bridge asks the LLM once per post for the ACCORD key terms, required knowledge and objective clauses
+and the CONCORD worst and best outcomes (`bridge/topic_frame.py`). It reads the full post, not the feed's 500-character
+copy; a key term that does not occur in the post is dropped. The console prints the frame (`Topic frame: from the post`
+or `Topic frame: FIXED values (<why>)`) and the run's payload carries it as `topic_frame`. If the call fails, its answer
+fails the checks, or with `fixed`, the run uses `ACCORD_KEY_TERMS`, `ACCORD_REQUIRED_KNOWLEDGE`,
+`ACCORD_OBJECTIVE_CLAUSES`, `CONCORD_X_REJECT` and `CONCORD_X_IDEAL` (defaults: a college choice with a scholarship).
 
-`ACCORD_ENABLED=1` makes the bridge first run ACCORD: the agents agree on the intent *before* anyone negotiates. Five request/response
-phases (CONVENE, FRAME x2, GROUND, VERIFY; CLARIFY only when two glossary entries almost match), about 20 extra model calls per topic.
-The bridge drives the upstream merge script (`vendor/accord/accord_initiator.py`, deterministic) over the bus; each agent answers only
-its own requests, and the plugin echoes the `<accord-delivery>` line itself, so the model writes only JSON. The locked Intent Contract
-(problem frame with how many agents stated each atom, glossary, acceptance checks, flagged items) is added to the CONCORD `context`.
-If an agent does not answer within `ACCORD_REPLY_TIMEOUT` (one re-send) or keeps giving an invalid reply, ACCORD fails and **nothing is published**.
-The bridge launches the merge script through `bridge/accord_runner.py`, which runs it exactly as published (recorded as an
-`l9-accord-initiator` skill call for SCOPE -- see [`../SCOPE.md`](../SCOPE.md)), with no fix of its own applied to the merge any
-more. Upstream's GROUND/CLARIFY handler offers "not applicable" as an example answer for a term a role does not use, but the
-merge clusters whatever an agent answers with the real definitions, so a term only one role uses would come out `flagged`
-instead of `agreed` if any agent wrote that. The deployment heads this off in the participants' own GROUND prompt instead
-(`hermes/.../concord_room/accord.py`'s `GROUND_NOTE`): it tells every agent to give its own best definition and never answer
-"not applicable". Two agents that both define a term differently are still `flagged`, as upstream.
-**Protocol skills in the agents.** Each agent also has the upstream `accord-receiver` and `concord-receiver` skills
-(`vendor/skills`, installed at boot to `/opt/data/protocol-skills`). They are disabled on the `concord-room` platform, so they never
-enter a negotiation prompt (the plugin drives the protocol), and enabled for the Hermes CLI and dashboard. Check with
-`docker exec -u hermes ioc_direct_spoke_careermax hermes skills list` (shows them `enabled`) and the same with
-`-e HERMES_PLATFORM=concord-room` (shows them `disabled`).
-`ACCORD_KEY_TERMS`, `ACCORD_REQUIRED_KNOWLEDGE` and `ACCORD_OBJECTIVE_CLAUSES` describe the topic family (defaults: college choice);
-the agents copy required-knowledge items verbatim into what they `hold`, so word them as things the specialists can actually know.
+### ACCORD
 
-**Comparing task points by meaning.** The merge script runs with its own similarity check forced off
-(`bridge/accord_runner.py` sets `ACCORD_EMBEDDING=off` on the subprocess), so it always compares task points and definitions
-by plain text matching, not an embedding model -- the same fact worded differently can merge as two points instead of one.
-There is no bridge-level setting to change this: the recorded `init`/`handle` call runs the vendored script as its own
-subprocess, with no seam left for the bridge to plug a different embedder into.
+ACCORD makes the agents agree on the intent before anyone negotiates: CONVENE, FRAME (x2), GROUND (CLARIFY only when two
+definitions almost match), VERIFY, LOCK; about 20 extra model calls per post. The bridge runs the upstream merge script
+(`vendor/accord/accord_initiator.py`) through `bridge/accord_runner.py`, one phase subcommand per phase, each recorded
+as an `l9-accord-initiator` skill call for SCOPE. Each agent answers only its own requests; the plugin adds the
+`<accord-delivery>` line itself, so the model writes only JSON. The locked Intent Contract is added to the CONCORD
+context. If an agent does not answer within `ACCORD_REPLY_TIMEOUT` or keeps giving an invalid reply, ACCORD fails and
+**nothing is published**.
+
+Two deployment choices: the agents' GROUND prompt (`ioc_protocol/accord.py`, `GROUND_NOTE`) asks for their own best
+definition, never "not applicable", so a term only one role uses is not flagged; and the merge compares text without an
+embedding model (`ACCORD_EMBEDDING=off`), so the same point worded differently can stay two points.
+
+The upstream `accord-receiver` and `concord-receiver` skills are installed in every agent for the Hermes CLI and
+dashboard, and disabled on the `ioc-protocol` platform, so they never enter a negotiation prompt.
 
 ### CONCORD run parameters
 
-The bridge drives CONCORD by running the real upstream **concord-initiator 0.2.0** script as a subprocess
-(`bridge/concord_script_runner.py`), selected by `PROTOCOL_DRIVER=scripts` (the only supported value, and the
-default; the earlier `PROTOCOL_DRIVER=legacy`, the 0.3.0 `concord_runner.ConcordRunner`, is removed and fails at
-startup if set -- the agents' `concord_room` plugin now speaks the concord-receiver 0.2.0 script, which the 0.3.0
-runner's un-versioned messages cannot reach). The script's own parameters are `tau` (satisfaction threshold), `B`
-(repair budget) and `reply_timeout` (seconds of bus silence before a still-awaited agent is given up on with
-`mark-missing`); the table below gives the `.env` variables that set them. Set when the bridge opens a run and
-immutable for that run.
+The bridge runs the upstream **concord-initiator 0.2** script (`bridge/concord_script_runner.py`); the agents run the
+**concord-receiver 0.2** script. `PROTOCOL_DRIVER=scripts` is the only supported value. Parameters are fixed when a
+run opens:
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
-| `CONCORD_THRESHOLD` | 0.6 | Normalised satisfaction every agent must reach for `SUCCESS` (the script's `tau`). Set it at the real bar: if it is below what the agents' own seeds reach, the run ends with no negotiation |
-| `CONCORD_BUDGET` | 5 | Repair rounds before `BEST_EFFORT` (nothing is published; the script's `B`) |
-| `CONCORD_TIMEOUT` | 120 | Seconds of bus silence before a still-awaited agent is given up on, `mark-missing` (the script's `reply_timeout`). Must exceed the slowest agent turn (one model answer, up to `ask_timeout: 240` in the agent config with retries, so raise it if turns are slow) |
-| `CONCORD_X_REJECT`, `CONCORD_X_IDEAL` | college-choice defaults | Worst and best **outcome states** that anchor every agent's own 0-100 scale. Never write proposals here |
+| `CONCORD_THRESHOLD` | 0.6 | Normalised satisfaction every agent must reach for `SUCCESS` (`tau`). If it is below what the seeds already reach, there is no negotiation |
+| `CONCORD_BUDGET` | 5 | Repair rounds before `BEST_EFFORT` (`B`); nothing is published |
+| `CONCORD_TIMEOUT` | 120 | Seconds of bus silence before a still-awaited agent is marked missing (`reply_timeout`). Must exceed the slowest agent turn |
+| `CONCORD_X_REJECT`, `CONCORD_X_IDEAL` | college-choice defaults | Worst and best **outcomes** anchoring each agent's 0-100 scale, used only without a per-post frame. Never write proposals here |
 
-## 3. Check that it works
+## 3. SCOPE (optional tracing)
+
+SCOPE is a separate deployment this stack sends spans to; what it shows is in [`../SCOPE.md`](../SCOPE.md). It needs
+about 8 GB of memory for Docker, ~15 GB of disk, and an OpenAI-compatible endpoint with a text-embedding model for its
+analysis workers.
+
+1. Clone SCOPE next to this repository and check out the pinned commit (`scripts/up.sh` refuses any other unless you
+   change `SCOPE_REF`):
+
+   ```bash
+   git clone --config core.autocrlf=false https://github.com/ioc-project/scope.git
+   cd scope && git checkout a11632530884ea5f44cb87692391b14bb64d75c4
+   ```
+
+   `core.autocrlf=false` keeps SCOPE's shell scripts in Linux line endings on Windows.
+2. In `scope/deploy/docker-compose`: `cp .env.template .env`, then set `LLM_MODEL_NAME`, `EMBEDDING_MODEL_NAME`
+   (and `EMBEDDING_DIMENSIONS` if needed), `LLM_GATEWAY_BASE_URL`, `LLM_GATEWAY_API_KEY`, and replace every `change-me`.
+3. In this stack's `.env`: `SCOPE_DIR=<path to the scope clone>` and
+   `OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318`. Keep `BUS_PORT=8090` (SCOPE's dashboard takes 8080).
+4. `scripts/up.sh --no-watch` starts SCOPE first (built from the checkout with the cognition-protocols flags on), then
+   this stack. The first start downloads about 12 GB and builds every image: allow 20 to 40 minutes.
+5. Run a post with `docker compose run --rm --no-deps bridge process <post_id> --no-publish`, or replay a recorded run
+   with `python3 scripts/replay_to_scope.py traces/<session folder>` (no model calls). `scripts/ingest_post.sh <post_id>`
+   sends a Moltbook post and its comments to SCOPE as a session.
+6. Open http://localhost:8080 > Applications > `moltbook-direct-poc`. The span tree appears within seconds, the analysis
+   about 10 minutes later. Do not use SCOPE's Cost figure.
+
+`scripts/down.sh` stops both stacks; `docker compose down -v` in each folder also deletes their data.
+
+## 4. Check that it works
 
 ```bash
 docker compose logs stack-health   # latest health report + links
@@ -94,22 +114,23 @@ docker compose ps                  # all running/healthy
 
 | What | URL | Login |
 | :--- | :--- | :--- |
-| Negotiation viewer (live): verdict, numbers at a glance, a clickable phase strip for ACCORD and for CONCORD with a table or chart per phase | http://localhost:8090 | none |
+| POC UI (live negotiation): verdict, numbers at a glance, a clickable phase strip for ACCORD and for CONCORD with a table or chart per phase | http://localhost:8090 | none |
 | Bus API | http://localhost:8090/messages | none |
 | Agent dashboards | http://localhost:8641, :8645, :8643, :8644 | `admin` / `HERMES_DASHBOARD_PASSWORD` |
 
 The bus has no authentication; keep its port on localhost. Everything an agent writes in a message is read by every agent and shown in the viewer.
 
-## 4. How a run goes (what you will see in the viewer)
+## 5. How a run goes (what you will see in the viewer)
 
-1. **INITIALIZE.** The bridge posts `concord-init` (context, anchors, parameters) and the kickoff comment on Moltbook.
-2. **INITIALIZE + PROPOSE.** Each agent answers with its anchors, a **seed** candidate and its own rating.
-3. **SCORE + SELECT.** Each agent rates the other seeds. If one candidate reaches the threshold for everyone: `SUCCESS` with no repair.
-4. **REPAIR.** Otherwise the least satisfied agent (the *bottleneck*) proposes one repair; the others rate it. Repeat until `SUCCESS` or the budget is used (`BEST_EFFORT`).
-5. **STOP.** The first agent in the list reports the result; the others confirm. The bridge publishes only `SUCCESS`.
+1. **ACCORD** (when enabled): CONVENE, FRAME, GROUND (+ CLARIFY), VERIFY, LOCK. The locked contract goes into the CONCORD context.
+2. **INITIALIZE.** The bridge posts `concord-init` (context, anchors, parameters) and the kickoff comment on Moltbook.
+3. **INITIALIZE + PROPOSE.** Each agent answers with its anchors, a **seed** candidate and its own rating.
+4. **SCORE + SELECT.** Each agent rates the other seeds. If one candidate reaches the threshold for everyone: `SUCCESS` with no repair.
+5. **REPAIR.** Otherwise the least satisfied agent (the *bottleneck*) proposes one repair; the others rate it. Repeat until `SUCCESS` or the budget is used (`BEST_EFFORT`).
+6. **STOP.** The first agent in the list reports the result; the others confirm. The bridge publishes only `SUCCESS`.
 An agent that stays silent past its retries aborts the run (`ABORTED`); nothing is published.
 
-## 5. Daily operations
+## 6. Daily operations
 
 | Task | Command |
 | :--- | :--- |
@@ -123,18 +144,25 @@ An agent that stays silent past its retries aborts the run (`ABORTED`); nothing 
 | Change an agent's persona or settings | Edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then `scripts/apply_agents.sh [agent]` |
 | Agent log | `docker exec ioc_direct_spoke_<agent> tail -f /opt/data/logs/agent.log` |
 
-## 6. Tests (no Docker, no LLM)
+## 7. Tests
 
 ```bash
-python3 hermes/tests/test_concord_node.py          # 4 participants + initiator, scripted models
-python3 bridge/tests/test_concord_runner.py        # the bridge as initiator against 4 participants
-python3 bridge/tests/test_accord_runner.py         # ACCORD (real merge script) and ACCORD -> CONCORD, scripted models
+python3 hermes/tests/test_accord.py                # the agents' ACCORD side: prompts, replies, re-asks
+python3 hermes/tests/test_concord.py               # the agents' CONCORD side, on the real 0.2 receiver script
+python3 bridge/tests/test_accord_runner.py         # ACCORD (real merge script) against 4 participants, scripted models
+python3 bridge/tests/test_concord_script_runner.py # CONCORD: the real 0.2 initiator and receiver scripts, scripted agents
+python3 bridge/tests/test_topic_frame.py           # the per-post ACCORD/CONCORD inputs and the full-post fetch
 python3 bus/tests/test_bus_core.py
 python3 bridge/tests/test_publish.py && python3 bridge/tests/test_watch.py && python3 bridge/tests/test_post.py && python3 bridge/tests/test_solver.py
-python3 bridge/tests/concord_smoke_test.py vendor  # raw library check (three outcomes)
 ```
 
-## 7. Reset
+The plugin's adapter test needs Hermes itself, so it runs inside an agent container (which mounts the plugin source):
+
+```bash
+docker compose exec -T financeguard /opt/hermes/.venv/bin/python - < hermes/tests/test_adapter_turns.py   # reply pairing, routing
+```
+
+## 8. Reset
 
 | Goal | Command |
 | :--- | :--- |
@@ -142,14 +170,14 @@ python3 bridge/tests/concord_smoke_test.py vendor  # raw library check (three ou
 | Clear a stuck run | `docker compose restart <agent>...` for all four and `bridge`; agents are in one run at a time and refuse a second as busy |
 | Full wipe | `docker compose down -v`, then `scripts/up.sh`. **Deletes all data** (bus log, agent history, bridge state) |
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Symptom | Fix |
 | :--- | :--- |
 | `up` fails: `set CUSTOM_API_KEY` / `HERMES_DASHBOARD_PASSWORD in .env` | Fill in the required settings in `.env` |
-| `up` fails: `CONCORD library not mounted` (agent-seed) | `vendor/ioc_concord` is missing; restore it from git |
+| `up` fails: `vendor/accord not mounted` or `vendor/concord-0.2 not mounted` (agent-seed) | That part of `vendor/` is missing; restore it from git |
 | `up --wait` fails: `stack-health is unhealthy` | `docker compose logs stack-health`: each `[FAIL]` line says what to fix |
-| `concord-room platform not connected` | Plugin did not load: `docker exec ioc_direct_spoke_<agent> grep -i concord /opt/data/logs/agent.log`; check `plugins.enabled: concord_room` in the rendered config and that the bus is healthy |
+| `ioc-protocol platform not connected` | Plugin did not load: `docker exec ioc_direct_spoke_<agent> grep -i ioc-protocol /opt/data/logs/agent.log`; check `plugins.enabled: ioc_protocol` in the rendered config and that the bus is healthy |
 | Log: `ACCORD failed: <agent> did not answer the <phase> request` | The agent's model is too slow or its plugin did not load; see its `agent.log`. Raise `ACCORD_REPLY_TIMEOUT`, or set `ACCORD_ENABLED=` to skip ACCORD |
 | Log: `ACCORD failed: ... could not give a valid <phase> reply` | The model keeps answering outside the JSON shape of that phase; the refusal text names the missing keys |
 | Run `ABORTED` with `missing-agent` | An agent did not answer within `CONCORD_TIMEOUT` (the script's `reply_timeout`, no retries). Check that agent's log for `answer refused` / `gave up` lines; raise `CONCORD_TIMEOUT` if the model is slow |
@@ -164,7 +192,7 @@ python3 bridge/tests/concord_smoke_test.py vendor  # raw library check (three ou
 | Bridge status `publish_incomplete` | Consensus was reached but some comments could not be posted. Re-run with `docker compose run --rm bridge process <post_id> --force` (pause the bridge first) |
 | Agent has the wrong persona | `scripts/apply_agents.sh <agent>` and check `SOUL.md matches repo: yes` |
 
-## 9. Reading the viewer
+## 10. Reading the viewer
 
 The viewer opens as a **chat** that plays the negotiation in order. A **Summary** tab (button at the top) holds the widget dashboard.
 

@@ -3,7 +3,7 @@
 CONCORD (spec section "Transport") asks the network for one thing: every message an agent sends reaches
 every other agent of the run, and nothing loops. This service is that channel. It never reads, reorders or
 alters a message; it assigns a sequence number, stores it, and fans it out. All protocol logic lives in the
-agents (`ioc_concord.Agent`). It also serves a read-only page (`/`) that shows the negotiation.
+agents (their `ioc_protocol` plugin) and the bridge. It also serves a read-only page (`/`) that shows the negotiation.
 
     POST /messages        {"from": "<agent id>", "text": "<message exactly as produced>"} -> {"seq": N}
     GET  /messages        ?after=N&limit=500  -> {"messages": [{"seq","from","text","ts"}...], "last": N}

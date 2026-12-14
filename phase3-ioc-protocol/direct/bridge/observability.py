@@ -22,7 +22,7 @@ Environment
 -----------
 OTLP_HTTP_ENDPOINT   OTLP/HTTP collector, e.g. http://localhost:4318
 OBSERVE_ENABLED      "true"/"false" to force on/off (default: on iff endpoint is set)
-OBSERVE_APP_NAME     service / application id (default: moltbook-mycelium-poc)
+OBSERVE_APP_NAME     service / application id (default: moltbook-direct-poc)
 OBSERVE_TRACE_CONTENT  SDK switch; set "false" to drop inputs/outputs from spans
                        (SCOPE then has no input/output states to analyse).
 OBSERVE_RECORD_DIR   also write every span to <dir>/<session>/bridge.jsonl, replayable into SCOPE with
@@ -63,7 +63,7 @@ def _load_sdk() -> bool:
     return True
 
 
-DEFAULT_APP_NAME = "moltbook-mycelium-poc"
+DEFAULT_APP_NAME = "moltbook-direct-poc"
 # The agent id SCOPE shows for the bridge: it is the ACCORD and the CONCORD initiator (was `accord_initiator`, which read
 # as if CONCORD had no initiator).
 INITIATOR = "moltbook_bridge"
@@ -360,7 +360,7 @@ def _turn_fields(msg: Dict[str, Any]) -> Optional[Dict[str, str]]:
     (``{"ok": true, "phase": "locked", "data": ...}``, plus ``timing``: {started_at, locked_at}, the run's real
     times): SCOPE reads the locked contract there.
 
-    There is no CONCORD-run-record turn: `concord_runner.run_record`'s ``{"concord_run": ...}`` was read only by
+    There is no CONCORD-run-record turn: the deleted 0.3 `ConcordRunner`'s run record ``{"concord_run": ...}`` was read only by
     the earlier local SCOPE fork's bus-message detector (`detectors/wire.py`), not by stock SCOPE -- stock SCOPE
     gets CONCORD's activation and metrics from the `run_skill_script` tool spans (`skill_calls.run_skill_script`),
     not from a replayed turn.

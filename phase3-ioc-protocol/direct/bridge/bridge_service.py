@@ -14,8 +14,9 @@ import urllib3
 
 import random
 
-from summariser_module import RETRYABLE_STATUS_CODES, summarize_for_moltbook
-from concord_runner import HttpBus
+from summariser_module import LITELLM_URL, RETRYABLE_STATUS_CODES, summarize_for_moltbook
+from topic_frame import frame_topic, litellm_ask, render as render_frame
+from bus_client import HttpBus
 from concord_script_runner import ConcordScriptRunner
 from accord_runner import AccordRunner, render_contract
 from observability import DEFAULT_APP_NAME, INITIATOR, annotate, current_session_id, scope_marker, traced
@@ -89,7 +90,7 @@ class BridgeConfig:
     concord_satisfaction_threshold: str = "0.6"
     concord_budget: int = 5                  # repair rounds before BEST_EFFORT
     # Must exceed the slowest agent turn (Hermes' own `ask_timeout`, default 240s -- see
-    # hermes/agents/common/plugins/concord_room/adapter.py); 300 gives it margin.
+    # hermes/agents/common/plugins/ioc_protocol/adapter.py); 300 gives it margin.
     concord_timeout_seconds: int = 300       # ConcordScriptRunner's reply_timeout: bus silence before mark-missing
     # ACCORD (optional pre-step): the agents first establish shared intent (roster, problem frame, glossary, acceptance
     # checks); the locked Intent Contract goes into the CONCORD `context`. Off by default.
@@ -132,6 +133,9 @@ class BridgeConfig:
     )
 
     scenario_facts: str = ""
+    # "per_post": work out the ACCORD terms, knowledge and objectives and the CONCORD worst/best outcomes from each
+    # post (topic_frame.py), falling back to the fixed values above; "fixed": always use the fixed values.
+    topic_framing: str = "per_post"
 
 
 class BridgeState:
@@ -360,6 +364,12 @@ class MoltbookClient:
         data = self._get(f"/submolts/{submolt_name}/feed?sort=new&limit={limit}")
         return data.get("posts", [])
 
+    @traced("tool", "moltbook_get_post")
+    def get_post(self, post_id: str) -> Dict[str, Any]:
+        """One post with its full text (the feed gives only the first 500 characters of `content`)."""
+        data = self._get(f"/posts/{post_id}")
+        return data.get("post") or {}
+
     @traced("tool", "moltbook_create_post")
     def create_post(self, submolt_name: str, title: str, content: str) -> str:
         data = self._post("/posts", {
@@ -511,8 +521,8 @@ def build_concord_runner(cfg: BridgeConfig, bus) -> ConcordScriptRunner:
     """The CONCORD runner for `cfg.protocol_driver` (`PROTOCOL_DRIVER` in the environment).
 
     Only `"scripts"` (the default) is supported: `ConcordScriptRunner`, driving the real
-    concord-initiator 0.2.0 script as a subprocess. `"legacy"` -- the 0.3.0 `concord_runner.ConcordRunner`
-    this replaced -- was dropped once the agents' `concord_room` plugin moved to the concord-receiver 0.2.0
+    concord-initiator 0.2.0 script as a subprocess. `"legacy"` -- the 0.3.0 `ConcordRunner` this replaced,
+    since deleted with the vendored 0.3 library -- was dropped once the agents' `ioc_protocol` plugin moved to the concord-receiver 0.2.0
     script: `ConcordRunner`'s vendored `ioc_concord` 0.3.0 `Agent` has no `version` attribute on its
     messages and the 0.2 receiver ignores them, so a run under `legacy` would never get a reply and hang
     until `overall_timeout`. Asking for it fails loudly here instead."""
@@ -545,6 +555,8 @@ class MoltbookConcordBridge:
                                     me=cfg.concord_sender_id, reply_timeout=cfg.accord_reply_timeout_seconds,
                                     overall_timeout=cfg.negotiation_timeout_seconds)
                        if cfg.accord_enabled else None)
+        self.frame_ask = (litellm_ask(cfg.litellm_api_key, cfg.litellm_model, LITELLM_URL)
+                          if cfg.litellm_api_key else None)
         for runner in (self.concord, self.accord):   # each phase re-announces the SCOPE session from its own span
             if runner is not None:
                 runner.announce = self._announce_scope
@@ -563,6 +575,23 @@ class MoltbookConcordBridge:
         posts = self.moltbook.list_submolt_posts(self.cfg.submolt_name, limit=limit)
         return [p for p in posts if p.get("id") and not self.state.has_seen_topic(str(p["id"]))]
 
+    def with_full_text(self, topic: Dict[str, Any]) -> Dict[str, Any]:
+        """`topic` with the post's full text. The submolt feed cuts `content` to 500 characters, which dropped the
+        asker's own goals from longer posts; on any failure the feed's copy is used and the cut is reported."""
+        get_post = getattr(self.moltbook, "get_post", None)
+        if get_post is None or not topic.get("id"):
+            return topic
+        try:
+            full = get_post(str(topic["id"]))
+        except Exception as exc:  # the run still goes ahead on the feed's text
+            print(f"WARN: could not fetch the full post {topic['id']} ({exc}); using the feed's copy "
+                  f"({len(topic.get('content') or '')} characters)")
+            return topic
+        content = full.get("content") if isinstance(full, dict) else None
+        if isinstance(content, str) and len(content) > len(topic.get("content") or ""):
+            return dict(topic, content=content)
+        return topic
+
     def process_topic_by_id(self, post_id: str):
         return self.process_topic(self.get_topic_by_id(post_id, limit=50))
 
@@ -574,7 +603,7 @@ class MoltbookConcordBridge:
         With SCOPE tracing on, the run's SCOPE session is announced on the bus (`[scope-session: <id> trace=..
         parent=..]`) and closed after the protocols end. The ACCORD and CONCORD runners announce it again from inside
         their own span (`announce`), so the agents' turns nest under the phase they belong to. The agents'
-        concord_room adapter tags their prompts with the marker in force, and the scope_observe plugin files their
+        ioc_protocol adapter tags their prompts with the marker in force, and the scope_observe plugin files their
         own LLM calls under this session and that span. Every line goes out before a runner takes its bus cursor
         or after the run, so the protocol runners never read them.
 
@@ -610,7 +639,7 @@ class MoltbookConcordBridge:
         roles = {
             INITIATOR: "The Moltbook bridge: ACCORD and CONCORD initiator; runs the broadcast bus the agents talk on",
         }
-        roles.update({h: f"Hermes specialist agent {h} (concord_room participant)" for h in agents})
+        roles.update({h: f"Hermes specialist agent {h} (ioc_protocol participant)" for h in agents})
         nodes = {n: {"id": n, "name": n, "data": d, "metadata": None} for n, d in roles.items()}
         edges = []
         for h in agents:
@@ -636,34 +665,39 @@ class MoltbookConcordBridge:
     def _negotiate(self, topic: Dict[str, Any], on_started=None) -> Dict[str, Any]:
         cfg = self.cfg
         context = build_concord_context(topic, cfg)
+        frame = frame_topic(topic.get("title") or topic.get("name") or "",
+                            topic.get("content") or topic.get("body") or topic.get("text") or "", cfg, self.frame_ask)
+        print(render_frame(frame))
         accord_info: Optional[Dict[str, Any]] = None
         callback = on_started
         if self.accord is not None:
             if on_started:
                 on_started(f"accord-{int(time.time())}")      # kickoff comment goes up before the (long) ACCORD phase
                 callback = None
-            accord_info = self.accord.run(context, cfg.accord_key_terms, cfg.accord_required_knowledge,
-                                          cfg.accord_objective_clauses)
+            accord_info = self.accord.run(context, frame.key_terms, frame.required_knowledge, frame.objective_clauses)
             if accord_info["status"] != "locked":
                 return {"topic": topic, "protocol": "ACCORD", "status": "accord_failed_no_public_summary",
                         "plan": None, "messages": [], "expected_agents": list(cfg.agent_handles),
-                        "session": {"state": "ACCORD_FAILED", "reason": accord_info.get("error")}, "context": context}
+                        "session": {"state": "ACCORD_FAILED", "reason": accord_info.get("error")}, "context": context,
+                        "topic_frame": frame.as_dict()}
             context += "\n\nIntent agreed by the agents before negotiating (ACCORD):\n" + render_contract(accord_info["contract"])
         # ConcordScriptRunner's params (unlike the dropped 0.3 ConcordRunner) are "tau" (the 0.2 script's
         # own --satisfaction-threshold flag, not "satisfaction_threshold") and "reply_timeout" (seconds of
         # bus silence before mark-missing, not "timeout"/"retries" -- the 0.2 script has no retry knob).
         payload = self.concord.run(
-            topic, context, cfg.concord_x_reject, cfg.concord_x_ideal,
+            topic, context, frame.x_reject, frame.x_ideal,
             params={"tau": cfg.concord_satisfaction_threshold, "B": cfg.concord_budget,
                     "reply_timeout": cfg.concord_timeout_seconds},
             on_started=callback)
         if accord_info is not None:
             payload["accord_contract"] = accord_info["contract"]
+        payload["topic_frame"] = frame.as_dict()
         return payload
 
     @traced("graph", "moltbook_topic_negotiation", session=True)
     def process_topic(self, topic: Dict[str, Any]) -> Dict[str, Any]:
         post_id = str(topic["id"])
+        topic = self.with_full_text(topic)
         self.declare_topology()
         self.state.mark_topic(post_id, status="picked", topic=topic)
         baseline_snapshot = self.get_proxy_snapshot()             # the token audit reports the use since this point
@@ -840,8 +874,8 @@ class MoltbookConcordBridge:
 
     @traced("task", "moltbook_fetch_topic")
     def fetch_topic(self, post_id: str) -> Dict[str, Any]:
-        """Read the post the run is about, in its own SCOPE group."""
-        return self.get_topic_by_id(post_id)
+        """Read the post the run is about, with its full text, in its own SCOPE group."""
+        return self.with_full_text(self.get_topic_by_id(post_id))
 
     @traced("task", "summarize", redact=("consensus_payload",))
     def summarize_phase(self, consensus_payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -993,4 +1027,5 @@ def make_config_from_env() -> BridgeConfig:
         litellm_user_id2=os.getenv("LITELLM_USER_ID2", ""),         
         litellm_model=os.getenv("LITELLM_MODEL", defaults.litellm_model),
         scenario_facts=os.getenv("SCENARIO_FACTS", defaults.scenario_facts),
+        topic_framing=os.getenv("TOPIC_FRAMING", defaults.topic_framing).strip().lower() or defaults.topic_framing,
     )

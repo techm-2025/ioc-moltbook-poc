@@ -10,7 +10,7 @@ unedited, and sends whatever the script says is next. When the script reports LO
     result["status"]    # "locked" or "failed"
     result["contract"]  # roster, problem_frame, glossary, verifiable_objective, flagged_items
 
-Request/reply envelopes (see hermes/.../concord_room/accord.py):
+Request/reply envelopes (see hermes/.../ioc_protocol/accord.py):
     <accord-request to="<agent>" id="<phase>:<agent>:<attempt>"> ... </accord-request>
     <accord-reply   from="<agent>" id="<phase>:<agent>:<attempt>"> ... </accord-reply>
 
@@ -28,7 +28,7 @@ Fix 1 used to be, "not applicable" is not a definition: the upstream receiver sk
 used to cluster that answer with the real definitions, so a term only one role uses always came out `flagged`
 instead of `agreed`. That merge now runs unpatched inside the recorded `glossary` call (the same `build_glossary` the
 vendored script ships), so the fix had to move upstream of it, to where the "not applicable" text gets written in
-the first place: the deployment's own note in the participants' GROUND prompt (`concord_room/accord.py`'s
+the first place: the deployment's own note in the participants' GROUND prompt (`ioc_protocol/accord.py`'s
 `GROUND_NOTE`) tells every agent to answer every key term with its own best definition and never with "not
 applicable" (or any of its synonyms), so the situation `build_glossary` mishandled stops arising. `render_contract`
 still leaves out any glossary entry marked `unused` (a backstop for a contract from before this deployment note

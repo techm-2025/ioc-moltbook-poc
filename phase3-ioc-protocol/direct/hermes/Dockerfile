@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
-# Hermes agent image for the CONCORD panel. No coordination CLI is installed: the agent runs the
-# `concord_room` plugin (hermes/agents/common/plugins/concord_room), which carries the protocol node.
-# The vendored ioc_concord library (stdlib only) is mounted read-only at /opt/vendor by docker-compose.yml
-# and copied into the plugin by the boot-time seed script.
+# Hermes agent image for the ACCORD / CONCORD panel. No coordination CLI is installed: the agent runs the
+# `ioc_protocol` plugin (hermes/agents/common/plugins/ioc_protocol), which takes part in both protocols.
+# The vendored protocol files (ACCORD handlers, the CONCORD 0.2 receiver script) are mounted read-only at
+# /opt/vendor by docker-compose.yml and copied into the plugin by the boot-time seed script.
 #
 # Build:  docker compose build
 ARG HERMES_BASE=nousresearch/hermes-agent:latest
@@ -23,7 +23,7 @@ RUN /opt/hermes/.venv/bin/python -m ensurepip --default-pip \
  && /opt/hermes/.venv/bin/python -m pip uninstall -y --disable-pip-version-check pip \
  && /opt/hermes/.venv/bin/python -c "from ioa_observe.sdk import Observe; from ioa_observe.sdk.tracing.tracing import TracerWrapper"
 
-# Boot-time seeding of the agent definition (SOUL.md, config.yaml, the concord_room plugin) from
+# Boot-time seeding of the agent definition (SOUL.md, config.yaml, the ioc_protocol plugin) from
 # hermes/agents, mounted read-only at /opt/agent-def. s6 runs /etc/cont-init.d/* in order on every
 # container start, after 01-hermes-setup.
 COPY agent-seed.sh /etc/cont-init.d/03-agent-seed

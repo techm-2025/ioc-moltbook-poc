@@ -13,7 +13,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 V3 = os.path.abspath(os.path.join(HERE, "..", ".."))
 PLUGINS = os.path.join(V3, "hermes", "agents", "common", "plugins")
-sys.path.insert(0, os.path.join(PLUGINS, "concord_room"))
+sys.path.insert(0, os.path.join(PLUGINS, "ioc_protocol"))
 
 import scope  # noqa: E402
 

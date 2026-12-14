@@ -1,4 +1,4 @@
-"""SCOPE session marker handling for the concord_room adapter (stdlib only).
+"""SCOPE session marker handling for the ioc_protocol adapter (stdlib only).
 
 The bridge opens one SCOPE session per negotiation. While it is open the bridge posts on the bus
 

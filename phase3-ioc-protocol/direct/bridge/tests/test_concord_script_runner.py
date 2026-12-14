@@ -75,7 +75,7 @@ class ParseOutputTests(unittest.TestCase):
 # --------------------------------------------------------------------------
 
 class MemBus:
-    """Same shape as `test_concord_runner.MemBus`: `post`/`fetch`/`last`. Additionally notifies every
+    """An in-memory bus with `HttpBus`'s shape: `post`/`fetch`/`last`. Additionally notifies every
     registered participant, synchronously, whenever `bridge` posts a message -- so a participant's reply is
     already on the bus by the time the runner's very next `fetch()` call looks for it (no sleeping needed to
     make the test deterministic). Participants never react to each other directly on the bus: CONCORD's own

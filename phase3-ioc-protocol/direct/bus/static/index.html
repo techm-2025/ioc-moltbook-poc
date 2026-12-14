@@ -270,8 +270,94 @@ function ingestAccord(m) {
   accordMsgs.push({ seq:m.seq, ts:m.ts, kind:r[1], agent:r[2], phase:r[3].split(":")[0], attempt:parseInt(r[3].split(":").pop(), 10) || 0, body:r[4] });
   return true;
 }
+/* CONCORD 0.2, the version the stack runs now. The bridge sends each request inside a <concord-delivery> and relays
+   every reply to the other agents in later deliveries; the agents answer with *-reply documents keyed by `state`.
+   They are mapped onto the same run record the views read (the 0.1 tag names below stay as the views' own vocabulary:
+   a seed is the "opening position", a repair candidate the "repair proposal"). Replies are taken from the agent's own
+   post only (relayed copies and resent duplicates are skipped). The initiator keeps the outcome to itself (it sends
+   no <concord-commit> on the bus), so `settle02` works it out with the initiator's own rules once the ratings are in. */
+const DOC02 = /<(concord-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1\s*>/g;
+const xmlOf = s => { const d = new DOMParser().parseFromString(s, "application/xml"); return d.querySelector("parsererror") ? null : d.documentElement; };
+function ingest02(m) {
+  if (!/^\s*<concord-(delivery|anchor-reply|candidate-reply|score-reply|ack|error)\b/.test(m.text)) return false;
+  let state = null, relayed = false;
+  for (const [doc, tag] of m.text.matchAll(DOC02)) {
+    const el = xmlOf(doc); if (!el) continue;
+    if (tag === "concord-delivery") { state = el.getAttribute("state"); relayed = true; continue; }
+    const st = el.getAttribute("state") || q(el, ":scope > state_id") || state; if (!st || tag === "concord-ack") continue;
+    if (relayed) ingestRequest02(m, st, tag, el, doc); else if (tag.endsWith("-reply") || tag === "concord-error") ingestReply02(m, st, tag, el, doc);
+  }
+  return true;
+}
+function ingestRequest02(m, st, tag, el, doc) {
+  const r = runs.get(st);
+  if (tag === "concord-anchor" && !r?.init) {
+    for (const o of runs.values()) if (o.init && !o.result && !o.cancel) o.cancel = { reason:"interrupted", agent:null, by:"bridge", ts:o.msgs.length ? o.msgs[o.msgs.length - 1].ts : o.t0 };
+    const n = getRun(st), p = el.querySelector(":scope > params");
+    n.initSeq = m.seq; n.t0 = m.ts;
+    n.init = { from:"bridge", context:"", x_reject:q(el, ":scope > x_reject"), x_ideal:q(el, ":scope > x_ideal"),
+      participants:[...el.querySelectorAll(":scope > participants > agent")].map(a => a.textContent),
+      tau:parseFloat(q(el, ":scope > satisfaction_threshold") || "0.6"), eps:parseFloat(q(p, "eps") || "0.05"), budget:parseInt(q(p, "budget") || "5", 10) };
+    n.msgs.push({ seq:m.seq, ts:m.ts, from:"bridge", tag:"concord-init", text:doc, summary:"" });
+  } else if (!r?.init) return;
+  else if (tag === "concord-propose-seed" && !r.init.context) r.init.context = q(el, ":scope > context");
+  else if (tag === "concord-missing") {
+    const a = el.getAttribute("agent"), cid = el.getAttribute("candidate"); if (!a || !cid || r.raw[a]?.[cid]) return;
+    (r.raw[a] ||= {})[cid] = { raw:NaN, why:"", ts:m.ts, missing:true };
+    r.msgs.push({ seq:m.seq, ts:m.ts, from:a, tag:"concord-missing", text:doc, summary:`No rating of ${cid}` }); settle02(r, m.ts);
+  } else if (tag === "concord-commit" && !r.result) {
+    r.result = { outcome:q(el, ":scope > outcome"), winner:q(el, ":scope > winning_candidate_id"), by:"bridge", ts:m.ts };
+  }
+}
+function ingestReply02(m, st, tag, el, doc) {
+  const r = runs.get(st); if (!r?.init) return;
+  const a = el.getAttribute("agent") || m.from, log = (t, extra) => r.msgs.push({ seq:m.seq, ts:m.ts, from:a, tag:t, text:doc, summary:"", ...extra });
+  if (tag === "concord-anchor-reply") {
+    if (r.anchors[a]) return;
+    r.anchors[a] = { rej:parseFloat(q(el, "raw_reject")), ideal:parseFloat(q(el, "raw_ideal")) };
+    log("concord-anchor-reply", { summary:`Worst outcome ${q(el, "raw_reject")}, best ${q(el, "raw_ideal")}` });
+  } else if (tag === "concord-candidate-reply") {
+    const cid = el.getAttribute("id"); if (!cid || r.cands.find(c => c.id === cid)) return;
+    const seed = cid.startsWith("seed-"), text = q(el, "candidate");
+    r.cands.push({ id:cid, by:a, text, rationale:q(el, "rationale"), seed, ts:m.ts, round:seed ? 0 : parseInt(cid.slice(1), 10) || 0 });
+    log(seed ? "concord-init-reply" : "concord-repair", { summary:text });
+  } else if (tag === "concord-score-reply") {
+    const ids = [];
+    el.querySelectorAll("score").forEach(s => { const cid = s.getAttribute("candidate_id"); if (!cid || r.raw[a]?.[cid]) return;
+      (r.raw[a] ||= {})[cid] = { raw:parseFloat(q(s, "raw")), why:q(s, "reasoning"), ts:m.ts }; ids.push(cid); });
+    if (!ids.length) return;
+    log("concord-score", { summary:"Rated " + ids.join(", "), ids });
+  } else if (tag === "concord-error") { log("concord-error", { summary:"Could not read delivery " + (el.getAttribute("seq") || "") }); return; }
+  else return;
+  settle02(r, m.ts);
+}
+/* The initiator's SELECT / ACCEPT / STOP (concord_initiator.py `advance`), replayed round by round: decision k needs every
+   candidate of round <= k rated by every agent. SUCCESS once the incumbent clears the bar for all agents with nobody
+   missing; BEST_EFFORT once the repair budget is spent. */
+function settle02(r, ts) {
+  if (r.result || r.cancel || !r.init) return;
+  const ag = r.init.participants, tau = r.init.tau, eps = r.init.eps ?? 0.05, TOL = 1e-9;
+  if (!ag.length || ag.some(a => !r.anchors[a])) return;
+  const lex = cid => ag.map(a => norm(r, a, cid)).filter(v => v !== null).sort((x, y) => x - y);
+  const lexGt = (v, u) => { for (let i = 0; i < Math.min(v.length, u.length); i++) { if (v[i] > u[i] + TOL) return true; if (u[i] > v[i] + TOL) return false; } return v.length > u.length; };
+  const accept = (v, u) => { for (let k = 0; k < Math.min(v.length, u.length); k++) if (v[k] >= u[k] + eps - TOL && v.slice(0, k).every((x, i) => x >= u[i] - TOL)) return true; return false; };
+  const anyMissing = () => Object.values(r.raw).some(o => Object.values(o).some(s => s.missing));
+  let star = null;
+  for (let k = 0; k <= r.init.budget; k++) {
+    const pool = r.cands.filter(c => c.round <= k).sort((x, y) => x.round - y.round || ag.indexOf(x.by) - ag.indexOf(y.by));
+    if (!pool.length || !pool.some(c => c.round === k) || pool.some(c => ag.some(a => !r.raw[a]?.[c.id]))) return;   // still waiting
+    const ids = pool.map(c => c.id).filter(id => lex(id).length), feas = ids.filter(id => lex(id).length === ag.length && lex(id)[0] >= tau - TOL);
+    if (!ids.length) return;
+    let cand = (feas.length ? feas : ids)[0]; for (const id of (feas.length ? feas : ids).slice(1)) if (lexGt(lex(id), lex(cand))) cand = id;
+    if (star === null || (cand !== star && accept(lex(cand), lex(star)))) star = cand;
+    const fl = lex(star);
+    if (fl.length === ag.length && fl[0] >= tau - TOL && !anyMissing()) { r.result = { outcome:"SUCCESS", winner:star, by:"bridge", ts }; return; }
+    if (k >= r.init.budget) { r.result = { outcome:"BEST_EFFORT", winner:star, by:"bridge", ts }; return; }
+  }
+}
 function ingest(m) {
   if (ingestAccord(m)) return;
+  if (ingest02(m)) return;
   let el = parseDoc(m.text); if (!el) return;
   if (el.tagName === "concord-resend") { const inner = [...el.children].find(c => c.tagName.startsWith("concord-")); if (!inner) return; el = inner; }
   const rid = el.getAttribute("run_id"); if (!rid) return;
@@ -627,7 +713,7 @@ function agentHtml(r, ctx, a) {
     <h3>How it rated every option</h3><div class="scroll"><table><thead><tr><th>Option</th><th class="num">Score</th><th>Its reasons</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${phases ? `<h3>In ACCORD</h3><ul class="plain">${phases}</ul>` : ""}</section>`;
 }
-const KIND = { "concord-init":"Question opened", "concord-init-reply":"Opening position", "concord-score":"Ratings", "concord-repair":"Repair proposal", "concord-result":"Result", "concord-error":"Asked for a missing message", "concord-resend":"Message sent again", "concord-cancel":"Run cancelled" };
+const KIND = { "concord-init":"Question opened", "concord-init-reply":"Opening position", "concord-score":"Ratings", "concord-repair":"Repair proposal", "concord-result":"Result", "concord-error":"Asked for a missing message", "concord-resend":"Message sent again", "concord-cancel":"Run cancelled", "concord-anchor-reply":"Rated the best and worst outcomes", "concord-missing":"Rating given up on" };
 function feedHtml(r) {
   const items = r.msgs.filter(m => m.tag !== "concord-resend").map(m => { const who = m.tag === "concord-init" ? "Bridge" : pretty(m.from || "?");
     return `<li><div class="when">+${Math.max(0, Math.round(m.ts - (r.t0 ?? m.ts)))} s</div><div><span class="who" style="color:${m.tag === "concord-init" ? "var(--ink)" : colorOf(m.from || "")}">${esc(who)}</span><span class="what"> ${esc(KIND[m.tag] || m.tag)}</span>${m.summary ? `<div class="sum">${esc(m.summary)}</div>` : ""}<details><summary>Raw message</summary><pre class="raw">${esc(m.text)}</pre></details></div></li>`; }).join("");
@@ -797,7 +883,7 @@ function concordChat(r) {
       if (now?.s) h += recapBox("concord", `<b>Round ${k}</b> <span>lowest score ${fmt(prev?.s?.floor)} to ${fmt(now.s.floor)}${now.inc?.id !== prev?.inc?.id ? ", a new best option" : ", did not beat the best option"}.</span>`);
     });
     st3 = done ? "done" : "now";
-  } else if (done) { h += divider("concord", "c3", "SELECT + REPAIR", 3, 4, "none needed") + modMsg("Nobody is below the bar, so no repair round is needed."); st3 = "done"; }
+  } else if (r.result) { h += divider("concord", "c3", "SELECT + REPAIR", 3, 4, "none needed") + modMsg("Nobody is below the bar, so no repair round is needed."); st3 = "done"; }
   out.steps.push({ id:"c3", label:"REPAIR", state:st3, sub:repairs.length ? `${repairs.length}` : (done ? "none" : "…") });
   // 4. STOP
   if (done) h += divider("concord", "c4", "STOP", 4, 4, `${dur(end - r.t0)} in CONCORD`) + verdictCard(r);

@@ -104,7 +104,7 @@ def ingest_moltbook_post(
     """Send one Moltbook post (and its comments) to SCOPE as one session.
 
     `post` is a Moltbook post object; its "comments" list is used when `comments` is not given.
-    `app_name` is the SCOPE application (default: $OBSERVE_APP_NAME, else moltbook-mycelium-poc).
+    `app_name` is the SCOPE application (default: $OBSERVE_APP_NAME, else moltbook-direct-poc).
     Needs OTLP_HTTP_ENDPOINT (or OBSERVE_ENABLED=true) and ioa-observe-sdk==1.0.56.
     Returns the SCOPE session id, or None when tracing is off (then nothing is sent).
     """

@@ -18,14 +18,33 @@ is wrapped in an envelope that names its addressee, and only that agent answers:
 
 The model writes only the JSON; the delivery line (which the initiator uses to bind a reply to the request it sent) is
 copied by code. The handler text the model follows is the upstream `accord-receiver` skill (vendored).
+
+    req = parse_request(text, "careermax")      # (id, request) when `text` is an ACCORD request for careermax
+    if req:
+        await answer("careermax", *req, ask=ask_hermes, broadcast=post_to_bus)
+
+`ask(prompt, chat)` returns the model's reply text; `broadcast(text)` posts one message on the bus. The adapter routes
+every bus message here or to concord.py. No Hermes imports, so this can be tested on its own.
 """
 from __future__ import annotations
 
+import json
+import logging
 import os
 import re
-from typing import Optional, Tuple
+from typing import Awaitable, Callable, Optional, Tuple
+
+try:
+    from .replies import extract_json  # when loaded as a package (Hermes)
+except ImportError:  # pragma: no cover - flat import in tests
+    from replies import extract_json  # type: ignore
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+logger = logging.getLogger("ioc_protocol.accord")
+
+Ask = Callable[[str, str], Awaitable[str]]
+Broadcast = Callable[[str], Awaitable[None]]
+MAX_ANSWER_ATTEMPTS = 3   # the first try plus at most 2 retries when the reply holds no JSON object
 
 _REQUEST = re.compile(r'\A<accord-request to="([A-Za-z0-9_-]{1,64})" id="([^"\n]{1,200})">\n(.*)\n</accord-request>\s*\Z', re.S)
 _DELIVERY = re.compile(r'<accord-delivery\b[^>]*>\s*</accord-delivery>')
@@ -121,3 +140,23 @@ def build_reply(request: str, model_json: str) -> str:
     """The reply the initiator expects: the request's delivery line, a blank line, then the JSON."""
     line = delivery_line(request)
     return f"{line}\n\n{model_json}" if line else model_json
+
+
+async def answer(me: str, req_id: str, request: str, ask: Ask, broadcast: Broadcast,
+                 attempts: int = MAX_ANSWER_ATTEMPTS) -> bool:
+    """Answer one ACCORD phase request: the model writes the JSON, code adds the delivery line and the envelope.
+    A reply with no JSON object is refused and the request asked again, at most `attempts` times in all; after that
+    the initiator's timeout decides. True if a reply was sent."""
+    state = re.search(r'state="([^"]+)"', request)
+    chat = "accord-" + (state.group(1) if state else req_id)
+    prompt = build_prompt(me, request)
+    for attempt in range(1, attempts + 1):
+        data = extract_json(await ask(prompt, chat))
+        if data is not None:
+            await broadcast(wrap_reply(me, req_id, build_reply(request, json.dumps(data, ensure_ascii=False))))
+            return True
+        logger.warning("%s: ACCORD %s: no JSON object in the reply (attempt %d/%d)", me, req_id, attempt, attempts)
+        prompt = ("refused: your reply had no JSON object. Nothing was sent.\nNEXT: reply with ONE JSON object in the "
+                  "shape the handler for this request specifies, and nothing else.\n\n" + build_prompt(me, request))
+    logger.error("%s: ACCORD %s: gave up; the initiator's timeout will decide", me, req_id)
+    return False

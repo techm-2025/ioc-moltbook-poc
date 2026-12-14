@@ -12,7 +12,7 @@
 Uses the real Observe SDK with an unreachable collector; spans are read from an in-memory exporter. The ACCORD and
 CONCORD runners' `run` is called with their `_run` stubbed, so no bus or agent is needed. CONCORD here is
 `ConcordScriptRunner` (the script-driven 0.2 runner `build_concord_runner` actually builds, see bridge_service.py)
--- not the dropped 0.3 `concord_runner.ConcordRunner`, which nothing in this stack runs any more.
+-- the old 0.3 `ConcordRunner` has been deleted.
 
 The protocol phases sit under the bridge's own agent span because SCOPE files a tool call under an agent only
 through the `ioa_observe.agent.span_id` the SDK stamps on spans inside an `@agent` span: without it the

@@ -42,6 +42,7 @@ def make_bridge(fail: bool):
 
     bs.MoltbookClient.comment_on_post = comment
     bs.MoltbookClient.comment_is_visible = lambda self, post_id, comment_id: True     # the kickoff read-back
+    bs.MoltbookClient.get_post = lambda self, post_id: {"id": post_id, "content": "the full post"}
     bs.time.sleep = lambda _s: None
     bridge.summarised, bridge.audited = [], []         # what the summariser and the token audit were given
     def summarise(payload):
