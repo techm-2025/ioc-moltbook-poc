@@ -15,10 +15,10 @@ import urllib3
 import random
 
 from summariser_module import LITELLM_URL, RETRYABLE_STATUS_CODES, summarize_for_moltbook
-from topic_frame import frame_topic, litellm_ask, render as render_frame
+from initiator_inputs import Initiator, litellm_ask
 from bus_client import HttpBus
 from concord_script_runner import ConcordScriptRunner
-from accord_runner import AccordRunner, render_contract
+from accord_runner import AccordRunner, render_contract, roster_agents
 from observability import DEFAULT_APP_NAME, INITIATOR, annotate, current_session_id, scope_marker, traced
 
 try:
@@ -133,9 +133,10 @@ class BridgeConfig:
     )
 
     scenario_facts: str = ""
-    # "per_post": work out the ACCORD terms, knowledge and objectives and the CONCORD worst/best outcomes from each
-    # post (topic_frame.py), falling back to the fixed values above; "fixed": always use the fixed values.
-    topic_framing: str = "per_post"
+    # The initiator's own choices (initiator_inputs.py). "from_agents": the ACCORD key terms and checks are chosen
+    # from the agents' merged frame and the CONCORD worst/best outcomes from the locked contract, falling back to the
+    # fixed values above; "fixed": always the fixed values. Without ACCORD, CONCORD always uses the fixed outcomes.
+    initiator_inputs: str = "from_agents"
 
 
 class BridgeState:
@@ -555,8 +556,8 @@ class MoltbookConcordBridge:
                                     me=cfg.concord_sender_id, reply_timeout=cfg.accord_reply_timeout_seconds,
                                     overall_timeout=cfg.negotiation_timeout_seconds)
                        if cfg.accord_enabled else None)
-        self.frame_ask = (litellm_ask(cfg.litellm_api_key, cfg.litellm_model, LITELLM_URL)
-                          if cfg.litellm_api_key else None)
+        self.initiator_ask = (litellm_ask(cfg.litellm_api_key, cfg.litellm_model, LITELLM_URL)
+                              if cfg.litellm_api_key else None)
         for runner in (self.concord, self.accord):   # each phase re-announces the SCOPE session from its own span
             if runner is not None:
                 runner.announce = self._announce_scope
@@ -665,33 +666,36 @@ class MoltbookConcordBridge:
     def _negotiate(self, topic: Dict[str, Any], on_started=None) -> Dict[str, Any]:
         cfg = self.cfg
         context = build_concord_context(topic, cfg)
-        frame = frame_topic(topic.get("title") or topic.get("name") or "",
-                            topic.get("content") or topic.get("body") or topic.get("text") or "", cfg, self.frame_ask)
-        print(render_frame(frame))
+        initiator = Initiator(cfg, self.initiator_ask)       # its choices come from what the agents say
         accord_info: Optional[Dict[str, Any]] = None
         callback = on_started
         if self.accord is not None:
             if on_started:
                 on_started(f"accord-{int(time.time())}")      # kickoff comment goes up before the (long) ACCORD phase
                 callback = None
-            accord_info = self.accord.run(context, frame.key_terms, frame.required_knowledge, frame.objective_clauses)
+            self.accord.initiator = initiator
+            accord_info = self.accord.run(context, cfg.accord_key_terms, cfg.accord_required_knowledge,
+                                          cfg.accord_objective_clauses)
             if accord_info["status"] != "locked":
                 return {"topic": topic, "protocol": "ACCORD", "status": "accord_failed_no_public_summary",
                         "plan": None, "messages": [], "expected_agents": list(cfg.agent_handles),
                         "session": {"state": "ACCORD_FAILED", "reason": accord_info.get("error")}, "context": context,
-                        "topic_frame": frame.as_dict()}
+                        "initiator_inputs": initiator.choices}
             context += "\n\nIntent agreed by the agents before negotiating (ACCORD):\n" + render_contract(accord_info["contract"])
         # ConcordScriptRunner's params (unlike the dropped 0.3 ConcordRunner) are "tau" (the 0.2 script's
         # own --satisfaction-threshold flag, not "satisfaction_threshold") and "reply_timeout" (seconds of
         # bus silence before mark-missing, not "timeout"/"retries" -- the 0.2 script has no retry knob).
+        contract = accord_info["contract"] if accord_info else None
+        x_reject, x_ideal = initiator.anchors(contract)
+        participants = roster_agents(contract, cfg.agent_handles)   # the paper: the locked roster says who takes part
         payload = self.concord.run(
-            topic, context, frame.x_reject, frame.x_ideal,
+            topic, context, x_reject, x_ideal,
             params={"tau": cfg.concord_satisfaction_threshold, "B": cfg.concord_budget,
                     "reply_timeout": cfg.concord_timeout_seconds},
-            on_started=callback)
+            on_started=callback, agents=participants)
         if accord_info is not None:
             payload["accord_contract"] = accord_info["contract"]
-        payload["topic_frame"] = frame.as_dict()
+        payload["initiator_inputs"] = initiator.choices
         return payload
 
     @traced("graph", "moltbook_topic_negotiation", session=True)
@@ -1027,5 +1031,5 @@ def make_config_from_env() -> BridgeConfig:
         litellm_user_id2=os.getenv("LITELLM_USER_ID2", ""),         
         litellm_model=os.getenv("LITELLM_MODEL", defaults.litellm_model),
         scenario_facts=os.getenv("SCENARIO_FACTS", defaults.scenario_facts),
-        topic_framing=os.getenv("TOPIC_FRAMING", defaults.topic_framing).strip().lower() or defaults.topic_framing,
+        initiator_inputs=os.getenv("INITIATOR_INPUTS", defaults.initiator_inputs).strip().lower() or defaults.initiator_inputs,
     )

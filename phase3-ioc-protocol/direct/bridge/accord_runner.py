@@ -10,6 +10,11 @@ unedited, and sends whatever the script says is next. When the script reports LO
     result["status"]    # "locked" or "failed"
     result["contract"]  # roster, problem_frame, glossary, verifiable_objective, flagged_items
 
+With `runner.initiator` set (an `initiator_inputs.Initiator`), the arguments `key_terms`, `required_knowledge` and
+`objective_clauses` are only the fallback: the GROUND key terms are nominated from the agents' merged frame once FRAME
+closes, and the VERIFY required knowledge and objective clauses are derived from that frame, as the protocol has the
+initiator do. They are written into the script's state just before the request that carries them is built.
+
 Request/reply envelopes (see hermes/.../ioc_protocol/accord.py):
     <accord-request to="<agent>" id="<phase>:<agent>:<attempt>"> ... </accord-request>
     <accord-reply   from="<agent>" id="<phase>:<agent>:<attempt>"> ... </accord-reply>
@@ -254,9 +259,24 @@ def parse_reply(text: str) -> Optional[Tuple[str, str, str]]:
     return (m.group(1), m.group(2), m.group(3)) if m else None
 
 
+def roster_agents(contract: Optional[Dict[str, Any]], configured: Sequence[str]) -> List[str]:
+    """CONCORD's participants: the agents the locked roster names, in the configured order (the first one reports the
+    result). Without a contract or a roster, the configured agents."""
+    named = {str(r.get("identity")) for r in (contract or {}).get("roster") or [] if r.get("identity")}
+    picked = [a for a in configured if a in named]
+    return picked or list(configured)
+
+
 def render_contract(contract: Dict[str, Any], max_atoms: int = 12) -> str:
-    """The locked Intent Contract as plain text for the CONCORD `context`."""
+    """The locked Intent Contract as plain text for the CONCORD `context`: its four parts (paper: Roster, Problem
+    Frame, Glossary, Verifiable Objective), then what is still flagged."""
     lines: List[str] = []
+    roster = [r for r in contract.get("roster") or [] if r.get("identity")]
+    if roster:
+        lines.append("Roster (who takes part, and what each can check):")
+        for r in roster:
+            what = "; ".join(str(x) for x in (r.get("roles") or []) + (r.get("capabilities") or []))
+            lines.append(f"- {r['identity']}: {what}" if what else f"- {r['identity']}")
     atoms = contract.get("problem_frame") or []
     if atoms:
         lines.append("Shared problem frame (agreed by the agents, with how many stated each):")
@@ -300,6 +320,11 @@ class AccordRunner:
         # Called first thing inside run()'s span, before the bus cursor is taken (the bridge posts its SCOPE
         # session marker there, so the agents' turns nest under this phase and the run never reads it).
         self.announce: Optional[Callable[[], None]] = None
+        # The initiator's own choices (`initiator_inputs.Initiator`): the GROUND key terms, nominated from the agents'
+        # merged frame once FRAME has closed, and the VERIFY required knowledge and objective clauses, derived from
+        # that frame. None: the fixed values given to run() are used throughout.
+        self.initiator = None
+        self._task, self._rk, self._oc, self._chosen = "", "[]", "[]", set()
 
     # ------------------------------------------------------------------ the merge script
 
@@ -331,6 +356,24 @@ class AccordRunner:
             raise AccordCliError(str(out.get("error", "error")), str(out.get("next", "")))
         return out["data"]
 
+    def _initiator_choices(self, st: Dict[str, Any], mod) -> None:
+        """Make the initiator's choice for the phase about to be requested, from what the agents have said so far.
+
+        Called with the script's state locked, just before `current_action` builds the next requests: when GROUND is
+        next, the key terms the GROUND request carries; when VERIFY is next, the required knowledge and objective
+        clauses the VERIFY request carries and its merge checks against. Each choice is made once per run."""
+        if self.initiator is None:
+            return
+        upcoming = mod._infer_phase_key(st)
+        if upcoming == "ground" and "terms" not in self._chosen:
+            self._chosen.add("terms")
+            st["key_terms"] = list(self.initiator.key_terms(self._task, st.get("frame") or []))
+        elif upcoming == "verify" and "checks" not in self._chosen:
+            self._chosen.add("checks")
+            knowledge, clauses = self.initiator.checks(self._task, st.get("frame") or [])
+            st["required_knowledge"], st["objective_clauses"] = knowledge, clauses
+            self._rk, self._oc = json.dumps(knowledge), json.dumps(clauses)
+
     def _move_past_clarify(self) -> Tuple[str, Dict[str, str]]:
         """Leave a CLARIFY that did not resolve every ambiguous term, and issue the VERIFY requests.
 
@@ -346,6 +389,7 @@ class AccordRunner:
             left = sorted({str(c.get("term")) for c in st.get("clarify_terms") or []})
             st["clarify_terms"] = []
             st["defects"].append(f"clarify_unresolved: {', '.join(left)}")
+            self._initiator_choices(st, mod)
             action = mod.current_action(st)
             mod._mark_issued(st, action["phase"], list(action["messages"]), action["messages"])
         logger.warning("ACCORD: CLARIFY left %s ambiguous; moving on to %s with the term(s) flagged", left, action["phase"])
@@ -388,6 +432,7 @@ class AccordRunner:
             raise AccordCliError(str(exc), mod._hint_for(str(exc)))
         extras = {} if pending_after else self._merge(phase_key, raw, rk, oc)
         with mod.locked_state(path) as st:
+            self._initiator_choices(st, mod)
             action = mod.current_action(st)
             messages = {r: m for r, m in (action.get("messages") or {}).items() if not mod._is_issued(st, action["phase"], r)}
             if action.get("messages"):
@@ -432,7 +477,10 @@ class AccordRunner:
 
     def _run(self, task: str, key_terms: Sequence[str], required_knowledge: Sequence[str],
              objective_clauses: Sequence[str]) -> Dict[str, Any]:
-        rk, oc = json.dumps(list(required_knowledge)), json.dumps(list(objective_clauses))
+        self._task, self._chosen = task, set()
+        self._rk, self._oc = json.dumps(list(required_knowledge)), json.dumps(list(objective_clauses))
+        if self.initiator is not None:
+            key_terms = ()                                 # nominated from the agents' frame once FRAME closes
         if os.path.exists(self.state_path):
             os.remove(self.state_path)                    # one session per file; `init` resets it anyway
         if self.announce:
@@ -507,7 +555,7 @@ class AccordRunner:
                         continue                              # stale, duplicate or unexpected reply
                     log_turn({"from": agent, "phase": phase, "reply": body})
                     try:
-                        out = self._record_reply(agent, body, rk, oc)
+                        out = self._record_reply(agent, body, self._rk, self._oc)
                     except AccordMergeError as exc:
                         return fail(str(exc))
                     except AccordCliError as exc:

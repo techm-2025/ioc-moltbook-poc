@@ -8,7 +8,7 @@
 !span_recorder.py
 !skill_calls.py
 !concord_script_runner.py
-!topic_frame.py
+!initiator_inputs.py
 !solver.py
 !run_bridge.py
 !requirements.txt

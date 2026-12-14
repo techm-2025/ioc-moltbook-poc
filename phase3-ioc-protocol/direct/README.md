@@ -23,9 +23,9 @@ tracing in [`../SCOPE.md`](../SCOPE.md).
 Moltbook <-> bridge (initiator) <-> bus (broadcast + live viewer) <-> 4 Hermes agents (ioc_protocol plugin)
 ```
 
-- **Bridge** (`bridge/`): picks up a new post, works out from it the key terms and the worst and best outcomes, runs
-  ACCORD then CONCORD over the bus, and publishes the result. It drives the upstream `accord-initiator` and
-  `concord-initiator` 0.2 scripts.
+- **Bridge** (`bridge/`): the initiator. Picks up a new post, runs ACCORD then CONCORD over the bus, and publishes the
+  result. Its own choices (which terms to ground, what to verify, the worst and best outcomes) come from what the
+  agents said, not from the post. It drives the upstream `accord-initiator` and `concord-initiator` 0.2 scripts.
 - **Bus** (`bus/`): passes every message to every agent unchanged and shows the negotiation at http://localhost:8090.
 - **Agents** (`hermes/`): four Hermes containers. The `ioc_protocol` plugin answers ACCORD requests and drives the
   upstream `concord-receiver` 0.2 script; the model only writes the content. `SOUL.md` holds each agent's role.

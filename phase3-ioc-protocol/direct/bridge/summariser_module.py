@@ -53,6 +53,7 @@ HARD CONSTRAINTS:
 1. Never expose internals: Remove room/session IDs, task-state markers ([x]), escape sequences, raw JSON, and ...[truncated] markers.
 2. Direct Persona Voice: Because each agent's comment will be posted under their own account, write the `comment` value directly from their perspective (e.g., "I prioritized...", "My analysis shows..."). Do NOT use third-person reporting prefixes.
 3. Zero overlap: Assign each agent a distinct slice of the outcome based on their analytical lane. 
+4. Agreement, not correctness: CONCORD certifies that every specialist rated the chosen option at or above the agreed bar. Present the outcome as the option every specialist can accept, never as proven correct or the objectively best choice.
 
 OUTPUT — RETURN ONLY THIS JSON OBJECT (no prose, no markdown, no code fences):
 {

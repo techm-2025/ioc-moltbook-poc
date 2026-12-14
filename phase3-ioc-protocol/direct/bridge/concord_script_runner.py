@@ -333,21 +333,21 @@ class ConcordScriptRunner:
 
     @traced("task", "concord")
     def run(self, topic: Dict[str, Any], context: str, x_reject: str, x_ideal: str,
-            params: Optional[Dict[str, Any]] = None, on_started: Optional[Callable[[str], None]] = None
-            ) -> Dict[str, Any]:
+            params: Optional[Dict[str, Any]] = None, on_started: Optional[Callable[[str], None]] = None,
+            agents: Optional[Sequence[str]] = None) -> Dict[str, Any]:
         """Thin, traced entry point (see `observability.traced`): everything happens in `_run`, nested under the
         `concord.task` span this opens, so SCOPE's span tree nests the sub-phase and `run_skill_script` spans
         under it, as SCOPE.md's span tree documents. Nothing is replayed afterwards -- there is no
         CONCORD-run-record turn for this protocol version (see the module docstring)."""
-        return self._run(topic, context, x_reject, x_ideal, params, on_started)
+        return self._run(topic, context, x_reject, x_ideal, params, on_started, agents)
 
     def _run(self, topic: Dict[str, Any], context: str, x_reject: str, x_ideal: str,
-             params: Optional[Dict[str, Any]] = None, on_started: Optional[Callable[[str], None]] = None
-             ) -> Dict[str, Any]:
+             params: Optional[Dict[str, Any]] = None, on_started: Optional[Callable[[str], None]] = None,
+             agents: Optional[Sequence[str]] = None) -> Dict[str, Any]:
         if self.announce:
             self.announce()
         params = params or {}
-        agents = list(self.agents)
+        agents = list(agents or self.agents)          # this run's participants (the ACCORD roster, when there is one)
         tau = params.get("tau", 0.6)
         reply_timeout = float(params.get("reply_timeout", 30.0))
 

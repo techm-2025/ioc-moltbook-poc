@@ -137,6 +137,7 @@ def run_accord(models, **kw):
     try:
         runner = AccordRunner(bus, NAMES, state_path=os.path.join(tempfile.mkdtemp(), "accord.json"), poll_seconds=0.05,
                               reply_timeout=kw.get("reply_timeout", 20), resends=kw.get("resends", 1), overall_timeout=60)
+        runner.initiator = kw.get("initiator")
         result = runner.run(TASK, KEY_TERMS, RK, OC)
     finally:
         parts.stop.set()
@@ -171,6 +172,30 @@ class AccordTests(unittest.TestCase):
         for m in models.values():                                                    # the model got the upstream handlers
             self.assertTrue(m.accord_prompts and "CONVENE_REQUEST" in m.accord_prompts[0])
             self.assertNotIn("<accord-delivery", m.accord_prompts[0].split("=== Request ===")[1])   # delivery line is code's job
+
+    def test_the_initiator_chooses_terms_and_checks_from_the_agents_frame(self):
+        """GROUND's key terms and VERIFY's knowledge and clauses are chosen after FRAME, from the merged frame."""
+        class Initiator:
+            def __init__(self):
+                self.calls = []
+
+            def key_terms(self, task, frame):
+                self.calls.append(("terms", [a["text"] for a in frame]))
+                return ["Arizona State University"]
+
+            def checks(self, task, frame):
+                self.calls.append(("checks", [a["text"] for a in frame]))
+                return ["what each school costs", "jobs", "campus", "risks"], [frame[0]["text"]]
+        init = Initiator()
+        result, bus = run_accord(accord_models(), initiator=init)
+        self.assertEqual(result["status"], "locked", result.get("error"))
+        self.assertEqual([c[0] for c in init.calls], ["terms", "checks"])              # each once, in protocol order
+        self.assertIn("Choose between NYU and Arizona State University", init.calls[0][1])   # the agents' frame
+        ground = [m["text"] for m in bus.msgs if "GROUND_REQUEST" in m["text"]]
+        self.assertTrue(ground and all("Arizona State University" in t and KEY_TERMS[0] not in t for t in ground))
+        self.assertEqual({g["term"] for g in result["contract"]["glossary"]}, {"Arizona State University"})
+        verify = [m["text"] for m in bus.msgs if "VERIFY_REQUEST" in m["text"]]
+        self.assertTrue(verify and all("what each school costs" in t and OC[0] not in t for t in verify))
 
     def test_replies_echo_the_delivery_line_that_the_script_checks(self):
         result, bus = run_accord(accord_models())

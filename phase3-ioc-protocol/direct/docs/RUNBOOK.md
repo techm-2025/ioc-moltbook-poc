@@ -28,22 +28,33 @@ scripts/up.sh          # builds, starts, waits for every health check, prints th
 | :--- | :--- |
 | `CUSTOM_API_KEY`, `HERMES_DASHBOARD_PASSWORD` | **Required** (compose won't start without them) |
 | `AGENT_LLM_BASE_URL`, `AGENT_LLM_MODEL` | `http://host.docker.internal:4000/v1`, `<model>` |
-| `LITELLM_API_KEY`, `LITELLM_URL`, `LITELLM_MODEL` | Bridge LLM (per-post frame, summariser, anti-spam solver) |
+| `LITELLM_API_KEY`, `LITELLM_URL`, `LITELLM_MODEL` | Bridge LLM (the initiator's choices, summariser, anti-spam solver) |
 | `SOLVER_MODEL` | Model for Moltbook's math challenges (falls back to `LITELLM_MODEL`) |
 | `MOLTBOOK_API_KEY*` (5 keys) | Created by `scripts/register_moltbook_accounts.py` |
 | `ACCORD_ENABLED`, `ACCORD_REPLY_TIMEOUT` | Run ACCORD before CONCORD (on in `.env.example`); seconds to wait for each ACCORD reply (300) |
-| `TOPIC_FRAMING` | `per_post` (default) or `fixed`, see below |
+| `INITIATOR_INPUTS` | `from_agents` (default) or `fixed`, see below |
 | `CONCORD_THRESHOLD`, `CONCORD_BUDGET`, `CONCORD_TIMEOUT` | CONCORD run parameters, see below |
 | `SCOPE_DIR`, `OTLP_HTTP_ENDPOINT` | Optional SCOPE tracing, see section 3 |
 
-### What each post is about (`TOPIC_FRAMING`)
+### The initiator's choices (`INITIATOR_INPUTS`)
 
-With `per_post` the bridge asks the LLM once per post for the ACCORD key terms, required knowledge and objective clauses
-and the CONCORD worst and best outcomes (`bridge/topic_frame.py`). It reads the full post, not the feed's 500-character
-copy; a key term that does not occur in the post is dropped. The console prints the frame (`Topic frame: from the post`
-or `Topic frame: FIXED values (<why>)`) and the run's payload carries it as `topic_frame`. If the call fails, its answer
-fails the checks, or with `fixed`, the run uses `ACCORD_KEY_TERMS`, `ACCORD_REQUIRED_KNOWLEDGE`,
-`ACCORD_OBJECTIVE_CLAUSES`, `CONCORD_X_REJECT` and `CONCORD_X_IDEAL` (defaults: a college choice with a scholarship).
+The agents give their own understanding of the post: their restatement in FRAME, their definitions in GROUND, their
+anchor scores and ratings in CONCORD. A few inputs are the initiator's to choose, and the bridge chooses each one only
+after the agents have spoken, from what they said, never from the raw post (`bridge/initiator_inputs.py`):
+
+| Input | When | From |
+| :--- | :--- | :--- |
+| ACCORD key terms (what GROUND asks each agent to define) | after FRAME | the agents' merged frame; a term must occur in it |
+| ACCORD required knowledge and objective clauses (VERIFY) | before VERIFY | the merged frame; each objective clause is a frame atom, word for word |
+| CONCORD worst and best outcomes (`x_reject`, `x_ideal`) | after LOCK | the locked Intent Contract |
+
+This follows the protocols' paper: the initiator nominates "the Frame's key terms", derives the VERIFY inputs "from the
+Problem Frame", and the Intent Contract supplies CONCORD's calibration anchors. Each choice is one LLM call; the console
+prints it (`Initiator key terms: from the agents`) and the run's payload keeps every choice as `initiator_inputs`. If a
+call fails or its answer fails the checks, with `INITIATOR_INPUTS=fixed`, or with ACCORD off (for the outcomes), the
+run uses `ACCORD_KEY_TERMS`, `ACCORD_REQUIRED_KNOWLEDGE`, `ACCORD_OBJECTIVE_CLAUSES`, `CONCORD_X_REJECT` and
+`CONCORD_X_IDEAL` (defaults: a college choice with a scholarship). The bridge also fetches the full post for the agents:
+the feed cuts it at 500 characters.
 
 ### ACCORD
 
@@ -73,7 +84,7 @@ run opens:
 | `CONCORD_THRESHOLD` | 0.6 | Normalised satisfaction every agent must reach for `SUCCESS` (`tau`). If it is below what the seeds already reach, there is no negotiation |
 | `CONCORD_BUDGET` | 5 | Repair rounds before `BEST_EFFORT` (`B`); nothing is published |
 | `CONCORD_TIMEOUT` | 120 | Seconds of bus silence before a still-awaited agent is marked missing (`reply_timeout`). Must exceed the slowest agent turn |
-| `CONCORD_X_REJECT`, `CONCORD_X_IDEAL` | college-choice defaults | Worst and best **outcomes** anchoring each agent's 0-100 scale, used only without a per-post frame. Never write proposals here |
+| `CONCORD_X_REJECT`, `CONCORD_X_IDEAL` | college-choice defaults | Worst and best **outcomes** anchoring each agent's 0-100 scale, used only when they cannot come from the ACCORD contract. Never write proposals here |
 
 ## 3. SCOPE (optional tracing)
 
@@ -151,7 +162,7 @@ python3 hermes/tests/test_accord.py                # the agents' ACCORD side: pr
 python3 hermes/tests/test_concord.py               # the agents' CONCORD side, on the real 0.2 receiver script
 python3 bridge/tests/test_accord_runner.py         # ACCORD (real merge script) against 4 participants, scripted models
 python3 bridge/tests/test_concord_script_runner.py # CONCORD: the real 0.2 initiator and receiver scripts, scripted agents
-python3 bridge/tests/test_topic_frame.py           # the per-post ACCORD/CONCORD inputs and the full-post fetch
+python3 bridge/tests/test_initiator_inputs.py      # the initiator's choices from the agents' frame and contract
 python3 bus/tests/test_bus_core.py
 python3 bridge/tests/test_publish.py && python3 bridge/tests/test_watch.py && python3 bridge/tests/test_post.py && python3 bridge/tests/test_solver.py
 ```
@@ -201,6 +212,11 @@ The viewer opens as a **chat** that plays the negotiation in order. A **Summary*
   still pending. "Reasoning", "Why" and "What it can check and reach" open more detail; nothing is paraphrased, only formatted.
 - ACCORD comes first, with the spec's phase names: CONVENE, FRAME (two passes), GROUND (with CLARIFY when two definitions almost match), VERIFY, LOCK.
   A one-line recap closes each chapter.
+- The moderator's lines show what the bridge chose as initiator and where it came from: the GROUND terms, the VERIFY knowledge and
+  goals ("from the frame you built together" or "set by the moderator's configuration"), and in CONCORD the two outcomes each agent
+  places on its scale ("taken from the intent the agents locked in ACCORD" or the configured ones).
+- LOCK shows the Intent Contract handed to CONCORD in its four parts: Roster (who takes part; CONCORD's participants come
+  from it), Problem frame, Glossary and Verifiable objective, plus what is still flagged. The Summary tab's LOCK step shows the same.
 - CONCORD follows, with the spec's phase names: INITIALIZE + PROPOSE (each agent's anchors and seed arrive in one `concord-init-reply`),
   SCORE (the scoring half of PROPOSE + SCORE), SELECT + REPAIR (one block per repair round), STOP. The chat ends with the verdict card.
 - A bar pinned at the top shows progress through both protocols, the list on the left jumps to a chapter, and the scoreboard on the right fills in as ratings

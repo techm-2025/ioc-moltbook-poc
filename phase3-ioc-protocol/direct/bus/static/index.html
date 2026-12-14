@@ -202,6 +202,11 @@
   .mod { align-self:center; max-width:580px; text-align:center; color:var(--soft); font-size:14px; }
   .mod .tag { display:inline-block; font-size:12px; background:var(--paper); border:1px solid var(--rule); border-radius:99px; padding:1px 9px; margin-right:6px; color:var(--faint); }
   .mod .qdesc { display:block; margin-top:4px; font-size:13.5px; color:var(--soft); }
+  .mod .why { display:block; margin-top:4px; font-size:12.5px; color:var(--faint); }
+  .mod details { margin-top:4px; text-align:left; }
+  .contract { align-self:center; width:100%; max-width:640px; background:var(--paper); border:1px solid var(--rule); border-radius:10px; padding:8px 14px; }
+  .contract .part { padding:4px 0; border-bottom:1px solid var(--rule); } .contract .part:last-of-type { border-bottom:0; }
+  .contract .flags { margin:6px 0 2px; }
   .mod button { all:unset; cursor:pointer; color:var(--focus); font-weight:600; margin-left:6px; } .mod button:focus-visible { outline:2px solid var(--focus); }
   .msg { display:grid; grid-template-columns:36px minmax(0,1fr); gap:10px; max-width:690px; }
   .av { width:36px; height:36px; border-radius:50%; display:grid; place-items:center; color:#fff; font:600 13px var(--sans); margin-top:2px; }
@@ -438,15 +443,17 @@ function accordCells(msgs) {
 }
 function parseContract(ctx) {
   const i = ctx.indexOf("Intent agreed by the agents"); if (i < 0) return null;
-  const c = { atoms:[], glossary:[], checks:[], flagged:"", gaps:[] }; let sect = "";
+  const c = { roster:[], atoms:[], glossary:[], checks:[], flagged:"", gaps:[] }; let sect = "";
   for (const ln of ctx.slice(i).split("\n").slice(1)) {
-    if (ln.startsWith("Shared problem frame")) sect = "atoms"; else if (ln.startsWith("Glossary")) sect = "glossary";
+    if (ln.startsWith("Roster")) sect = "roster";
+    else if (ln.startsWith("Shared problem frame")) sect = "atoms"; else if (ln.startsWith("Glossary")) sect = "glossary";
     else if (ln.startsWith("Acceptance checks")) sect = "checks";
     else if (ln.startsWith("Knowledge gaps")) { c.gaps = ln.replace(/^Knowledge gaps[^:]*:\s*/, "").split("; ").filter(Boolean); sect = ""; }
     else if (ln.startsWith("Flagged, not resolved")) { c.flagged = ln.replace(/^Flagged, not resolved:\s*/, ""); sect = ""; }
     else if (ln.startsWith("- ")) {
       const t = ln.slice(2);
-      if (sect === "atoms") c.atoms.push({ text:t.replace(/\s*\[stated by one agent only\]$/, ""), single:/\[stated by one agent only\]$/.test(t) });
+      if (sect === "roster") { const k = t.indexOf(": "); c.roster.push({ who:k < 0 ? t : t.slice(0, k), what:k < 0 ? "" : t.slice(k + 2) }); }
+      else if (sect === "atoms") c.atoms.push({ text:t.replace(/\s*\[stated by one agent only\]$/, ""), single:/\[stated by one agent only\]$/.test(t) });
       else if (sect === "glossary") { const k = t.indexOf(": "); c.glossary.push({ term:t.slice(0, k), def:t.slice(k + 2), contested:t.slice(k + 2).trim() === "flagged" }); }
       else if (sect === "checks") { const m = t.match(/^(.*) \(assigned to ([^)]+)\)$/); c.checks.push({ text:m ? m[1] : t, who:m ? m[2] : "" }); }
     }
@@ -625,9 +632,18 @@ function accordPanel(r, ctx, i) {
       ${req.length ? `<h3>Who holds the required knowledge</h3><div class="scroll"><table><tbody>${req.map(it => `<tr><td>${esc(it)}</td><td>${holders(it).length ? holders(it).map(a => `${dotOf(a)}${esc(pretty(a))}`).join(" ") : `<span class="pill warn">nobody</span>`}</td></tr>`).join("")}</tbody></table></div>` : ""}` + wait;
   }
   if (!c) return `<p class="note">The contract is not locked yet.</p>`;
-  return phaseHead([["Frame points", c.atoms.length], ["Terms", c.glossary.length], ["Checks", c.checks.length]]) + `<p class="lede">The Intent Contract carried into the negotiation as its starting context.</p>
-    <div class="split2"><div><h3>Acceptance checks</h3><ul class="plain">${c.checks.map(k => `<li>${esc(k.text)} <span class="pill">${esc(pretty(k.who))}</span></li>`).join("") || "<li>none</li>"}</ul></div>
-    <div><h3>Left open</h3>${c.flagged ? `<p class="flags" style="margin:0">${esc(c.flagged)}</p>` : `<p class="note">Nothing was flagged.</p>`}</div></div>`;
+  return phaseHead([["Agents", c.roster.length], ["Frame points", c.atoms.length], ["Terms", c.glossary.length], ["Checks", c.checks.length]]) +
+    `<p class="lede">The Intent Contract handed to CONCORD: who takes part, the shared frame, the agreed terms and how success is checked.</p>` + contractParts(c, true);
+}
+/* The locked Intent Contract's four parts (the paper: Roster, Problem Frame, Glossary, Verifiable Objective), as handed to CONCORD. */
+function contractParts(c, open = false) {
+  const part = (title, n, body) => `<details class="part"${open ? " open" : ""}><summary><b>${title}</b> <span class="soft">${n}</span></summary>${body}</details>`;
+  return part("Roster", `${c.roster.length} agents`, c.roster.length ? ulOf(c.roster.map(x => `${dotOf(x.who)}<b>${esc(pretty(x.who))}</b>${x.what ? ": " + esc(x.what) : ""}`)) : `<p class="note">Not in this contract.</p>`) +
+    part("Problem frame", `${c.atoms.length} points, ${c.atoms.filter(a => !a.single).length} shared`, ulOf(c.atoms.map(a => esc(a.text) + (a.single ? ` <span class="pill">one agent</span>` : "")))) +
+    part("Glossary", `${c.glossary.length} terms, ${c.glossary.filter(g => g.contested).length} flagged`, c.glossary.length ? ulOf(c.glossary.map(g => `<b>${esc(g.term)}</b>: ${g.contested ? `<span class="pill warn">defined differently</span>` : esc(g.def)}`)) : `<p class="note">No terms.</p>`) +
+    part("Verifiable objective", `${c.checks.length} checks${c.gaps.length ? `, ${c.gaps.length} gaps` : ""}`, (c.checks.length ? ulOf(c.checks.map(k => `${esc(k.text)} <span class="pill">${esc(pretty(k.who))}</span>`)) : `<p class="note">No checks.</p>`) +
+      (c.gaps.length ? `<p><b>Knowledge nobody holds:</b> ${c.gaps.map(esc).join("; ")}</p>` : "")) +
+    (c.flagged ? `<p class="flags">Left open (flagged, not resolved): ${esc(c.flagged)}</p>` : "");
 }
 function accordHtml(r, ctx) {
   if (!ctx.accordMsgs.length) return `<section><h2>ACCORD, agreeing on the intent</h2><p class="note">ACCORD was off for this run: the agents went straight to the decision.</p></section>`;
@@ -774,12 +790,30 @@ function promptFor(ph, ctx) {
   if (ph === "frame_0") return "Restate the task in your own words.";
   if (ph === "frame_1") return "Second pass: look at what the others said, then keep, rewrite or drop your points.";
   if (ph === "ground") {
-    const body = Object.values(ctx.cells.ground || {}).map(c => c.rq?.body).find(Boolean) || "", m = body.match(/KEY_TERMS:\s*(\[[\s\S]*?\])/);
-    let terms = []; try { terms = m ? JSON.parse(m[1]) : []; } catch (e) { /* keep empty */ }
-    return "Define these terms as you use them" + (terms.length ? ": " + terms.map(esc).join(", ") + "." : ".");
+    const terms = requestList(ctx, "ground", "KEY_TERMS"), frame = frameAtoms(ctx).join(" \n ").toLowerCase();
+    if (!terms.length) return "Define the key terms as you use them.";
+    const fromFrame = terms.every(t => frame.includes(String(t).toLowerCase()));
+    return "Define these terms as you use them: " + terms.map(t => `<b>${esc(t)}</b>`).join(", ") + "." +
+      `<small class="why">${fromFrame ? "Picked from the frame you built together: each of you gives your own meaning." : "Set by the moderator's configuration, not taken from your frame."}</small>`;
   }
   if (ph === "clarify") return "Some definitions are close but not equal. Say more about what you mean.";
-  return "Say which required knowledge you hold and propose how to check the outcome.";
+  const know = requestList(ctx, "verify", "REQUIRED_KNOWLEDGE"), goals = requestList(ctx, "verify", "OBJECTIVE_CLAUSES");
+  const atoms = new Set(frameAtoms(ctx).map(t => t.trim().toLowerCase()));
+  const fromFrame = goals.length && goals.every(g => atoms.has(String(g).trim().toLowerCase()));
+  return "Say which of this knowledge you hold, and propose how to check each goal." +
+    (know.length ? `<details><summary>Knowledge the task needs (${know.length})</summary>${ulOf(know.map(esc))}</details>` : "") +
+    (goals.length ? `<details><summary>Goals to check (${goals.length})${fromFrame ? ", from your frame" : ""}</summary>${ulOf(goals.map(esc))}</details>` : "") +
+    (know.length || goals.length ? `<small class="why">${fromFrame ? "Derived from the frame you built together." : "Set by the moderator's configuration, not taken from your frame."}</small>` : "");
+}
+/* A JSON list the moderator's request for `phase` carries under `label` (as the ACCORD script writes it). */
+function requestList(ctx, phase, label) {
+  const body = Object.values(ctx.cells[phase] || {}).map(c => c.rq?.body).find(Boolean) || "";
+  const m = body.match(new RegExp(label + ":\\s*(\\[\\]|\\[[\\s\\S]*?\\n\\]|\\[[^\\n]*\\])"));
+  try { return m ? JSON.parse(m[1]) : []; } catch (e) { return []; }
+}
+/* Every point the agents stated in FRAME (both rounds), as text. */
+function frameAtoms(ctx) {
+  return ["frame_0", "frame_1"].flatMap(ph => Object.values(ctx.cells[ph] || {}).flatMap(c => arr(c.json || {}, "atoms").map(x => String(x.text || x))));
 }
 function phaseBlock(ph, ctx, ag) {
   const cs = ag.map(a => [a, ctx.cells[ph]?.[a]]).filter(([, c]) => c); if (!cs.length) return "";
@@ -788,10 +822,7 @@ function phaseBlock(ph, ctx, ag) {
   cs.filter(([, c]) => !c.rp).forEach(([a]) => { h += typingMsg(a); });
   return h;
 }
-function requiredKnowledge(ctx) {
-  const m = Object.values(ctx.cells.verify || {}).map(x => x.rq?.body).find(Boolean)?.match(/REQUIRED_KNOWLEDGE:\s*(\[[\s\S]*?\n\])/);
-  try { return m ? JSON.parse(m[1]) : []; } catch (e) { return []; }
-}
+function requiredKnowledge(ctx) { return requestList(ctx, "verify", "REQUIRED_KNOWLEDGE"); }
 function accordChat(r, ctx) {
   const ag = agentsOf(r), c = ctx.contract, out = { html:"", steps:[] };
   STEPS_A.forEach((st, i) => {
@@ -814,7 +845,9 @@ function accordChat(r, ctx) {
         h += recapBox("accord", `<b>${nChecks} checks proposed.</b> <span>${req.length ? (nobody ? `${nobody} required knowledge item${nobody === 1 ? "" : "s"} nobody holds.` : "Every required knowledge item has a holder.") : ""}</span>`);
       }
     }
-    if (st.id === "a5" && c) h += recapBox("accord", `<b>Intent locked.</b> <span>${c.atoms.length} task points, ${c.glossary.length} terms, ${c.checks.length} checks.${c.flagged ? " Left open: " + esc(c.flagged) : ""}</span>`);
+    if (st.id === "a5" && c) h += modMsg("Intent locked. This contract goes to CONCORD as its starting point.") +
+      `<div class="contract">${contractParts(c)}</div>` +
+      recapBox("accord", `<b>Intent locked.</b> <span>${c.roster.length ? c.roster.length + " agents, " : ""}${c.atoms.length} task points, ${c.glossary.length} terms, ${c.checks.length} checks.</span>`);
     out.html += h;
   });
   return out;
@@ -844,7 +877,7 @@ function verdictCard(r) {
   const cells = v.focus ? v.ag.map(a => { const s = norm(r, a, v.focus.id); return `<div><b style="color:${s !== null && s < v.tau ? "var(--bad)" : "var(--ink)"}">${fmt(s)}</b><span>${dotOf(a)}${esc(pretty(a))}</span></div>`; }).join("") : "";
   return `<div class="cverdict ${v.cls}"><span class="cst">${v.label}</span><div class="big">${esc(v.head)}</div>${v.sub ? `<p>${esc(v.sub)}</p>` : ""}${cells ? `<div class="vgrid">${cells}</div>` : ""}</div>`;
 }
-function concordChat(r) {
+function concordChat(r, ctx = {}) {
   const ag = agentsOf(r), n = ag.length, tau = r.init.tau, done = !!(r.result || r.cancel), out = { html:"", steps:[] };
   if (r.pending) return { html:"", steps:["INITIALIZE", "SCORE", "REPAIR", "STOP"].map((l, i) => ({ id:"c" + (i + 1), label:l, state:"todo", sub:"…" })) };
   const inits = r.msgs.filter(m => m.tag === "concord-init-reply").sort((a, b) => a.ts - b.ts), scoreMsgs = r.msgs.filter(m => m.tag === "concord-score").sort((a, b) => a.ts - b.ts);
@@ -852,7 +885,9 @@ function concordChat(r) {
   const allInit = inits.length >= n, lastInit = inits.length ? Math.max(...inits.map(m => m.ts)) : r.t0;
   const s0 = scoreMsgs.filter(m => (m.ids || []).length && m.ids.every(id => seedIds.has(id))), s0Done = s0.length >= n, end = r.result?.ts || r.cancel?.ts;
   // 1. INITIALIZE (anchors) + PROPOSE (one seed per agent)
-  let h = divider("concord", "c1", "INITIALIZE + PROPOSE", 1, 4, allInit ? dur(lastInit - r.t0) : "in progress") + modMsg("Each of you: propose the option that suits your role, and rate it.");
+  let h = divider("concord", "c1", "INITIALIZE + PROPOSE", 1, 4, allInit ? dur(lastInit - r.t0) : "in progress") + modMsg("First place the two outcomes on your own 0 to 100 scale, then propose the option that suits your role and rate it." +
+    (r.init?.x_reject || r.init?.x_ideal ? `<details><summary>The two outcomes</summary><p><b>Worst:</b> ${esc(r.init.x_reject || "")}</p><p><b>Best:</b> ${esc(r.init.x_ideal || "")}</p></details>` +
+      `<small class="why">${ctx.contract ? "Taken from the intent the agents locked in ACCORD." : "Set by the moderator's configuration (no ACCORD contract)."}</small>` : ""));
   inits.forEach(m => { const cd = r.cands.find(c => c.by === m.from && c.seed); if (cd) h += proposalBubble(r, cd, tau, r.t0); });
   if (!done) ag.filter(a => !inits.find(m => m.from === a)).forEach(a => { h += typingMsg(a); });
   if (allInit) h += recapBox("concord", `<b>${seeds.length} options</b> <span>proposed. Now each agent rates the others' options.</span>`);
@@ -932,7 +967,7 @@ function boardHtml(r, ctx) {
     <div class="kv"><span>Repair rounds</span><b>${reps} of ${r.init?.budget ?? 0}</b></div><div class="kv"><span>Time</span><b>${acc ? `ACCORD ${acc.time} · ` : ""}CONCORD ${ct}</b></div>${acc ? acc.html : ""}</aside>`;
 }
 function chatHtml(r, ctx, which) {
-  const A = ctx.accordMsgs.length ? accordChat(r, ctx) : null, C = concordChat(r);
+  const A = ctx.accordMsgs.length ? accordChat(r, ctx) : null, C = concordChat(r, ctx);
   const link = kind => s => `<a class="${kind} ${s.state}" href="#${s.id}"><i></i>${esc(s.label)}</a>`;
   if (which === "accord" && !A) return `<p class="empty">No ACCORD messages for this run.</p>`;
   const rail = `<nav class="rail" aria-label="Phases">${which === "accord" ? `<h4>ACCORD</h4>${A.steps.map(link("accord")).join("")}` : `<h4>CONCORD</h4>${C.steps.map(link("concord")).join("")}`}</nav>`;

@@ -50,10 +50,10 @@ def make_bridge():
                  ("ACCORD_ENABLED", "")):
         os.environ[k] = v
     bridge = bs.MoltbookConcordBridge(bs.make_config_from_env())
-    bridge.frame_ask = None                    # no LLM: the topic frame falls back to the fixed values
+    bridge.initiator_ask = None                # no LLM: the initiator uses the fixed values
     seen_at_start = []
 
-    def run(topic, context, x_reject, x_ideal, params=None, on_started=None):
+    def run(topic, context, x_reject, x_ideal, params=None, on_started=None, agents=None):
         seen_at_start.extend(POSTS)            # what was on the bus when the protocol began
         if topic.get("fail"):
             raise RuntimeError("bus down")
