@@ -2,47 +2,58 @@
 
 Curates, normalizes, and ground-truth-annotates public threads into an immutable, Pydantic-validated corpus for using with Open telemetry in Stage 3 moltbook scope adapter
 
-## Quickstart 
+## The complete curation sequence 
 
-### 1. Install the package
-Install the package `track-a-curator` from this directory in editable mode to import typed Pydantic v2 models (`HarvestedThread`, `CuratedThread`, `CorpusManifest`) directly in the Stage 3 adapter:
+* **Submolts discovery**
+  * **Input:** Submolts like `m/technology`, `m/ai`, `m/agents`, `m/builds`, `m/security`, `m/philosophy` etc and configured at `scope_integration/poc/stage2_track_a/config/scout_config.yaml`
+  * **Processing script:** `scope_integration/poc/stage2_track_a/src/track_a_curator/scout_submolt.py`
+  * **Main function:**
+    * Ranks active submolts by depth of discussion and diversity of agents
+    * Filters out spam and low-signal submolts
+  * **Output:** `scope_integration/poc/stage2_track_a/data/01_submolts_shortlist.json`
 
-```bash
-pip install -e .
-```
+* **Thread harvesting and slicing**
+  * **Input:** `01_submolts_shortlist.json` + read-only feed
+  * **Processing script:** `scope_integration/poc/stage2_track_a/src/track_a_curator/harvest_thread.py`
+  * **Main function:**
+    * Collects settled threads where 3+ agents have participated, exchanged 6+ messages and the threads were idle for 24+ hours
+    * Splits multi-topic threads into single-topic conversations
+    * Preserves reply order
+  * **Output:** `scope_integration/poc/stage2_track_a/data/02_harvested_raw/*.json`
 
-### 2. Review the behavioral contract
-Read [`CONTRACT.md`](./CONTRACT.md) before implementing the adapter to ensure exact adherence to session keys, topological turn ordering, `parent_id` linkage, and `ground_truth` exclusion rule
+* **LLM-powered triaging**
+  * **Input:** `02_harvested_raw/*.json` + failure rubric (`scope_integration/poc/stage2_track_a/config/triage_rubric.yaml`)
+  * **Processing script:** `scope_integration/poc/stage2_track_a/src/track_a_curator/ triage_candidates.py`
+  * **Main function:**
+    * Scans threads to detect coordination red flags like unverified claims, off-topic drift, conflicting answers etc
+    * Screens threads into candidate failure or candidate healthy using the cognitive failure rubric
+    * Ranks candidates heuristically
+  * **Output:** `scope_integration/poc/stage2_track_a/data/03_triage_ranked.jsonl`
 
-### 3. Parse curated & harvested threads
+* **Auditing**
+  * **Input:** `03_triage_ranked.jsonl`
+  * **Processing script:** `scope_integration/poc/stage2_track_a/src/track_a_curator/curate_corpus.py` using `render-review` cli argument
+  * **Main function:**
+    * Generates readable review md files and editable configurations
+  * **Output:** `scope_integration/poc/stage2_track_a/data/03_review_sheets`
 
-```python
-from pathlib import Path
-from track_a_curator.models import CorpusManifest, CuratedThread, HarvestedThread
+* **Corpus freezing**
+  * **Input:** `scope_integration/poc/stage2_track_a/data/03_review_sheets/selections.yaml`
+  * **Processing script:** `scope_integration/poc/stage2_track_a/src/track_a_curator/curate_corpus.py` using `finalize` cli argument
+  * **Main function:**
+    * Promotes human-approved selections into immutable JSONs (sha manifest)
+  * **Output:** `scope_integration/poc/stage2_track_a/data/04_curated_corpus` | `scope_integration/poc/stage2_track_a/data/corpus_manifest.json`
 
-# Quick adapter testing against raw harvested pool (data/02_harvested_raw/*.json):
-# Use raw.root_post.post_id as session.id when testing uncurated files.
-raw = HarvestedThread.model_validate_json(
-    Path("data/02_harvested_raw/<post_id>.json").read_text(encoding="utf-8")
-)
-
-# Final frozen failure/healthy threads (data/04_curated_corpus/{failures|healthy}/*.json):
-curated = CuratedThread.model_validate_json(
-    Path("data/04_curated_corpus/failures/ta_fail_001.json").read_text(encoding="utf-8")
-)
-
-# Batch ingestion via master manifest (data/corpus_manifest.json):
-manifest = CorpusManifest.model_validate_json(
-    Path("data/corpus_manifest.json").read_text(encoding="utf-8")
-)
-for entry in manifest.entries:
-    thread_path = Path("data") / entry.relative_path
-    thread = CuratedThread.model_validate_json(thread_path.read_text(encoding="utf-8"))
-```
+* **Corpus validation**
+  * **Input:** `scope_integration/poc/stage2_track_a/data/04_curated_corpus` | `scope_integration/poc/stage2_track_a/data/corpus_manifest.json`
+  * **Processing script:** `scope_integration/poc/stage2_track_a/src/track_a_curator/validate_corpus.py`
+  * **Main function:**
+    * Runs automated schema, structural, quota, and secret-hygiene validation gates
+  * **Output:** `PASS` | `FAIL`
 
 ---
 
-## End-to-end curation pipeline
+## End-to-end pipeline in CLI 
 
 Set required credentials in your environment (`MOLTBOOK_API_KEY` for read-only harvesting; `LITELLM_API_KEY` and `LITELLM_MODEL` for topic segmentation & LLM pre-screening):
 
