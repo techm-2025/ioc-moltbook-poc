@@ -46,8 +46,7 @@ class InitiatorScriptTest(unittest.TestCase):
         self.assertIn("--agents", completed.stdout)
 
     def test_self_contained_runs_isolated(self):
-        """The script bundles its own copy of ioc_concord 0.1.0 (no runtime `import ioc_concord`), so it
-        needs no PYTHONPATH and runs under `-I` (ignores the environment and site packages)."""
+        """No runtime `import ioc_concord`, so the script needs no PYTHONPATH and runs under `-I`."""
         with open(concord02_path("initiator"), encoding="utf-8") as fh:
             source = fh.read()
         self.assertNotIn("\nimport ioc_concord", source)

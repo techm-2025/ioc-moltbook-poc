@@ -1,27 +1,11 @@
 #!/usr/bin/env python3
 """Replay a recorded run into SCOPE as a new session, without calling a model.
 
-The direct stack's version of MAS-Lab's `mas-lab telemetry push`: a run is recorded once and can be sent to
-SCOPE again, "as if it were happening now", to re-test SCOPE (detectors, cost, ACCORD/CONCORD metrics) for free.
-
-Sources
-  traces/<session>/            the span recording of a run (span_recorder.py; OBSERVE_RECORD_DIR, on by default
-                               in docker-compose.yml): bridge.jsonl + one <agent>.jsonl per agent
-  file.jsonl ...               any OTLP/JSON lines ({"resourceSpans": [...]}, ids in hex)
-  --from-clickhouse <session>  a session SCOPE already stored, read from its ClickHouse (`docker exec`), for runs
-                               made before the recorder existed. Attribute values come back as text, as SCOPE
-                               stores them.
-
-What a replay changes
-  * session.id: same "<app>_" prefix, new UUID; every trace id and span id: new random ids. Every string
-    attribute that names one of the old ids (the [scope-session: ...] markers in prompts, ioa_observe.agent.span_id)
-    is rewritten too, so parent/child links and the agents' nesting under the bridge's phases survive.
-  * timestamps: shifted so the run ends now. Epoch-second attributes named `*_at` / `*_time` (session.started_at,
-    ioa_start_time, which SCOPE lists the session by, agent_chain_start_time) move with them, as numbers or text,
-    and so do epoch times written inside text that fall within the run (the ACCORD lock record's timing and the
-    CONCORD run record's phase marks, which SCOPE reads the protocols' token windows from).
-  * session.end is sent last, after the other spans landed, because SCOPE starts analysing on session.end.
-  * --app-name files the replay under another SCOPE application (service.name, application.id, session prefix).
+Reads span recordings from `traces/<session>/` (made by span_recorder.py), raw OTLP/JSON .jsonl
+files, or `--from-clickhouse <session>` (a session SCOPE already stored). Rewrites every id to a
+new one and shifts every timestamp, including epoch times embedded in text, so the run ends now;
+`session.end` is sent last, since that's when SCOPE starts analysing a session. `--app-name` files
+the replay under another SCOPE application.
 
 Examples (from phase3-ioc-protocol/direct, SCOPE's collector on localhost:4318):
   python scripts/replay_to_scope.py traces/moltbook-direct-poc_713d5d3b-... --dry-run
@@ -53,8 +37,7 @@ APP_KEYS = ("service.name", "application.id", "application_id")
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 NS = 1_000_000_000
 TIME_KEY = re.compile(r"(_at|_time)$")
-# A standalone epoch-seconds number inside text (JSON in a span's input/output). It is moved only when it falls within
-# the recorded run's own time range (Rewriter.text_window), so counts and ids that merely look like one stay as they are.
+# A standalone epoch-seconds number in text, moved only within the run's own time range (Rewriter.text_window).
 TEXT_TIME = re.compile(r"(?<![\w.])(1\d{9})(\.\d+)?(?![\w.])")
 
 # One span with what it needs to be re-sent: (resource, scope, span), each an OTLP/JSON dict.
@@ -224,9 +207,8 @@ class Rewriter:
         return TEXT_TIME.sub(self._text_time, value)
 
     def _text_time(self, m: "re.Match[str]") -> str:
-        """An epoch time written in text: the ACCORD lock record's `"timing": {"started_at", "locked_at"}`, the CONCORD
-        run record's phase `marks` ([[time, phase], ...]) and `seen` times. SCOPE reads the ACCORD cost window and
-        CONCORD's per-phase token split from them, so they have to move with the spans."""
+        """An epoch time written in text (ACCORD lock timing, CONCORD phase marks); SCOPE reads cost and
+        token-split windows from them, so they have to move with the spans."""
         lo, hi = self.text_window
         number = float(m.group(0))
         if not lo <= number <= hi:
@@ -238,9 +220,8 @@ class Rewriter:
         return str(int(value) + self.delta_ns)
 
     def _epoch(self, key: str, raw: Any) -> Optional[str]:
-        """`raw` moved by the replay's shift when `key` names a time (`*_at`, `*_time`: session.started_at,
-        ioa_start_time, agent_chain_start_time...) and `raw` is epoch seconds; else None. SCOPE dates a session
-        by its `ioa_start_time`, so a replay that left it alone was listed at the original run's time."""
+        """`raw` moved by the replay's shift when `key` names a time and `raw` is epoch seconds; else None.
+        SCOPE dates a session by its `ioa_start_time`, so this has to move with the rest."""
         if not TIME_KEY.search(key):
             return None
         try:

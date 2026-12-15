@@ -74,26 +74,18 @@ class BridgeConfig:
     submolt_display_name: str = "Private Agent Logic Exchange"
     submolt_description: str = "A restricted room for back-end multi-agent synchronization."
 
-    # CONCORD (replaces Mycelium): the bus is the broadcast channel, the bridge is the initiator.
+    # CONCORD: the bus is the broadcast channel, the bridge is the initiator.
     bus_url: str = ""
-    # Which CONCORD runner build_concord_runner() builds. Only "scripts" (ConcordScriptRunner, driving the
-    # real concord-initiator 0.2.0 script) is supported; see build_concord_runner's docstring.
-    protocol_driver: str = "scripts"
     concord_sender_id: str = "bridge"
-    # Named so the 0.2 script's own `-<8hex>.json` suffix (added at `init` time) lands on
-    # `concord-state-<8hex>.json` -- the exact filename SCOPE's cognition-protocols metrics source matches
-    # with `concord-state-([0-9a-f]+)\.json` to find this run's state_id. A stem SCOPE's regex does not
-    # recognise (e.g. the old `concord_bridge.json`) makes every reply SCOPE reads carry a `state=` it
-    # cannot anchor to a run, so it skips every one of them -- CONCORD's step/candidate/round metrics come
-    # out empty although the run itself succeeded.
+    # Named so the 0.2 script's `-<8hex>.json` suffix lands on `concord-state-<8hex>.json`, the exact pattern
+    # SCOPE's cognition-protocols metrics source matches to find this run's state_id.
     concord_state_path: str = "concord-state.json"
     concord_satisfaction_threshold: str = "0.6"
     concord_budget: int = 5                  # repair rounds before BEST_EFFORT
-    # Must exceed the slowest agent turn (Hermes' own `ask_timeout`, default 240s -- see
-    # hermes/agents/common/plugins/ioc_protocol/adapter.py); 300 gives it margin.
+    # Must exceed the slowest agent turn (Hermes' own `ask_timeout`, default 240s); 300 gives it margin.
     concord_timeout_seconds: int = 300       # ConcordScriptRunner's reply_timeout: bus silence before mark-missing
-    # ACCORD (optional pre-step): the agents first establish shared intent (roster, problem frame, glossary, acceptance
-    # checks); the locked Intent Contract goes into the CONCORD `context`. Off by default.
+    # ACCORD (optional pre-step): the agents first establish shared intent; the locked Intent Contract goes
+    # into the CONCORD `context`. Off by default.
     accord_enabled: bool = False
     accord_state_path: str = "accord_state.json"
     accord_reply_timeout_seconds: int = 300
@@ -133,9 +125,8 @@ class BridgeConfig:
     )
 
     scenario_facts: str = ""
-    # The initiator's own choices (initiator_inputs.py). "from_agents": the ACCORD key terms and checks are chosen
-    # from the agents' merged frame and the CONCORD worst/best outcomes from the locked contract, falling back to the
-    # fixed values above; "fixed": always the fixed values. Without ACCORD, CONCORD always uses the fixed outcomes.
+    # The initiator's own choices (initiator_inputs.py). "from_agents": derived from the agents' merged frame
+    # and locked contract, falling back to the fixed values above; "fixed": always the fixed values.
     initiator_inputs: str = "from_agents"
 
 
@@ -265,8 +256,7 @@ class MoltbookClient:
                 return self.get_submolt(name)
 
     def solve_challenge_legacy(self, text: str) -> float:
-        # 1. Strip ALL punctuation. Only keep letters, numbers, and spaces.
-        # This prevents Moltbook's random noise symbols (/, -, *, +) from triggering the wrong math operation.
+        # Strip punctuation so Moltbook's random noise symbols (/, -, *, +) don't trigger the wrong operation.
         clean_text = re.sub(r'[^a-zA-Z0-9\s]', ' ', text).lower()
         
         number_map = {
@@ -455,8 +445,7 @@ class MoltbookClient:
                 if not cid:
                     print(f"[KICKOFF] attempt {attempt}: no comment id in the response (keys: {sorted(data)}); cannot check it")
                     return data
-                # Moltbook shows a new comment only after a delay (seen: more than 6 s), so poll
-                # for a while before deciding it is missing; reposting too early would duplicate it.
+                # Moltbook shows a new comment only after a delay, so poll before deciding it is missing.
                 waited = 0
                 while True:
                     time.sleep(wait_seconds if waited == 0 else poll_seconds)
@@ -528,22 +517,7 @@ Four agents are reviewing this topic from finance, career value, student experie
 
 
 def build_concord_runner(cfg: BridgeConfig, bus) -> ConcordScriptRunner:
-    """The CONCORD runner for `cfg.protocol_driver` (`PROTOCOL_DRIVER` in the environment).
-
-    Only `"scripts"` (the default) is supported: `ConcordScriptRunner`, driving the real
-    concord-initiator 0.2.0 script as a subprocess. `"legacy"` -- the 0.3.0 `ConcordRunner` this replaced,
-    since deleted with the vendored 0.3 library -- was dropped once the agents' `ioc_protocol` plugin moved to the concord-receiver 0.2.0
-    script: `ConcordRunner`'s vendored `ioc_concord` 0.3.0 `Agent` has no `version` attribute on its
-    messages and the 0.2 receiver ignores them, so a run under `legacy` would never get a reply and hang
-    until `overall_timeout`. Asking for it fails loudly here instead."""
-    if cfg.protocol_driver == "legacy":
-        raise ValueError(
-            "PROTOCOL_DRIVER=legacy is no longer supported: the 0.3.0 ConcordRunner cannot talk to the "
-            "0.2 concord-receiver script the agents now run (it ignores 0.3's un-versioned messages). "
-            "Use PROTOCOL_DRIVER=scripts (the default)."
-        )
-    if cfg.protocol_driver != "scripts":
-        raise ValueError(f"Unknown PROTOCOL_DRIVER: {cfg.protocol_driver!r} (supported: 'scripts')")
+    """The CONCORD runner: the upstream concord-initiator 0.2 script, driven as a subprocess."""
     return ConcordScriptRunner(
         bus, cfg.agent_handles, me=cfg.concord_sender_id,
         state_path=cfg.concord_state_path, overall_timeout=cfg.negotiation_timeout_seconds)
@@ -610,18 +584,9 @@ class MoltbookConcordBridge:
         """ACCORD (optional) then CONCORD for `topic`; blocks until the run ends. Returns the payload the summariser
         reads; only `status == "session_complete"` (CONCORD outcome SUCCESS) is published.
 
-        With SCOPE tracing on, the run's SCOPE session is announced on the bus (`[scope-session: <id> trace=..
-        parent=..]`) and closed after the protocols end. The ACCORD and CONCORD runners announce it again from inside
-        their own span (`announce`), so the agents' turns nest under the phase they belong to. The agents'
-        ioc_protocol adapter tags their prompts with the marker in force, and the scope_observe plugin files their
-        own LLM calls under this session and that span. Every line goes out before a runner takes its bus cursor
-        or after the run, so the protocol runners never read them.
-
-        It runs as the bridge's own agent span (`moltbook_bridge`, the ACCORD and CONCORD initiator): SCOPE shows
-        `accord.task` and `concord.task` under it, and it beside `moltbook_fetch_topic.task` and `summarize.task`.
-        That span is what files the protocol scripts' `run_skill_script` calls under an agent in SCOPE: the SDK stamps
-        `ioa_observe.agent.span_id` only on spans inside an `@agent` span, and SCOPE links a tool call to its agent by
-        that id alone. Without it SCOPE's Cognition protocols worker sees none of those calls."""
+        With SCOPE tracing on, the run's SCOPE session is announced on the bus and closed after the protocols
+        end. It runs as the bridge's own agent span (`moltbook_bridge`): the SDK stamps `ioa_observe.agent.span_id`
+        only on spans inside an `@agent` span, which is how SCOPE links the protocol scripts' tool calls to it."""
         sid = current_session_id()
         if sid:
             self._announce_scope()
@@ -638,13 +603,10 @@ class MoltbookConcordBridge:
             self._post_scope_line(marker)
 
     def topology(self) -> Dict[str, Any]:
-        """Who talks to whom, as SCOPE's `gen_ai.ioa.graph` ({nodes, edges}). Node ids are the agent ids SCOPE records.
-
-        A star: the bridge (`moltbook_bridge`) is the ACCORD and the CONCORD initiator, sends every phase request on
-        the broadcast bus it runs, and reads every specialist's answer there. The specialists never address one
-        another; in CONCORD they do read and rate each other's proposals on the bus, which the edge labels say rather
-        than a mesh of agent-to-agent edges (SCOPE's layered layout drew that mesh as a chain and hid the star).
-        The summariser is a tool the bridge calls (`consensus_summarizer.tool`), not an agent, so it is not a node."""
+        """Who talks to whom, as SCOPE's `gen_ai.ioa.graph` ({nodes, edges}). Node ids are the agent ids SCOPE
+        records. A star: the bridge is the ACCORD and CONCORD initiator; the specialists never address one
+        another directly (in CONCORD they rate each other's proposals on the bus, noted in the edge labels
+        instead of a mesh). The summariser is a tool the bridge calls, not an agent, so it is not a node."""
         agents = list(self.cfg.agent_handles)
         roles = {
             INITIATOR: "The Moltbook bridge: ACCORD and CONCORD initiator; runs the broadcast bus the agents talk on",
@@ -660,9 +622,8 @@ class MoltbookConcordBridge:
         return {"nodes": nodes, "edges": edges}
 
     def declare_topology(self) -> None:
-        """Put the topology on the active graph span, so SCOPE draws it instead of guessing hand-offs from the order
-        agent calls start in. SCOPE finds the declared graph by the graph span's own `application_id`, which the SDK
-        sets only on `session.start`."""
+        """Put the topology on the active graph span, so SCOPE draws it instead of guessing hand-offs from call
+        order. SCOPE finds it by the graph span's own `application_id`, set only on `session.start`."""
         annotate(**{"gen_ai.ioa.graph": json.dumps(self.topology()),
                     "application_id": os.getenv("OBSERVE_APP_NAME") or DEFAULT_APP_NAME})
 
@@ -691,9 +652,8 @@ class MoltbookConcordBridge:
                         "session": {"state": "ACCORD_FAILED", "reason": accord_info.get("error")}, "context": context,
                         "initiator_inputs": initiator.choices}
             context += "\n\nIntent agreed by the agents before negotiating (ACCORD):\n" + render_contract(accord_info["contract"])
-        # ConcordScriptRunner's params (unlike the dropped 0.3 ConcordRunner) are "tau" (the 0.2 script's
-        # own --satisfaction-threshold flag, not "satisfaction_threshold") and "reply_timeout" (seconds of
-        # bus silence before mark-missing, not "timeout"/"retries" -- the 0.2 script has no retry knob).
+        # ConcordScriptRunner's params are "tau" (the 0.2 script's --satisfaction-threshold flag) and
+        # "reply_timeout" (seconds of bus silence before mark-missing; the 0.2 script has no retry knob).
         contract = accord_info["contract"] if accord_info else None
         x_reject, x_ideal = initiator.anchors(contract)
         participants = roster_agents(contract, cfg.agent_handles)   # the paper: the locked roster says who takes part
@@ -749,9 +709,7 @@ class MoltbookConcordBridge:
         raise ValueError(f"No topic found with id: {post_id}")
 
     def fetch_proxy_usage(self, api_key: str, user_id: str) -> Dict[str, Any]:
-        """
-        Fetch cumulative spend and token usage from LiteLLM proxy via /user/info using Decimal precision.
-        """
+        """Cumulative spend and token usage from the LiteLLM proxy's /user/info, with Decimal precision."""
         if not api_key or not user_id:
             return {"total_tokens": 0, "spend": Decimal("0.0")}
         
@@ -812,7 +770,6 @@ class MoltbookConcordBridge:
         per_agent_cost = hermes_cost / Decimal(num_agents) if hermes_cost > Decimal("0") else Decimal("0")
         per_agent_tokens = hermes_tokens // num_agents if hermes_tokens > 0 else 0
 
-        # the report
         print("\n" + "="*80)
         print(" 📊 SESSION RUN TOKEN & COST BREAKDOWN (DELTA TRACKING)")
         print("="*80)
@@ -908,22 +865,15 @@ class MoltbookConcordBridge:
     def publish_summarized_result(self, post_id: str, consensus_payload: Dict[str, Any],
                                   baseline_snapshot: Dict[str, Dict[str, Any]],
                                   summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """
-        Extracts isolated agent outputs and posts them as nested sub-replies, then prints the token use since
-        `baseline_snapshot` (get_proxy_snapshot, taken before the run). Includes a console-print safeguard for demo purposes.
-        """
+        """Posts the agent outputs as nested sub-replies, then prints the token use since `baseline_snapshot`."""
         parent_comment_id: Optional[str] = None
         # What actually reached Moltbook (network or verification errors are caught below).
         published: Dict[str, Any] = {"root": False, "replies": [], "failed_replies": []}
-        # The summariser's result, from summarize_phase; made here when not given.
         if summary is None:
             summary = self.summarize_consensus_for_moltbook(consensus_payload)
         consensus_text = summary.get("consensus_outcome", "").strip()
         agent_comments = summary.get("agent_comments", [])
 
-        # =========================================================
-        # 🚨PRINT CONSENSUS TO COLAB CONSOLE FIRST
-        # =========================================================
         print("\n" + "="*70)
         print("🏆 FINAL NEGOTIATION CONSENSUS REACHED 🏆")
         print("="*70)
@@ -935,13 +885,11 @@ class MoltbookConcordBridge:
             print(item.get('comment'))
         print("="*70 + "\n")
 
-        # Publish Primary Core Summary under Root Client Identity
         root_comment_content = f"### Negotiation Consensus Summary\n\n{consensus_text}"
 
         try:
             print("Attempting to publish primary root consensus node to Moltbook...")
             root_response = self.moltbook.comment_on_post(post_id=post_id, content=root_comment_content)
-            # 3. Pull out the assigned comment ID to anchor the threaded tree
             parent_comment_id = root_response.get("comment", {}).get("id")
             published["root"] = bool(parent_comment_id)
             if not parent_comment_id:
@@ -949,16 +897,15 @@ class MoltbookConcordBridge:
                 summary["published"] = published
                 return summary
 
-            # --- INDEX SETTLE WINDOW ---
             print(f"Root comment created (ID: {parent_comment_id}). Waiting 12s for Moltbook search index to propagate...")
             time.sleep(12.0)
 
         except Exception as e:
-            # Catch the 400 Incorrect Answer error so the Colab cell finishes gracefully!
+            # Keep going even if the root comment's verification challenge fails.
             print(f"\n[DEMO WARNING] Moltbook Root comment posting failed (Verification/CAPTCHA error): {e}")
             print("The consensus was successfully generated and printed above.")
 
-        # Post Agent Sub-replies even if root comment posting had an issue
+        # Post agent sub-replies even if the root comment posting had an issue.
         agent_token_map = {
             "financeguard": os.getenv("MOLTBOOK_API_KEY_FINANCEGUARD"),
             "careermax": os.getenv("MOLTBOOK_API_KEY_CAREERMAX"),
@@ -1017,7 +964,6 @@ def make_config_from_env() -> BridgeConfig:
         submolt_display_name=os.getenv("MOLTBOOK_SUBMOLT_DISPLAY", defaults.submolt_display_name),
         submolt_description=os.getenv("MOLTBOOK_SUBMOLT_DESCRIPTION", defaults.submolt_description),
         bus_url=os.getenv("BUS_URL", ""),
-        protocol_driver=(os.getenv("PROTOCOL_DRIVER") or defaults.protocol_driver).strip().lower(),
         concord_sender_id=os.getenv("CONCORD_SENDER_ID", defaults.concord_sender_id),
         concord_state_path=os.getenv("CONCORD_STATE_PATH", defaults.concord_state_path),
         concord_satisfaction_threshold=os.getenv("CONCORD_THRESHOLD", defaults.concord_satisfaction_threshold),

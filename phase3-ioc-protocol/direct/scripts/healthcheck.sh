@@ -9,12 +9,9 @@
 #   scripts/healthcheck.sh --wait 300  # custom timeout in seconds
 #
 # Inside Docker (the `stack-health` service in docker-compose.yml runs this automatically):
-#   healthcheck.sh --watch             # re-check every HC_INTERVAL s (default 10), print the report
-#                                      # whenever the result changes, and mark the container healthy
-#                                      # (/tmp/stack-healthy) while everything passes. The remote checks
-#                                      # (LLM proxy, Moltbook keys) are re-run every HC_REMOTE_INTERVAL s
-#                                      # (default 60) while they pass, so Moltbook is not called every 10 s.
-#   `docker compose up -d --wait` therefore returns only once the whole stack is verified.
+#   healthcheck.sh --watch             # re-check every HC_INTERVAL s (default 10 s), mark the container
+#                                      # healthy while everything passes, so `docker compose up -d --wait`
+#                                      # knows when to return.
 #
 # Exit code 0 = all checks passed, 1 = at least one failed. Host mode needs bash, curl and docker
 # (Linux, macOS, WSL or Git Bash). Secrets are never printed.

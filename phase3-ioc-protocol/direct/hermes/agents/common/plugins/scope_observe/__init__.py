@@ -1,17 +1,10 @@
 """SCOPE tracing for a Hermes agent (AGNTCY Observe SDK spans, via Hermes plugin hooks).
 
-The bridge opens one SCOPE session per negotiation and posts `[scope-session: <id>]` on the bus; the
-ioc_protocol adapter appends that marker to every prompt it gives this agent while the session is open
-(see ioc_protocol/scope.py). This plugin reads the marker from the agent's turn and tags the spans of the turn
-with the same session id, so SCOPE sees the agents' own LLM calls and tool use next to the bridge's spans:
-
-    <agent>.agent   one per turn   entity input = what the agent was asked, output = its reply
-    <model>.chat    one per LLM call   system prompt, messages, reply, token usage
-    <tool>.tool     one per tool call  arguments, result
-
-A turn with no marker (tracing off at the bridge, or an unrelated chat) emits nothing. Everything is
-best effort: a failure here is logged at debug level and never reaches the agent. Spans are written when the
-event is over, with its real start and end time, so only the hooks that carry the result are used.
+The ioc_protocol adapter appends the bridge's `[scope-session: <id>]` marker to every prompt while a session is
+open (see ioc_protocol/scope.py); this plugin reads it off the turn and tags the turn's `*.agent`, `*.chat` and
+`*.tool` spans with that session id, so SCOPE shows the agent's own LLM and tool use next to the bridge's spans.
+A turn with no marker emits nothing. Everything is best effort: a failure is logged at debug level and never
+reaches the agent, and spans are written only once the event is over, with its real start and end time.
 """
 
 from __future__ import annotations
@@ -96,9 +89,9 @@ def _install_recorder() -> None:
 
 
 def _text(value: Any) -> str:
-    """`value` as text, at most about _MAX_CHARS. A longer text keeps its start and its end and drops the middle:
-    a prompt opens with standing instructions (the ACCORD handlers alone are ~8 KB) and ends with the actual
-    request, and a message list ends with the latest message, so a plain head cut lost what was asked."""
+    """`value` as text, at most about _MAX_CHARS: keeps the start and the end, dropping the middle, since a
+    prompt's request comes after its standing instructions and a message list ends with the latest message --
+    a plain head cut would lose what was asked."""
     if value is None:
         return ""
     if not isinstance(value, str):
@@ -180,8 +173,7 @@ def _start(name: str, sid: str, attrs: Dict[str, Any], started: Optional[float],
     span = t["tracer"].start_span(name, context=ctx, start_time=_ns(started))
     span.set_attribute("session.id", sid)
     span.set_attribute("application.id", APP)
-    # SCOPE's normaliser drops an *.agent span without agent_id, and uses it on *.chat / *.tool spans to link
-    # the agent to its model and tools. The SDK's @agent decorator sets it; these spans are built by hand.
+    # SCOPE's normaliser needs agent_id on every linked span (@agent decorator usually sets it; these are built by hand).
     span.set_attribute("agent_id", AGENT)
     for key, value in attrs.items():
         if value not in (None, ""):
@@ -208,9 +200,8 @@ def _turn(turn_id: str, sid: str, user_message: Any, started: Optional[float]) -
                 f"{AGENT}.agent", sid,
                 {"ioa_observe.entity.name": AGENT, "ioa_observe.entity.description": f"Hermes agent {AGENT}",
                  "ioa_observe.entity.input": _text(user_message) if _content() else ""},
-                # 1 ms before the turn's first LLM call, which starts at the same `started_at`: SCOPE builds
-                # the session in start-time order and links a *.chat span to its agent only if the agent
-                # span came first, so on a tie about a third of the calls ended up unlinked.
+                # 1 ms before the turn's first LLM call (same `started_at`): SCOPE only links a *.chat span to
+                # its agent if the agent span started first, so a tie left spans unlinked.
                 started - 0.001 if isinstance(started, (int, float)) and started > 0 else started,
                 parent=_phase_parent(sid, user_message))
             turn = _TURNS[turn_id] = {"span": span, "sid": sid}
@@ -229,10 +220,9 @@ def _guard(fn):
 
 
 def _background_review() -> bool:
-    """True inside Hermes' background review fork (the self-improvement pass that reviews a finished turn and
-    may write skills or memory). Hermes runs it as a detached fork that must not publish turns under the
-    parent's session and never fires `post_llm_call` for it, so tracing it would leave agent spans that never
-    end and pass skill bookkeeping off as negotiation turns. Bound on the turn's thread by Hermes."""
+    """True inside Hermes' background review fork (the self-improvement pass that reviews a finished turn). It
+    never fires `post_llm_call`, so tracing it would leave agent spans that never end and pass skill
+    bookkeeping off as negotiation turns. Bound on the turn's thread by Hermes."""
     try:
         from tools.skill_provenance import is_background_review
 
@@ -261,10 +251,9 @@ def pre_api_request(**kw) -> None:
 def _usage_attrs(usage: Dict[str, Any]) -> Dict[str, int]:
     """Token counts in OpenTelemetry's GenAI names, for SCOPE's LLMCall and its cost.
 
-    Hermes' usage summary (CanonicalUsage) counts the prompt in parts: `input_tokens` is only the
-    uncached part, `cache_read_tokens` / `cache_write_tokens` the rest, and `prompt_tokens` the whole.
-    OpenTelemetry's `gen_ai.usage.input_tokens` is the whole prompt, cached tokens included, with the
-    cached share reported separately, so the cost can price it at the cache rate."""
+    Hermes' CanonicalUsage splits the prompt (`input_tokens` uncached, `cache_read/write_tokens` the rest,
+    `prompt_tokens` the whole), but OpenTelemetry's `gen_ai.usage.input_tokens` is the whole prompt with the
+    cached share reported separately, so cost can price it at the cache rate."""
     def n(*keys: str) -> int:
         for key in keys:
             try:

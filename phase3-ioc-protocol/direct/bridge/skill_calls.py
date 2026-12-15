@@ -1,40 +1,11 @@
-"""`run_skill_script`: run an upstream cognition-protocols skill script as a subprocess and record the run
-as one `run_skill_script` tool span, so SCOPE lists the skill (ACCORD's or CONCORD's initiator) as enabled
-and activated for the post. Every later task (the ACCORD and CONCORD runners, the `ioc_protocol` plugin)
-calls this instead of invoking the vendored scripts directly.
+"""Run an upstream cognition-protocols skill script as a subprocess and record the run as one
+`run_skill_script` tool span, so SCOPE lists the skill (ACCORD's or CONCORD's initiator) as
+activated for the post. The ACCORD and CONCORD runners and the `ioc_protocol` plugin call this
+instead of invoking the vendored scripts directly.
 
-Recording goes through `observability.call_tool(name, fn, **inputs)`: it records `inputs` as the tool
-span's arguments and `fn`'s return value as its result (via the Observe SDK's `@tool` decorator, which is
-`@task` with `tlp_span_kind=TOOL`; see `ioa_observe.sdk.decorators.base.entity_method`), and is a
-transparent passthrough to `fn(**inputs)` when tracing is off. We run the script first and hand
-`call_tool` a plain function that returns the already-computed result dict, so the span's real start/end
-time is the subprocess's own run (the SDK creates the span immediately before calling that function and
-ends it immediately after), not `call_tool`'s bookkeeping, and the recorded result is exactly what we
-measured (never recomputed or reshaped after the fact).
-
-`entity.input` is corrected in place, not left to the decorator: `call_tool` is always invoked with
-keyword-only arguments (`**inputs`), so the SDK's own `_compute_entity_input_json(args, kwargs)` (1.0.56)
-always serializes `{"args": [], "kwargs": inputs}` and sets *that* on `ioa_observe.entity.input` -- never
-the flat `{"skill", "script", "args", "stdin"}` object SCOPE's metrics decode at the top level. Our
-wrapped function runs with that (wrongly-shaped) span already current, before it is ended, so it
-overwrites `ioa_observe.entity.input` with the flat JSON, and also sets `gen_ai.tool.call.arguments` (the
-SDK never sets that name for this path; SCOPE's ingestion reads either). `entity.output` already comes
-out flat (the decorator serializes our own return value as-is), but we set it and its
-`gen_ai.tool.call.result` counterpart ourselves too, for the same reason and to keep the pair symmetric
-and provable. We also assert `agent_id` (the bridge's SCOPE agent id, `observability.INITIATOR`) and
-`session.id`: the SDK's span processor only back-fills those from context, and this call is not nested
-inside an `@agent`-decorated span, so `agent_id` would otherwise be left off a tool span SCOPE's
-normaliser wants it on. `_current_span()` is the only point that touches OpenTelemetry's API directly, so
-a test can patch it (and `is_enabled`) to a fake and assert exactly what gets written, without needing
-the SDK installed.
-
-No truncation: the SDK (`ioa_observe-sdk` 1.0.56, the pinned version) only drops an `entity.input` /
-`entity.output` attribute outright, never truncates it, and only above a hard-coded 1 MB serialized-JSON
-size (`ioa_observe.sdk.decorators.base._is_json_size_valid`); `observability.py` itself adds no
-`OBSERVE_*_MAX_CHARS`-style cap on `call_tool`'s tool spans (that env var only caps the unrelated
-`*.agent`/`*.tool` spans the `scope_observe` Hermes plugin builds by hand for the agents' own tool calls).
-A 50 KB stdout, the largest size this plan tests, is two orders of magnitude under that 1 MB ceiling, so
-there is nothing to raise or bypass for it.
+`observability.call_tool` records keyword args as `{"args": [], "kwargs": inputs}`, not the flat
+shape SCOPE's metrics expect, so this module re-annotates the span's `entity.input`/`entity.output`
+(and their `gen_ai.tool.call.*` copies) with the flat shape itself, after the script has run.
 """
 from __future__ import annotations
 
@@ -56,11 +27,9 @@ class ScriptRun:
 
 
 def _current_span():
-    """The OpenTelemetry span the SDK's `@tool` decorator (inside `call_tool`) has already created and
-    made current for this call, or `None` when OpenTelemetry is not importable. A no-op (never raises)
-    when tracing is on but nothing real is current: OpenTelemetry's own default span silently ignores
-    `set_attribute`. A dedicated function so a test can patch this name on the module to hand back a fake
-    span and assert exactly what gets written to it, without the real SDK installed.
+    """Current OpenTelemetry span, or None if OpenTelemetry isn't importable.
+
+    A dedicated function so tests can patch it to a fake span without the real SDK installed.
     """
     try:
         from opentelemetry import trace
@@ -71,9 +40,10 @@ def _current_span():
 
 
 def _annotate(span: Any, entity_attr: str, gen_ai_attr: str, payload: Dict[str, Any]) -> None:
-    """Set `payload`, serialized flat, on both attribute names SCOPE's ingestion reads for a tool span's
-    input or output (`ioa_observe.entity.*` and the `gen_ai.tool.call.*` copy). Best effort: a tracing
-    failure here must never reach the caller or fail the script run."""
+    """Set `payload` on both attribute names SCOPE reads for a tool span's input/output.
+
+    Best effort: a tracing failure here must never fail the script run.
+    """
     try:
         text = json.dumps(payload, ensure_ascii=False)
         span.set_attribute(entity_attr, text)
@@ -91,15 +61,11 @@ def run_skill_script(
     timeout: float = 120.0,
     python: str = sys.executable,
 ) -> ScriptRun:
-    """Run `[python, script_path, *args]`, feeding it `stdin` on stdin, and record one `run_skill_script`
-    tool span: recorded arguments `{"skill", "script": basename(script_path), "args", "stdin"}`, recorded
-    result `{"exit_code", "stdout", "stderr"}` (`stdout`/`stderr` are the script's own output, byte for
-    byte; `exit_code` is its real exit status, never raised as an exception). Both are recorded flat, at
-    the top level, on the span SCOPE reads (see the module docstring for why that needs correcting).
+    """Run `[python, script_path, *args]`, feeding it `stdin`, and record one `run_skill_script`
+    tool span with the script's exit code, stdout and stderr.
 
-    `env` replaces the subprocess's environment entirely (as `subprocess.run` does); omit it to inherit
-    this process's environment. `skill` is the skill label SCOPE should show as activated (e.g.
-    `l9-accord-initiator`, `l9-concord-initiator`) and is otherwise unused here.
+    `env` replaces the subprocess's environment entirely; omit it to inherit this process's
+    environment. `skill` is just the label SCOPE should show as activated.
     """
     inputs: Dict[str, Any] = {
         "skill": skill,
@@ -137,15 +103,11 @@ def run_skill_script(
 
 
 def concord02_path(kind: str) -> str:
-    """Path to the vendored CONCORD 0.2.0 initiator or receiver script: `concord-0.2/concord-initiator/
-    scripts/concord_initiator.py` or `concord-0.2/concord-receiver/scripts/concord_receiver.py`
-    (`kind` is `"initiator"` or `"receiver"`), unmodified from upstream commit `22d36f8` (see
-    `vendor/README.md`).
+    """Path to the vendored CONCORD 0.2.0 initiator or receiver script (`kind` is "initiator" or
+    "receiver").
 
-    Searches, relative to this file's own directory: `_vendor/concord-0.2/...` first (the layout the
-    bridge Docker image and each agent's `ioc_protocol` plugin are seeded with), then
-    `../vendor/concord-0.2/...` (running from a source checkout, i.e. this file in `bridge/` with
-    `vendor/` as its sibling). Raises `FileNotFoundError` if neither has it.
+    Searches `_vendor/concord-0.2/...` then `../vendor/concord-0.2/...`, relative to this file.
+    Raises `FileNotFoundError` if neither has it.
     """
     if kind not in ("initiator", "receiver"):
         raise ValueError(f"concord02_path: kind must be 'initiator' or 'receiver', got {kind!r}")

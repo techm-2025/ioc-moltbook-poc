@@ -84,9 +84,8 @@ class Answer(unittest.TestCase):
 
 class Prompts(unittest.TestCase):
     def test_only_the_matching_handler_is_given(self):
-        """Each request gets the skill's shared sections and its own handler only. The EXECUTION_REQUEST handler,
-        which this deployment never sends, documents the `LOCKED_INTENT_CONTRACT:` marker; pasted into every
-        prompt it made SCOPE's AccordRelayedValid read the documentation as a malformed relayed contract."""
+        """Only the matching handler section appears; EXECUTION_REQUEST stays excluded too (it only documents
+        the LOCKED_INTENT_CONTRACT marker)."""
         phases = ("CONVENE_REQUEST", "FRAME_REQUEST", "GROUND_REQUEST", "CLARIFY_REQUEST", "VERIFY_REQUEST")
         for phase in phases:
             prompt = accord.build_prompt("a", f"<accord-delivery state=\"s\" check=\"c\"></accord-delivery>\n\n{phase}\nTASK: x")

@@ -1,20 +1,11 @@
 """The initiator's own choices in ACCORD and CONCORD, made from what the agents said.
 
-Both protocols leave a few inputs to the initiator (paper "Agreeing on Purpose, Deciding Under Conflict", the
-accord-initiator skill and the CONCORD spec):
-
-* ACCORD GROUND: which of **the Frame's key terms** the agents must define ("terms the orchestrator nominated").
-  The agents give the definitions; the initiator only names the terms.
-* ACCORD VERIFY: the required knowledge and the objective clauses, "derived from the Problem Frame"; objective
-  clauses "are the Frame atoms that need to be verified as done".
-* CONCORD: the worst and best outcomes (`x_reject`, `x_ideal`), outcome states not proposals. After ACCORD, the
-  locked Intent Contract supplies CONCORD's "calibration anchors".
-
-So each choice is made only after the agents have spoken, from their merged frame or their locked contract, never
-from the raw post: the understanding of the post stays the agents' own. The bridge, as initiator, makes each choice
-with one LLM call and checks it against what the agents said (a key term must occur in the frame; an objective
-clause must be one of the frame's atoms, word for word). If the call fails or the answer does not pass, the
-configured fixed values are used and the reason is logged. `INITIATOR_INPUTS=fixed` always uses them.
+Both protocols leave a few inputs to the initiator: ACCORD GROUND's key terms, ACCORD VERIFY's
+required knowledge and objective clauses, and CONCORD's anchor outcomes (x_reject, x_ideal). Each
+choice is made only after the agents have spoken, from their merged frame or locked contract, never
+from the raw post. The bridge makes each choice with one LLM call and checks it against what the
+agents said; if the call fails or the answer doesn't pass, the configured fixed values are used.
+`INITIATOR_INPUTS=fixed` always uses them.
 """
 from __future__ import annotations
 
@@ -193,11 +184,9 @@ def contract_text(contract: Dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- the initiator
 
 class Initiator:
-    """Makes the initiator's three choices, each from what the agents said, with the fixed values as fallback.
-
-    `cfg` gives the fixed values (`accord_key_terms`, `accord_required_knowledge`, `accord_objective_clauses`,
-    `concord_x_reject`, `concord_x_ideal`) and `initiator_inputs` ("from_agents" or "fixed"). `ask` is the LLM
-    (None: always the fixed values). Every choice made is kept in `choices`, for the run's payload."""
+    """Makes the initiator's three choices, each from what the agents said, with the fixed values as
+    fallback. `ask` is the LLM (None: always use the fixed values); each choice made is kept in
+    `choices`."""
 
     def __init__(self, cfg: Any, ask: Optional[Ask]) -> None:
         self.cfg, self.ask = cfg, ask

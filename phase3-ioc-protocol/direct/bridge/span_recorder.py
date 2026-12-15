@@ -1,20 +1,11 @@
-"""Record every finished SCOPE span to a JSONL file, so a run can be replayed into SCOPE later.
+"""Record every finished SCOPE span to a JSONL file, so a run can be replayed into SCOPE later
+with `scripts/replay_to_scope.py`, with no model call.
 
-The same idea as MAS-Lab's native trace + `mas-lab telemetry push`: the run is recorded once, and
-`scripts/replay_to_scope.py` sends the recording to SCOPE again as a new session (new ids, timestamps moved
-to now) without calling a model. Here the recording is the spans themselves, exactly as the OTLP exporter
-sends them, so a replay carries everything SCOPE already gets (agent_id, token counts, ACCORD/CONCORD records).
+Layout: `<OBSERVE_RECORD_DIR>/<session.id>/<source>.jsonl`, one OTLP/JSON span export request per
+line; each process writes its own file. Off unless OBSERVE_RECORD_DIR is set; best effort, never
+raises.
 
-Layout: `<OBSERVE_RECORD_DIR>/<session.id>/<source>.jsonl`, one OTLP/JSON `ExportTraceServiceRequest`
-(`{"resourceSpans": [...]}`, ids in hex) per line. Each process (the bridge, each agent) writes its own
-file, so no two processes share one. A line can be POSTed as-is to a collector's `/v1/traces`.
-Spans without a `session.id` attribute are not recorded: there is no session to replay them into.
-
-Off unless OBSERVE_RECORD_DIR is set, and only ever runs where tracing is on (it hangs off the
-Observe SDK's tracer provider). Best effort: a failure is logged once and never reaches the caller.
-
-This file is kept identical in bridge/ and hermes/agents/common/plugins/scope_observe/
-(bridge/tests/test_span_recorder.py checks it).
+Kept identical to hermes/agents/common/plugins/scope_observe/span_recorder.py.
 """
 from __future__ import annotations
 
@@ -54,8 +45,8 @@ def _hex_ids(node: Any) -> None:
 
 
 def _shared_folder(folder: str) -> None:
-    """Create the session folder writable by everyone: the bridge (uid 10001) and the agents (`hermes`) are
-    different users, and whichever records first creates it for all of them. Only its creator can chmod it."""
+    """Create the session folder writable by everyone: the bridge and the agents run as different
+    users, and whichever records first creates it for all of them."""
     if os.path.isdir(folder):
         return
     try:

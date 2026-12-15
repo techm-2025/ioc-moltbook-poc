@@ -1,30 +1,9 @@
 """ACCORD participant side: answer one phase request from the initiator.
 
-ACCORD (shared intent by coverage) is request/response, not broadcast: the initiator sends each specialist a phase
-request (CONVENE, FRAME, GROUND, CLARIFY, VERIFY) and merges the replies deterministically. On our broadcast bus a request
-is wrapped in an envelope that names its addressee, and only that agent answers:
-
-    <accord-request to="careermax" id="convene:careermax:0">
-    <accord-delivery state="..." check="..."></accord-delivery>
-
-    CONVENE_REQUEST ...
-    </accord-request>
-
-    <accord-reply from="careermax" id="convene:careermax:0">
-    <accord-delivery state="..." check="..."></accord-delivery>
-
-    {"agent": "careermax", ...}
-    </accord-reply>
-
-The model writes only the JSON; the delivery line (which the initiator uses to bind a reply to the request it sent) is
-copied by code. The handler text the model follows is the upstream `accord-receiver` skill (vendored).
-
-    req = parse_request(text, "careermax")      # (id, request) when `text` is an ACCORD request for careermax
-    if req:
-        await answer("careermax", *req, ask=ask_hermes, broadcast=post_to_bus)
-
-`ask(prompt, chat)` returns the model's reply text; `broadcast(text)` posts one message on the bus. The adapter routes
-every bus message here or to concord.py. No Hermes imports, so this can be tested on its own.
+ACCORD is request/response, not broadcast: each phase request (CONVENE, FRAME, GROUND, CLARIFY, VERIFY) is
+addressed to one agent over the shared bus, and only that agent replies. The model writes only the JSON reply;
+the delivery line that binds a reply to its request is copied by code, using the upstream `accord-receiver`
+skill (vendored) as handler text. No Hermes imports, so this module is testable on its own.
 """
 from __future__ import annotations
 
@@ -75,10 +54,9 @@ def delivery_line(request: str) -> str:
 def _handlers(phase: Optional[str] = None) -> str:
     """Body of the upstream accord-receiver skill (frontmatter removed), the handlers the model follows.
 
-    With `phase`, only that phase's `## Handler:` section is kept, beside the shared sections (the override, the
-    prefix map, the delivery line, the rules). The model needs no other handler to answer, and the EXECUTION_REQUEST
-    one, which this deployment never sends, documents the `LOCKED_INTENT_CONTRACT:` marker: pasted into every prompt
-    it reads to SCOPE's AccordRelayedValid as a relayed contract that does not parse, scored 0 although none was sent."""
+    With `phase`, keeps only that phase's `## Handler:` section plus the shared sections. The EXECUTION_REQUEST
+    handler is always kept too, even though this deployment never sends it: it documents the `LOCKED_INTENT_CONTRACT:`
+    marker, which SCOPE's AccordRelayedValid otherwise scores 0 as an unparsed relayed contract."""
     return _keep_handler(_skill_body(), phase) if phase else _skill_body()
 
 

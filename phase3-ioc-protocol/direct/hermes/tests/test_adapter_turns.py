@@ -75,9 +75,8 @@ class AdapterTurns(unittest.TestCase):
         self.assertEqual(run(hermes._ask("p1", "run")), "runaway repetition loop")
 
     def test_each_prompt_gets_its_own_reply_in_order(self):
-        """The failure seen live: the first prompt of a new conversation drew a notice, the answer came a while
-        later, and from then on every prompt got the reply to the prompt before it. Asked the way ACCORD and CONCORD ask:
-        a reply with no JSON object is refused and the same prompt is asked again."""
+        """Each prompt gets the answer to its own turn, asked the way ACCORD and CONCORD ask: a reply with no
+        JSON is refused and the same prompt asked again."""
         hermes = FakeHermes(lambda p: (["new session notice", 0.15] if p == "convene" else [0.02]) + [json.dumps({"to": p})])
 
         async def ask_like_the_protocols(prompt):

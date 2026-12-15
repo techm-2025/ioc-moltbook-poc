@@ -1,32 +1,10 @@
-"""
-Optional AGNTCY Observe SDK instrumentation for SCOPE.
+"""Optional AGNTCY Observe SDK instrumentation for SCOPE: wraps the SDK's own `@graph`/`@agent`/`@task`/`@tool`
+decorators, since SCOPE only builds its knowledge graph from spans those produce.
 
-SCOPE only builds its knowledge graph from spans produced by the Observe SDK
-(`session.start/end`, `*.graph`, `*.agent`, `*.tool`, ...), so the decorators here wrap
-the SDK's own `@graph`, `@agent`, `@task` and `@tool` and never emit hand-made spans.
-
-Design rules
-------------
-* Off by default.  Tracing turns on (lazily, on first use) only when the SDK is importable AND either
-  `OBSERVE_ENABLED=true` or `OTLP_HTTP_ENDPOINT` is set.  Otherwise every helper in
-  this module is a transparent pass-through, so existing runs (Colab, tests) behave
-  exactly as before.
-* Secrets stay out of traces.  The SDK serializes *every* argument of a decorated
-  call into `ioa_observe.entity.input`, including `self`.  Our clients and the bridge
-  hold API keys, so `traced()` strips `self` and any `redact=` arguments before the
-  SDK sees them and passes them through a closure instead.
-* One session per independent run.  Use `observe_session()` (or `session=True` on
-  `traced`) at the entry point only; SCOPE analyses a session after `session.end`.
-
-Environment
------------
-OTLP_HTTP_ENDPOINT   OTLP/HTTP collector, e.g. http://localhost:4318
-OBSERVE_ENABLED      "true"/"false" to force on/off (default: on iff endpoint is set)
-OBSERVE_APP_NAME     service / application id (default: moltbook-direct-poc)
-OBSERVE_TRACE_CONTENT  SDK switch; set "false" to drop inputs/outputs from spans
-                       (SCOPE then has no input/output states to analyse).
-OBSERVE_RECORD_DIR   also write every span to <dir>/<session>/bridge.jsonl, replayable into SCOPE with
-                       scripts/replay_to_scope.py (see span_recorder.py). Off when unset.
+Off by default; turns on (lazily, on first use) only when the SDK is importable and either
+`OBSERVE_ENABLED=true` or `OTLP_HTTP_ENDPOINT` is set -- otherwise every helper here is a pass-through.
+`traced()` strips `self` and any `redact=` arguments before the SDK sees them, so secrets never reach a span.
+`OBSERVE_APP_NAME` and `OBSERVE_RECORD_DIR` (see span_recorder.py) are the other environment knobs.
 """
 from __future__ import annotations
 
@@ -64,8 +42,7 @@ def _load_sdk() -> bool:
 
 
 DEFAULT_APP_NAME = "moltbook-direct-poc"
-# The agent id SCOPE shows for the bridge: it is the ACCORD and the CONCORD initiator (was `accord_initiator`, which read
-# as if CONCORD had no initiator).
+# The agent id SCOPE shows for the bridge: the ACCORD and CONCORD initiator.
 INITIATOR = "moltbook_bridge"
 _ready = False
 
@@ -85,9 +62,8 @@ def _wanted() -> bool:
 
 
 def _blocked_instruments() -> set:
-    """No auto-instrumented HTTP spans. The SDK would otherwise record every `requests`/urllib3 call: the bridge
-    polls the bus about once a second while it waits, which was ~270 `GET /messages` spans in one run (half the
-    session) and nothing SCOPE analyses. The LiteLLM account check also put a user id into a span URL."""
+    """No auto-instrumented HTTP spans: the SDK would otherwise record every `requests`/urllib3 call,
+    including the bus polling (hundreds of spans a run) and a LiteLLM account check with a user id in the URL."""
     from ioa_observe.sdk.instruments import Instruments
 
     return {Instruments.REQUESTS, Instruments.URLLIB3}
@@ -161,12 +137,9 @@ def current_session_id() -> Optional[str]:
 
 
 def scope_marker() -> str:
-    """`[scope-session: <id> trace=<trace id> parent=<span id>]` for the run in progress, "" when tracing is off.
-
-    The bridge posts it on the bus (bridge_service.MoltbookConcordBridge._announce_scope). The agents run in other
-    processes, so this is how their own spans (see the `scope_observe` Hermes plugin) join the bridge's SCOPE
-    session and nest under the span that posted it (the ACCORD or CONCORD phase). Without an active span it
-    carries the session id only."""
+    """`[scope-session: <id> trace=<trace id> parent=<span id>]` for the run in progress, "" when tracing is
+    off. The bridge posts it on the bus so the agents' own spans (in other processes) join the session and
+    nest under the span that posted it. Without an active span it carries the session id only."""
     if not _current["id"]:
         return ""
     trace_id, span_id = _current_span_ids()
@@ -197,13 +170,9 @@ def _ensure() -> bool:
 
 
 def _end_session(session_id: Optional[str]) -> None:
-    """Emit `session.end` as soon as the run is over.
-
-    SCOPE analyses a session only after `session.end`. Left alone, SDK 1.0.56 emits it from a
-    watcher thread ~300 s after the session's last span (or at interpreter exit). This does what
-    its `exit_handler` does, for one session, and marks it ended so the watcher does not repeat
-    it. It relies on SDK internals (hence the pin); if they move, the watcher still ends the session.
-    """
+    """Emit `session.end` as soon as the run is over, instead of waiting for the SDK's own watcher
+    thread (~300s after the last span). Relies on SDK internals; if they move, the watcher still
+    ends the session eventually."""
     if not session_id:
         return
     try:  # let the agents' own spans (flushed by their processes) land before SCOPE starts analysing
@@ -348,22 +317,13 @@ def _replay_turn(content: str) -> Callable[..., str]:
 def _turn_fields(msg: Dict[str, Any]) -> Optional[Dict[str, str]]:
     """Normalise the message shapes this repo produces into {agent, content, created_at, phase}.
 
-    * Mycelium room / board messages: sender_handle|sender + content (+ created_at)
-    * CONCORD transcript entries:      sender_handle + content + kind (0.2's anchor/candidate/scores and the
-                                       dropped 0.3's proposal/ratings/result alike: `kind` is carried through
-                                       as this turn's `phase`, whatever label the transcript used)
-    * ACCORD transcript entries:       {"from", "reply", "phase"} (an agent) or
-                                       {"to", "request", "phase"} (the bridge asking that agent) or
-                                       {"lock", "phase"} (the kernel's result when it locked)
+    * room/board messages: sender_handle|sender + content (+ created_at)
+    * CONCORD transcript entries: sender_handle + content + kind (carried through as `phase`)
+    * ACCORD transcript entries: {"from", "reply", "phase"} (an agent), {"to", "request", "phase"} (the
+      bridge asking that agent), or {"lock", "phase"} (the kernel's result when it locked)
 
-    The lock becomes the initiator's last turn, its output the kernel's own JSON line
-    (``{"ok": true, "phase": "locked", "data": ...}``, plus ``timing``: {started_at, locked_at}, the run's real
-    times): SCOPE reads the locked contract there.
-
-    There is no CONCORD-run-record turn: the deleted 0.3 `ConcordRunner`'s run record ``{"concord_run": ...}`` was read only by
-    the earlier local SCOPE fork's bus-message detector (`detectors/wire.py`), not by stock SCOPE -- stock SCOPE
-    gets CONCORD's activation and metrics from the `run_skill_script` tool spans (`skill_calls.run_skill_script`),
-    not from a replayed turn.
+    The lock becomes the initiator's last turn, its output the kernel's own JSON line (plus `timing`):
+    SCOPE reads the locked contract there.
     """
     if not isinstance(msg, dict):
         return None
@@ -392,9 +352,8 @@ def _turn_fields(msg: Dict[str, Any]) -> Optional[Dict[str, str]]:
 
 @contextmanager
 def task_span(name: str, **inputs: Any) -> Iterator[None]:
-    """An open-ended `<name>.task` span under the active span, for a stretch of work that is not one function call
-    (an ACCORD phase lives inside the runner's polling loop). It carries the attributes the SDK's `task` decorator
-    sets, so SCOPE draws it like any other task. A no-op when tracing is off; a tracing error never reaches the caller."""
+    """An open-ended `<name>.task` span under the active span, for a stretch of work that is not one function
+    call. Carries the attributes the SDK's `task` decorator sets, so SCOPE draws it like any other task."""
     span_cm = None
     if _ensure():
         try:
@@ -451,14 +410,10 @@ def record_turn(msg: Dict[str, Any], prior: str = "", index: int = 0) -> str:
 
 
 def record_room_trajectory(messages: Sequence[Dict[str, Any]], mission: str = "", agents: bool = True) -> int:
-    """Replay a finished negotiation as one `*.agent` span per message, under the active span (the phase's).
-
-    The Hermes agents run in their own containers, so the bridge only sees their turns
-    after the fact. Each span carries the real message text and order, but its wall-clock
-    duration is synthetic; `moltbook.replayed=true` marks it and, where the source has one,
-    `moltbook.message.created_at` holds the real time. `agents=False` records only the bridge's
-    own turns (INITIATOR), for a phase whose specialists trace themselves. Returns the number of turns recorded.
-    """
+    """Replay a finished negotiation as one `*.agent` span per message, under the active span. Each span
+    carries the real message text and order, but its wall-clock duration is synthetic (`moltbook.replayed=true`
+    marks it). `agents=False` records only the bridge's own turns, for a phase whose specialists trace
+    themselves. Returns the number of turns recorded."""
     if not _ensure():
         return 0
     turns = [t for t in (_turn_fields(m) for m in messages or []) if t and (agents or t["agent"] == INITIATOR)]

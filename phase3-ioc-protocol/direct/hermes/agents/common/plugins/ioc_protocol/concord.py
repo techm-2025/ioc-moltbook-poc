@@ -1,26 +1,11 @@
-"""One CONCORD participant, driven by the upstream concord-receiver 0.2.0 script: every CONCORD message on the bus is
-handed to `concord_receiver.py --me <me> handle`, and the script's own decision engine (bundled inline in the script,
-unmodified) says what is due. The model only ever writes the JSON judgement the script's `ASK` prompt asks for; this
-module runs the script, feeds that JSON to `answer`, and broadcasts whatever the script prints under `SEND`, exactly
-as printed.
+"""One CONCORD participant, driven by the upstream concord-receiver 0.2.0 script: every CONCORD message on the bus
+is handed to `concord_receiver.py --me <me> handle`, and the script's own decision engine says what is due. The
+model only ever writes the JSON judgement the script's `ASK` prompt asks for; this module runs the script, feeds
+that JSON to `answer`, and broadcasts whatever the script prints under `SEND`. ACCORD requests never come here.
 
-    node = ConcordParticipant("careermax", broadcast=post_to_bus, ask=ask_hermes,
-                              script_path=default_script_path(), state_dir="/opt/data/concord")
-    await node.on_message(text, sender)   # every message on the bus (own messages are skipped by the caller)
-
-`ask(prompt, run_id)` returns the model's reply text for one task. `broadcast(text)` sends one message to every
-other agent. Both are async callables. ACCORD requests never come here: the adapter routes them to accord.py.
-
-Only a message that carries at least one `<concord-...>...</concord-...>` element -- an ACCORD envelope, a SCOPE
-session marker, or plain chat never does -- is handed to the script at all. That check matters, not just saves a
-subprocess call: once a real CONCORD task has been asked and refused `MAX_ANSWER_ATTEMPTS` times, it stays due
-in the script's own state (nothing was ever recorded for it), and `handle` on a message that carries no CONCORD
-document at all falls back to printing that *same* pending task again (see `concord_receiver.py`'s `cmd_observe`,
-the `not DOC_RE.search(text)` branch) -- which looks exactly like a fresh `ASK` to a caller that only reads the
-`STATUS:` line. Without the pre-check, every later irrelevant message (chat, another agent's ACCORD traffic)
-would re-ask the model and re-submit an answer for a task that message said nothing about. The script's own
-"no CONCORD message was found" note (printed on that same fallback) is also treated as nothing-to-do, as a
-second line of defence, in case some text matches the element pattern without being a real CONCORD document.
+Only a message that carries a `<concord-...>` element is handed to the script: `handle` on any other message
+falls back to re-printing whatever CONCORD task is still due from a previous run, which looks exactly like a
+fresh `ASK`.
 """
 from __future__ import annotations
 
@@ -49,21 +34,16 @@ Ask = Callable[[str, str], Awaitable[str]]
 MAX_ANSWER_ATTEMPTS = 3   # the first try plus at most 2 retries on a refused ("ASK" again) answer
 DEFAULT_SCRIPT_TIMEOUT = 30.0
 
-# Today's rule text, unchanged from `config.template.yaml`'s `agent.system_prompt`: the model's role comes from
-# its own SOUL.md, and it answers with one JSON object only. Repeated here because the 0.2 script's own prompt
-# never mentions either (it only states the task), and the two must travel together so the model is reminded
-# of both on every CONCORD turn, not only at session start.
+# Same rule text as config.template.yaml's agent.system_prompt -- repeated here because the 0.2 script's own
+# prompt never mentions it, and it must appear in every CONCORD turn, not only at session start.
 RULE_TEXT = (
     "Apply your SOUL.md role strictly: rate options only against your own criteria. Reply with ONE JSON object and "
     "nothing else: no greeting, no explanation outside the JSON, never protocol XML, never a tool call."
 )
 
-# Added to every repair task. The script's task text gives the JSON shape (see `_as_json_task`) and lets an agent
-# fall back to its own earlier proposal. In practice a model then re-sent the same option on every round, after the
-# others had already rated it below the bar, and the run spent its whole budget on one candidate. Adding loans,
-# conditions or safeguards to that option did not help either: the others rate the decision, so the same decision
-# got the same numbers every round. This rule makes the fallback a last resort and tells the agent to change the
-# decision, not its details.
+# Added to every repair task: without it, a model tends to re-propose the same decision (even dressed up with new
+# detail) once the others have already rated it below the bar, burning the run's budget on one candidate. This
+# makes the fallback a last resort and pushes the agent to change the decision, not just its wording.
 REPAIR_RULE = (
     'BEFORE YOU FALL BACK: the others rate the DECISION a candidate recommends (which option is chosen), not its details. A '
     'candidate that chooses the same option as one already rated below the bar by another agent (your own earlier proposal '
@@ -78,11 +58,9 @@ REPAIR_RULE = (
     "your rationale which version of the others' preferred option you considered and, if you rejected it, why it fails your "
     'criteria.')
 
-# The script tells an agent to answer by running it with flags ("Answer by running: python3 <this script> ... answer
-# --reject N --ideal N", and the same command in its refusals). Here the model never runs anything: it replies with
-# one JSON object, which this module passes to `answer` (the script's JSON form). Left in the prompt, that command
-# line contradicts RULE_TEXT, and the model "runs" it with a code tool and replies with the tool's text, which is
-# not an answer. So those lines are rewritten into the JSON object `answer` reads, built from the same flags.
+# The script's prompt tells the agent to answer by running a command; here the model only ever replies with one
+# JSON object (passed to `answer`), so those lines are rewritten into the JSON shape `answer` expects -- left
+# as-is they contradict RULE_TEXT and the model "runs" the command with a tool instead of answering.
 _RUN_LINE_RE = re.compile(r"python3 <this script> [^\n]*?\banswer (?P<flags>[^\n]*)")
 _ANSWER_BLOCK_RE = re.compile(r"Answer by running: python3 <this script> [^\n]*\n\(N is a number;[^\n]*\n"
                               r"It prints STATUS: SEND[^\n]*")
@@ -137,10 +115,9 @@ def _as_json_task(ask_payload: str) -> str:
 _TASK_RE = re.compile(r"^TASK: (anchor|seed|repair|score)\b", re.M)
 _STATE_ID_RE = re.compile(r"--state-id\s+(\S+)")
 
-# A complete <concord-...> element anywhere in the text -- the same pattern `concord_receiver.py` itself uses
-# (its `DOC_RE`) to decide whether a message carries any CONCORD document at all. Duplicated, not imported: the
-# script is a single self-contained file by design (no `ioc_concord` import, no PYTHONPATH), and this check must
-# run *before* the script does, to decide whether to call it in the first place (see the module docstring).
+# Same pattern as concord_receiver.py's own DOC_RE, duplicated rather than imported (the script is a single
+# self-contained file, no PYTHONPATH) -- must run before the script does, to decide whether to call it at all
+# (see the module docstring).
 _CONCORD_DOC_RE = re.compile(r"<(concord-[a-z-]+)\b[^>]*>.*?</\1\s*>", re.DOTALL)
 _NO_CONCORD_DOC_NOTE = "no CONCORD message was found"
 
@@ -197,10 +174,9 @@ class ConcordParticipant:
 
     async def on_message(self, text: str, sender: str) -> None:
         if not looks_like_concord(text):
-            # Not even considered: an ACCORD envelope addressed to someone else, a SCOPE session marker, plain
-            # chat. Must not reach `handle` at all -- on a message with no CONCORD document it falls back to
-            # re-printing whatever is still due from a *previous* real task (see the module docstring), which
-            # this method would otherwise mistake for a fresh ASK and re-ask the model about.
+            # No CONCORD document at all (ACCORD traffic, a SCOPE marker, plain chat): must not reach `handle`,
+            # which would fall back to re-printing a stale due task as if it were a fresh ASK (see the module
+            # docstring).
             return
         args = ["handle"]
         if sender:
@@ -214,9 +190,8 @@ class ConcordParticipant:
 
     async def _react(self, proc: "subprocess.CompletedProcess[str]") -> None:
         if _NO_CONCORD_DOC_NOTE in proc.stdout:
-            # Second line of defence (see the module docstring): the script itself says this message carried no
-            # CONCORD document, so whatever STATUS it printed alongside that note describes a *previous* task,
-            # not this message. Never act on it.
+            # Second line of defence (see the module docstring): the script says this message carried no CONCORD
+            # document, so whatever STATUS came with that note describes a previous task, not this one.
             return
         status, payload = _split_status(proc.stdout)
         if status == "SEND":
@@ -240,10 +215,9 @@ class ConcordParticipant:
         payload = ask_payload
         for attempt in range(1, self._max_answer_attempts + 1):
             state_id = _extract_state_id(payload)
-            # "default" only when the script names no --state-id yet (true for a single run per agent process,
-            # today's one-agent-per-container deployment); several concurrent runs on one agent would need a
-            # real id here to keep their `ask()` chat groupings apart, which the script does supply once a
-            # run's state_id is set (from its very first message on).
+            # "default" only while the script names no --state-id (today's one-run-per-agent deployment);
+            # concurrent runs would need the real id to keep their ask() chat groupings apart, which the script
+            # supplies once a run's state_id is set.
             reply = await self._ask(self._build_prompt(payload), state_id or "default")
             data = extract_json(reply)
             text_arg = json.dumps(data, ensure_ascii=False) if data is not None else reply

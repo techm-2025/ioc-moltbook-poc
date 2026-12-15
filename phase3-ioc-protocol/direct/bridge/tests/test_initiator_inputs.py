@@ -1,14 +1,8 @@
 #!/usr/bin/env python3
-"""Offline test of the initiator's choices (bridge/initiator_inputs.py) and of the bridge using them:
-
-* key terms are nominated from the agents' merged frame: a term not in the frame, or a figure, is dropped;
-* objective clauses are frame atoms, word for word, picked by id; required knowledge is the initiator's own list;
-* the CONCORD anchors come from the locked contract; without a contract (ACCORD off) the fixed values are used;
-* a failed call, an unusable answer, no LLM or INITIATOR_INPUTS=fixed all give the fixed values, with the reason;
-* `_negotiate` hands the initiator to ACCORD, takes the anchors from the contract and records every choice;
-* the post's full text replaces the feed's 500-character copy.
-
-No LLM, bus or Moltbook call is made.
+"""Offline test of the initiator's choices (bridge/initiator_inputs.py) and of the bridge using
+them: key terms, objective clauses and required knowledge drawn from the agents' frame, CONCORD
+anchors from the locked contract, and fixed-value fallbacks when the agents can't be used. No LLM,
+bus or Moltbook call is made.
 
     docker compose run --rm -T --no-deps --entrypoint python bridge tests/test_initiator_inputs.py
 """

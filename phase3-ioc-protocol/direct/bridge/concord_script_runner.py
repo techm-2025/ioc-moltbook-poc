@@ -1,24 +1,8 @@
-"""The bridge as CONCORD initiator, driving the real upstream concord-initiator 0.2.0 script
-(`concord02_path("initiator")`) as a subprocess. (It replaced the 0.3.0 `ConcordRunner`, which ran the vendored
-`ioc_concord` 0.3.0 library; both have since been deleted.) Every script call goes through `skill_calls.run_skill_script`
-(skill `l9-concord-initiator`), so SCOPE lists CONCORD as activated for the run.
+"""CONCORD for the bridge: drives the real upstream concord-initiator 0.2.0 script as a subprocess.
+Every script call goes through `skill_calls.run_skill_script`, so SCOPE lists CONCORD as activated.
 
     runner = ConcordScriptRunner(HttpBus("http://bus:8080"), agents=(...), state_path="/data/concord-state.json")
     payload = runner.run(topic, context, x_reject, x_ideal)     # blocks until the run ends or times out
-
-`payload` keeps the shape `bridge_service`/`summariser` already read from `ConcordRunner.run()` --
-`topic, protocol, coordination_session_id, session, plan, messages, expected_agents, context, status`
--- minus `concord_run` (that is SCOPE's 0.3 run-replay record; the 0.2 script's own state file plays that
-role for the 0.2 protocol, so there is nothing to replay here).
-
-`init`, `handle` and `mark-missing` drive the run; `watchdog` is never called (`handle` with no input
-already gives the same "nudge" and "nothing due" information it would poll for). `status` (read-only --
-`cmd_status`'s own docstring: "changes nothing") is called only to decide a mark-missing sweep (see `run`'s
-silence-timeout branch): it is the script's own authoritative account of the current phase and exactly
-which (agent, candidate) pairs are still owed, read instead of guessed.
-
-How the script's own text is read (`parse_output`), and why it needs a trailing empty-input `handle` call
-to see the finished run's outcome on stdout, is explained next to `parse_output` itself.
 """
 from __future__ import annotations
 
@@ -35,9 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from observability import task_span, traced
 from skill_calls import ScriptRun, concord02_path, run_skill_script
 
-# Reused verbatim from the 0.3 runner: the candidate format the bridge has always asked for. CONCORD 0.2
-# enforces it via `--schema` (a JSON Schema object), unlike 0.3's free-form `candidate_schema` string, but
-# the text itself -- what the agents read as the format -- is unchanged.
+# The candidate format; CONCORD 0.2 enforces it via `--schema` (a JSON Schema object).
 DEFAULT_SCHEMA = {"type": "string",
                   "description": "a recommendation: the option chosen and the conditions attached to it, in one or two sentences"}
 
@@ -50,12 +32,10 @@ _SKILL = "l9-concord-initiator"
 
 @dataclass
 class ScriptStep:
-    status: Optional[str]                       # SEND | NONE | ASK | ERROR | None (no STATUS: line at all, e.g. `init`)
+    status: Optional[str]                       # SEND | NONE | ASK | ERROR | None
     blocks: List[Tuple[List[str], str]] = field(default_factory=list)   # (recipients, text) per `--- to:` block
-    phase: Optional[str] = None                  # from a literal `Phase: X` line (`init` without --quiet, `status`);
-                                                 # `handle`/`mark-missing` never print one -- the runner infers the
-                                                 # phase it is in from the request tag inside a fresh (`<instructions>`)
-                                                 # block instead, see `_phase_from_blocks` below.
+    phase: Optional[str] = None                  # from a literal `Phase: X` line (`init`, `status`);
+                                                 # `handle`/`mark-missing` never print one, see `_phase_from_blocks`
     outcome: Optional[str] = None                # SUCCESS | BEST_EFFORT | None
     complete: bool = False                       # the call's own NEXT text says "the run is over"
     state_path: Optional[str] = None             # from `init`'s `State: <path>` line
@@ -66,25 +46,16 @@ _STATE_RE = re.compile(r"^State:\s*(\S.*?)\s*$", re.M)
 _PHASE_RE = re.compile(r"^Phase:\s*([A-Za-z]+)(?:\s*—\s*(\S+))?", re.M)   # "Phase: Complete — SUCCESS"
 _BLOCK_RE = re.compile(r"^--- to:\s*(.+?)\r?\n", re.M)
 _OUTCOME_RE = re.compile(r"RUN COMPLETE:\s*outcome\s+(SUCCESS|BEST_EFFORT)")
-# Not a bare "RUN COMPLETE" substring check: the standing NEXT instructions on every ordinary SEND/ASK call
-# already say "...the script prints RUN COMPLETE." as a general reminder, which is not the run finishing.
-# The call that completes the run -- whether or not it still has something to relay -- always says, in its
-# own NEXT text, that "the run is over"; that phrase is what `complete` keys off.
+# Not a bare "RUN COMPLETE" substring check: every ordinary SEND/ASK call's NEXT text already mentions that
+# phrase as a reminder, which is not the run finishing. "the run is over" is said only by the completing call.
 _COMPLETE_RE = re.compile(r"the run is over", re.I)
 
 
 def parse_output(stdout: str) -> ScriptStep:
-    """What a `concord_initiator.py` call's stdout says: the status line, every `--- to:` block (recipients,
-    text -- the text stops right before the next `--- to:` line, or at the end of stdout), the `Phase:` line
-    when there is one, whether the run is finished (the call's own NEXT text says "the run is over", so this
-    is true as soon as the completing `handle` call returns, even before the report text itself is in
-    hand -- not a bare "RUN COMPLETE" substring check: the standing NEXT text on every ordinary SEND/ASK
-    call already contains that phrase, as a reminder of what to watch for, which is not the run ending), and
-    the outcome when `RUN COMPLETE: outcome SUCCESS.`/`BEST_EFFORT.` is actually present in this stdout (it
-    is not, on the call that completes the run with something left to relay -- the script's full report
-    goes to stderr there; see `ConcordScriptRunner.run`'s `advance`, which asks for it again with an
-    empty-input `handle` call whose stdout always carries it, once stdout alone says the run is complete but
-    not yet what the outcome was)."""
+    """One `concord_initiator.py` call's stdout: the status line, every `--- to:` block (recipients, text),
+    the `Phase:` line when there is one, whether the run is finished, and the outcome when it is present in
+    this stdout (on the call that completes the run with something left to relay, the outcome is on stderr
+    instead; see `ConcordScriptRunner.run`'s `advance`, which asks again with an empty-input `handle` call)."""
     status_m = _STATUS_RE.search(stdout)
     state_m = _STATE_RE.search(stdout)
     phase_m = _PHASE_RE.search(stdout)
@@ -121,11 +92,8 @@ _REPORT_RE = re.compile(
 )
 _SCORE_ENTRY_RE = re.compile(r"(\S+) (no reply|-?\d+\.\d+)")
 
-# The script's own, authoritative answer to "who are we still waiting on" (its NEXT text on a STATUS: NONE
-# call, e.g. "Wait for a reply from: a, b."). Used in place of guessing it from `--- to:` recipients: those
-# are noisy on their own (a delivery still gets re-sent, to agents who have not yet acked it, on every call
-# until they do -- harmless, since an ack is never counted as a reply, but it means "was a recipient" is not
-# "is still owed a reply").
+# The script's own answer to "who are we still waiting on" (NEXT text on a STATUS: NONE call). Used instead
+# of `--- to:` recipients, which are noisy: a delivery is resent to a straggler on every call until it acks.
 _WAITING_RE = re.compile(r"Wait for a reply from:\s*([^.\n]+)\.")
 
 
@@ -149,24 +117,20 @@ def _parse_report(text: str) -> Optional[Dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------
-# `status`'s own account of the run, used only to decide a mark-missing sweep (see `run`): `cmd_status` /
-# `render_status` changes nothing (its own docstring: "Look at a run without changing it"), so it is safe to
-# call at any time, as often as needed.
+# `status`'s own account of the run (read-only), used only to decide a mark-missing sweep (see `run`)
 # --------------------------------------------------------------------------
 
 _STATUS_PHASE_RE = re.compile(r"^Phase:\s*(\S+)", re.M)
-# The default (text) format's "Awaiting replies:" section is the only place the script prints the exact
-# candidate ids a Score-phase agent still owes (`render_status`'s `owed` dict; `status --format json` omits
-# it -- its JSON only carries `phase`/`awaiting`/`messages`, the last being the one broadcast message text,
-# not a per-agent breakdown). Anchor/Seed/Repair bullets never carry a "(candidates: ...)" suffix (`owed` is
-# only ever populated for the "Score" phase in `current_action`), so `cids` is `None` there.
+# Only the text format's "Awaiting replies:" section gives the exact candidate ids a Score-phase agent still
+# owes; `status --format json` omits that per-agent breakdown. Anchor/Seed/Repair bullets never carry a
+# "(candidates: ...)" suffix, so `cids` is `None` there.
 _AWAIT_HEADER_RE = re.compile(r"^Awaiting replies:\s*$", re.M)
 _AWAIT_LINE_RE = re.compile(r"^\* (\S+)(?: \(candidates: ([^)]*)\))?\s*$")
 
 
 def _owed_pairs(status_text: str) -> Dict[str, List[str]]:
-    """{agent: [candidate ids]} exactly as `status`'s "Awaiting replies:" section lists them -- never guessed.
-    Empty (not absent) for an awaited agent whose line carries no "(candidates: ...)" (Anchor/Seed/Repair)."""
+    """{agent: [candidate ids]} from `status`'s "Awaiting replies:" section. Empty (not absent) for an
+    awaited agent whose line carries no "(candidates: ...)" (Anchor/Seed/Repair)."""
     header_m = _AWAIT_HEADER_RE.search(status_text)
     owed: Dict[str, List[str]] = {}
     if not header_m:
@@ -187,9 +151,7 @@ def _owed_pairs(status_text: str) -> Dict[str, List[str]]:
 
 
 # --------------------------------------------------------------------------
-# a readable transcript of the run, from the bus messages the bridge itself posted and fetched (CONCORD
-# 0.2's wire tags -- `concord-anchor-reply`, `concord-candidate-reply`, `concord-score-reply` -- are not the
-# 0.3 tags the deleted 0.3 runner's transcript parsed, so this is the 0.2 equivalent)
+# a readable transcript of the run, from the bus messages the bridge itself posted and fetched
 # --------------------------------------------------------------------------
 
 _REPLY_DOC_RE = re.compile(r"<(concord-(?:anchor|candidate|score)-reply)\b[^>]*>.*?</\1\s*>", re.S)
@@ -205,10 +167,8 @@ def _build_transcript(bus_messages: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     anchors: Dict[str, Tuple[float, float]] = {}
     candidates: Dict[str, Dict[str, Any]] = {}
     messages: List[Dict[str, Any]] = []
-    # The deleted 0.3 runner deduped a resend of the same 0.3 doc by its `uuid` attribute; 0.2's
-    # reply docs carry no such id, so a score-reply is recognised as the same submission, seen again
-    # through a later relay to someone else, by (agent, the exact set of candidate ids it rates) instead
-    # -- two submissions from one agent only share that pair when they are the same round's doc.
+    # Reply docs carry no id, so a score-reply seen again via a later relay is recognised by (agent, the
+    # exact set of candidate ids it rates) -- two submissions share that pair only in the same round.
     seen_scores: set = set()
     for m in bus_messages:
         text = m.get("text") or ""
@@ -251,10 +211,7 @@ def _build_transcript(bus_messages: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
 
 # --------------------------------------------------------------------------
 # SCOPE phase spans: inferred from the request tag inside a freshly-issued (`<instructions>`-bearing) block,
-# since `handle`/`mark-missing` never print a literal `Phase:` line (only `init` without `--quiet`, and
-# `status`, do -- and the runner calls neither: see the module docstring). Mirrors the deleted 0.3 runner's phase
-# spans in spirit (one open `task_span` per protocol stage, closed when the stage changes), simplified: CONCORD 0.2
-# makes every phase decision itself, so there is nothing here to shadow-evaluate.
+# since `handle`/`mark-missing` never print a literal `Phase:` line.
 # --------------------------------------------------------------------------
 
 _PHASE_TAGS = (
@@ -295,18 +252,14 @@ class _PhaseSpans:
 # --------------------------------------------------------------------------
 
 class ConcordScriptRunner:
-    """Same constructor and `run(...)` signature as the deleted 0.3 `ConcordRunner`; drives the real
-    concord-initiator 0.2.0 script.
+    """Drives the real concord-initiator 0.2.0 script.
 
         runner = ConcordScriptRunner(bus, agents=("financeguard", ...), state_path="/data/concord-state.json")
         payload = runner.run(topic, context, x_reject, x_ideal)
 
-    `params` (passed to `run`, like `ConcordRunner`) may carry `tau` (the satisfaction threshold the 0.2
-    script calls `--satisfaction-threshold`; default 0.6, per the task brief -- intentionally not the
-    `satisfaction_threshold` key the rest of the bridge uses, which this task's spec gives verbatim),
-    `B` (the repair budget, `--budget`; omitted -> the script's own default of 8), and `reply_timeout`
-    (seconds of no new bus traffic before a still-awaited agent is given up on with `mark-missing`;
-    default 30.0 -- unrelated to any 0.2 script flag, this is purely the runner's own polling knob).
+    `params` (passed to `run`) may carry `tau` (`--satisfaction-threshold`, default 0.6), `B` (the repair
+    budget, `--budget`; omitted -> the script's own default of 8), and `reply_timeout` (seconds of bus
+    silence before a still-awaited agent is given up on with `mark-missing`; default 30.0).
     """
 
     def __init__(self, bus, agents: Sequence[str], me: str = "bridge", state_path: Optional[str] = None,
@@ -315,9 +268,8 @@ class ConcordScriptRunner:
         self.bus, self.agents, self.me = bus, tuple(agents), me
         self.state_path, self.poll, self.overall_timeout = state_path, poll_seconds, overall_timeout
         self.clock, self.sleep = clock, sleep
-        # Kept for interface parity with ConcordRunner: a caller that sets `runner.announce = ...` after
-        # construction (the SCOPE "session started" hook) gets it called once, at the top of `run()`,
-        # exactly as ConcordRunner does.
+        # A caller that sets `runner.announce = ...` (the SCOPE "session started" hook) gets it called
+        # once, at the top of `run()`.
         self.announce: Optional[Callable[[], None]] = None
 
     # -- one script call, with the global constraint that a hung call must never take the run down with it --
@@ -335,10 +287,8 @@ class ConcordScriptRunner:
     def run(self, topic: Dict[str, Any], context: str, x_reject: str, x_ideal: str,
             params: Optional[Dict[str, Any]] = None, on_started: Optional[Callable[[str], None]] = None,
             agents: Optional[Sequence[str]] = None) -> Dict[str, Any]:
-        """Thin, traced entry point (see `observability.traced`): everything happens in `_run`, nested under the
-        `concord.task` span this opens, so SCOPE's span tree nests the sub-phase and `run_skill_script` spans
-        under it, as SCOPE.md's span tree documents. Nothing is replayed afterwards -- there is no
-        CONCORD-run-record turn for this protocol version (see the module docstring)."""
+        """Traced entry point: everything happens in `_run`, nested under the `concord.task` span this opens,
+        so SCOPE's span tree nests the sub-phase and `run_skill_script` spans under it."""
         return self._run(topic, context, x_reject, x_ideal, params, on_started, agents)
 
     def _run(self, topic: Dict[str, Any], context: str, x_reject: str, x_ideal: str,
@@ -347,7 +297,7 @@ class ConcordScriptRunner:
         if self.announce:
             self.announce()
         params = params or {}
-        agents = list(agents or self.agents)          # this run's participants (the ACCORD roster, when there is one)
+        agents = list(agents or self.agents)          # this run's participants
         tau = params.get("tau", 0.6)
         reply_timeout = float(params.get("reply_timeout", 30.0))
 
@@ -388,22 +338,14 @@ class ConcordScriptRunner:
 
         def advance(run_result: ScriptRun) -> None:
             """Apply one `handle`/`mark-missing` result: post its blocks, track who is still owed a reply,
-            and -- once the run is complete -- resolve the actual outcome. On the call that completes the
-            run with something left to relay, the full report (winner, scores) is on *stderr*, not stdout
-            (see `parse_output`'s docstring); this asks for it again with one extra no-input `handle` call,
-            whose stdout always carries it in full, rather than parsing stderr as a second source of truth."""
+            and -- once the run is complete -- resolve the actual outcome. If the completing call's report
+            is on stderr rather than stdout, ask again with one extra no-input `handle` call."""
             nonlocal report
             step = parse_output(run_result.stdout)
             phases.enter(_phase_from_blocks(step.blocks))
             post_blocks(step.blocks)
-            # Re-sync "who are we still owed a reply from" from the script's own authoritative answer: a
-            # STATUS: NONE call's NEXT text always gives one. A SEND call never does (its NEXT text is about
-            # what to send, not who is still owed), and is not used to guess one either -- a block's
-            # recipients can include agents who owe nothing more (a routine relay, sent along for
-            # awareness), so treating "was addressed" as "is awaited" would plant agents back into
-            # `awaited` that the very next NONE call would only have to evict again, and that bogus
-            # evict-after-plant would then look exactly like real progress to the silence check below.
-            # `awaited` is simply left as it was until the next NONE call says otherwise.
+            # Re-sync from the script's own answer (a STATUS: NONE call's NEXT text): a block's recipients
+            # can include agents who owe nothing more, so that is not used to guess who is still awaited.
             waiting = _waiting_for(run_result.stdout)
             if waiting is not None:
                 awaited.clear()
@@ -417,21 +359,14 @@ class ConcordScriptRunner:
                 report = parsed
 
         def sweep_missing() -> None:
-            """A still-awaited agent has gone bus-silent for `reply_timeout`. Ask the script itself
-            (`status`, read-only -- see the module docstring) what it is actually waiting on before trying to
-            give up on anyone, rather than guessing a candidate id: `mark-missing` records a candidate as
-            unscored by that agent, so it is only ever valid in the Score phase -- the only phase
-            `current_action` tracks a per-agent candidate gap for, via `_owed_pairs`. In Anchor and Seed there
-            is no candidate yet to mark anyone missing on. In Repair the one awaited agent was chosen
-            (`advance`'s REPAIR branch, `min(rated)` over agents who already have a score for `x_star`) from
-            among agents who already have a score for every pool candidate including the incumbent, so every
-            `mark-missing` pair for it would fail with "already has a score" (`cmd_mark_missing`'s own die()
-            check) -- there is no honest pair to offer there either. For those phases this ends the run now,
-            with a clear reason, instead of looping silently until `overall_timeout` (minutes away)."""
+            """A still-awaited agent has gone bus-silent for `reply_timeout`. Ask `status` (read-only) what
+            it is actually waiting on, rather than guessing a candidate id: `mark-missing` is only ever valid
+            in the Score phase. In Anchor, Seed and Repair there is no honest (agent, candidate) pair to
+            offer, so this ends the run with a clear reason instead of looping until `overall_timeout`."""
             nonlocal failure
             status_run, status_err = self._call(["status", "--state", state_path])
             if status_err is not None:
-                return  # a transient status failure: leave `awaited` as is and try again once more accrues
+                return  # transient status failure: leave `awaited` as is and try again once more accrues
             phase_m = _STATUS_PHASE_RE.search(status_run.stdout)
             phase = phase_m.group(1) if phase_m else None
             if phase == "Score":
@@ -448,8 +383,7 @@ class ConcordScriptRunner:
                 failure = (f"{', '.join(sorted(awaited))} stayed silent past the {reply_timeout:g}s reply "
                            f"timeout during {phase}, which has no (agent, candidate) pair mark-missing can "
                            "honestly use; ending the run now rather than waiting out the overall timeout.")
-            # phase in (None, "Complete"): nothing to do here -- either `status`'s own text did not parse, or
-            # the run finished between the last `advance()` and this check; the next `handle` call settles it.
+            # phase in (None, "Complete"): status didn't parse, or the run finished just now; `handle` settles it.
 
         # The first call: no input, prints the Anchor message.
         run, err = self._call(["handle", "--state", state_path], stdin="")
@@ -459,12 +393,8 @@ class ConcordScriptRunner:
 
         while report is None and failure is None and self.clock() - started < self.overall_timeout:
             msgs, fetched_cursor = self.bus.fetch(bus_cursor)
-            # One message is consumed (and `bus_cursor` moved past) per outer-loop iteration, but a whole
-            # batch is still fetched every time -- the unconsumed remainder is fetched again, and again,
-            # until its turn comes. Collect each bus message once, by its own stable `seq`, or the
-            # transcript built from `collected` at the end would hold every message duplicated once per
-            # extra time it showed up in a batch (a score reply relayed to a straggler for several calls
-            # running shows up, and would otherwise be collected, that many times over).
+            # A whole batch is fetched each time but only one message is consumed per iteration, so collect
+            # each bus message once by its own stable `seq` or the transcript would hold duplicates.
             for msg in msgs:
                 seq = msg.get("seq")
                 if seq not in collected_seqs:
@@ -472,27 +402,17 @@ class ConcordScriptRunner:
                     collected.append(msg)
             theirs = [m for m in msgs if m.get("from") != self.me]
             if theirs:
-                # Still catching up on a backlog (relayed deliveries are resent to a straggler on every
-                # call until it acks, which can make one batch arbitrarily large) is not silence, whatever
-                # it contains -- a real reply from an agent still waiting its turn in the queue must never
-                # be mistaken for that agent having gone quiet. So this counts as activity on its own,
-                # before even looking at what the message is; the quiet-timeout check below only runs once
-                # a fetch comes back with nothing new at all, confirming the bus is genuinely caught up.
+                # Catching up on a backlog is not silence: a real reply still waiting its turn in the queue
+                # must never be mistaken for that agent having gone quiet.
                 last_activity = self.clock()
-                # One message per outer-loop iteration, not the whole batch: `bus_cursor` only moves past
-                # this one (the rest of `theirs`, if any, is simply fetched again next time around), so a
-                # large batch cannot delay the overall-timeout check below by however long draining all of
-                # it in one go would take.
+                # One message per iteration, not the whole batch, so a large batch cannot delay the
+                # overall-timeout check below; the rest of `theirs` is fetched again next time around.
                 m = theirs[0]
                 bus_cursor = m["seq"]
                 text = m.get("text") or ""
                 if "<concord-" not in text:
-                    # Noise left on the bus before this run started (e.g. a late ACCORD reply): it carries no
-                    # CONCORD element at all. Handing it to `handle` would still "work" (the script treats
-                    # unrecognised text as prose and just reprints the current nudge) but costs a recorded
-                    # run_skill_script span with nothing CONCORD-related in it, next to the real traffic.
-                    # Already consumed (`bus_cursor` moved past it above); CONCORD traffic itself is
-                    # untouched -- `awaited` is not updated for it either, since it is not a CONCORD reply.
+                    # Noise from before this run (e.g. a late ACCORD reply): handing it to `handle` would
+                    # still "work" but costs a recorded span with nothing CONCORD-related in it.
                     pass
                 else:
                     awaited.discard(m.get("from"))

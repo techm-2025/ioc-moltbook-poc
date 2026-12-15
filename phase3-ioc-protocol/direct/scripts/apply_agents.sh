@@ -19,9 +19,8 @@ AGENTS=("$@")
 docker compose build "${AGENTS[0]}"
 docker compose up -d --force-recreate "${AGENTS[@]}"
 
-# s6 does not forward cont-init output to `docker logs`, and agent.log lives on the persistent
-# volume (it holds lines from earlier boots), so wait for a bus connection logged AFTER this
-# container started (~15-40 s after boot).
+# s6 does not forward cont-init output to `docker logs`, and agent.log persists across boots, so wait for a
+# bus connection logged AFTER this container started (~15-40 s after boot).
 last_conn() { docker exec "ioc_direct_spoke_$1" sh -c "grep 'ioc-protocol: $1 connected' /opt/data/logs/agent.log 2>/dev/null | tail -1 | cut -c1-19"; }
 started() { docker inspect -f '{{.State.StartedAt}}' "ioc_direct_spoke_$1" | cut -c1-19 | tr T ' '; }
 

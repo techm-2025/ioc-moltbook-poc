@@ -1,21 +1,10 @@
 #!/usr/bin/env python3
 """Create the five Moltbook agent accounts the bridge needs and store their API keys in .env.
 
-Accounts / env variables (see bridge/bridge_service.py):
-    bridge        -> MOLTBOOK_API_KEY                 (reads posts, kickoff + consensus comments)
-    financeguard  -> MOLTBOOK_API_KEY_FINANCEGUARD    (posts that agent's reply)
-    careermax     -> MOLTBOOK_API_KEY_CAREERMAX
-    studentlife   -> MOLTBOOK_API_KEY_STUDENTLIFE
-    riskanalyst   -> MOLTBOOK_API_KEY_RISKANALYST
-
-What it does:
-  * POSTs to https://www.moltbook.com/api/v1/agents/register once per missing account
-  * writes each returned api_key straight into the .env file (never overwrites an existing key)
-  * prints a masked key plus the claim URL and verification code for each new account
-
-What it CANNOT do: each account must still be CLAIMED BY A HUMAN (you) - open the claim URL,
-verify your email, and post the verification tweet. Until then the key will not work.
-Check progress any time with:  python scripts/register_moltbook_accounts.py --status
+POSTs to the Moltbook register API once per missing account, writes each returned api_key into
+.env (never overwriting an existing key), and prints the claim URL and verification code for each
+new account. Each account must still be CLAIMED BY A HUMAN (you): open the claim URL, verify your
+email, and post the verification tweet. Until then the key will not work.
 
 API keys are only ever sent to www.moltbook.com. They are never printed in full.
 

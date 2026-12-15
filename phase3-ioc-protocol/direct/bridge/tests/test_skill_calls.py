@@ -24,8 +24,7 @@ def _write_script(tmp_dir: str, name: str, body: str) -> str:
 
 class FakeCallTool:
     """Stand-in for observability.call_tool: runs `fn(**inputs)` for real and records what it was asked
-    to record (`name`, `inputs`, and the function's return value), exactly like the real call_tool does
-    when tracing is on."""
+    to record, exactly like the real call_tool does when tracing is on."""
 
     def __init__(self):
         self.calls = []
@@ -138,8 +137,7 @@ class FakeSpan:
 
 class SpanAttributesTest(unittest.TestCase):
     """Proves the actual span attributes SCOPE's ingestion reads: flat JSON (not the SDK's own
-    {"args": [], "kwargs": {...}} shape) on both ioa_observe.entity.* and gen_ai.tool.call.*, for
-    arguments and result, plus agent_id/session.id."""
+    {"args": [], "kwargs": {...}} shape), for arguments, result, agent_id and session.id."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -175,7 +173,7 @@ class SpanAttributesTest(unittest.TestCase):
         self.assertEqual(self.span.attributes["gen_ai.tool.call.result"], expected_output)
         self.assertEqual(self.span.attributes["agent_id"], skill_calls.INITIATOR)
         self.assertEqual(self.span.attributes["session.id"], "sess-123")
-        # Every value decodes back to the flat dict the brief specifies, top-level keys included.
+        # Every value decodes back to the flat dict, top-level keys included.
         self.assertEqual(json.loads(self.span.attributes["ioa_observe.entity.input"]).keys(),
                           {"skill", "script", "args", "stdin"})
         self.assertEqual(json.loads(self.span.attributes["ioa_observe.entity.output"]).keys(),

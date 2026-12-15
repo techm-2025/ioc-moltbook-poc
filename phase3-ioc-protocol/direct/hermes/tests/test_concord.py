@@ -86,9 +86,9 @@ class ConcordParticipantTests(unittest.IsolatedAsyncioTestCase):
                         broadcast.texts[0])
 
     async def test_prompt_asks_for_json_not_the_scripts_command_line(self):
-        # The 0.2 script ends each task with "Answer by running: python3 <this script> ... answer --reject N ...".
-        # The model must not see that (it ran a code tool and replied with the tool's text): the prompt carries the
-        # same answer as the JSON object `answer` accepts, and a refusal of a non-JSON reply is rewritten likewise.
+        # The 0.2 script ends each task with a run-this-command line; the model must not see it (it would run a
+        # tool and reply with that output), so the prompt carries the JSON shape instead, and refusals are
+        # rewritten the same way.
         ask = FakeAsk(["STATUS: SEND 0 100", '{"anchor": {"raw_reject": 10, "raw_ideal": 95}}'])
         broadcast = FakeBroadcast()
         node = self._node("a", ask, broadcast)
@@ -104,8 +104,8 @@ class ConcordParticipantTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(broadcast.texts[0].strip().startswith("<concord-anchor-reply"), broadcast.texts[0])
 
     async def test_refused_answer_retried_with_reason(self):
-        # The first anchor rating is outside the agent's own 0-100 scale: the script refuses it and asks again,
-        # this time with its refusal text ahead of the same task; the second, valid, rating is then sent.
+        # The first rating is outside the 0-100 scale, so the script refuses and asks again with its refusal
+        # text ahead of the same task; the second rating is valid and sent.
         ask = FakeAsk([
             '{"anchor": {"raw_reject": -5, "raw_ideal": 150}}',
             '{"anchor": {"raw_reject": 10, "raw_ideal": 95}}',
@@ -122,13 +122,10 @@ class ConcordParticipantTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(broadcast.texts[0].strip().startswith("<concord-anchor-reply"), broadcast.texts[0])
 
     async def test_exhausted_retries_then_irrelevant_messages_are_ignored(self):
-        # The model's answer is never usable (an anchor outside 0-100, every time): the task is refused
-        # MAX_ANSWER_ATTEMPTS times in a row and the node gives up -- the task is still due in the script's own
-        # state, since nothing was ever successfully recorded for it. A later message that carries no CONCORD
-        # document at all (plain chat, another agent's ACCORD request) must not be mistaken for a fresh ask
-        # about that still-due task: the script's own `handle` falls back to re-printing it verbatim on such a
-        # message (see `cmd_observe`'s `not DOC_RE.search(text)` branch), which is exactly what must never reach
-        # the model or the bus again.
+        # Refused MAX_ANSWER_ATTEMPTS times in a row (an anchor outside 0-100 every time): the task stays due
+        # in the script's own state. A later message with no CONCORD document (plain chat, another agent's
+        # ACCORD request) must not be mistaken for a fresh ask about that still-due task (see concord.py's
+        # module docstring).
         ask = FakeAsk(['{"anchor": {"raw_reject": -5, "raw_ideal": 150}}'])
         broadcast = FakeBroadcast()
         node = self._node("a", ask, broadcast)

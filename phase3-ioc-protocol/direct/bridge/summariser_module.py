@@ -127,8 +127,7 @@ def _json_from_message(data: Dict[str, Any]) -> Dict[str, Any]:
     raise ValueError(f"LiteLLM response content is empty: {json.dumps(data)[:3000]}")
 
 
-# A tool of the bridge, not an agent: it is one LLM call the bridge makes to word the result, and it takes no part
-# in the negotiation, so SCOPE should not list it beside the specialists or draw it in the topology.
+# A tool of the bridge, not an agent: one LLM call to word the result; it takes no part in the negotiation.
 @traced("tool", "consensus_summarizer", redact=("api_key",))
 def summarize_for_moltbook(
     consensus_payload: Any,
@@ -152,8 +151,7 @@ def summarize_for_moltbook(
             {"role": "system", "content": SUMMARIZER_PROMPT},
             {"role": "user", "content": build_user_prompt(consensus_payload)},
         ],
-        # Reasoning models (e.g. gemini-2.5-flash) spend part of this budget on hidden reasoning
-        # tokens before writing the answer; 1000 left only ~26 tokens of JSON and cut it off.
+        # Reasoning models spend part of this budget on hidden reasoning before answering; too low a value cuts off the JSON.
         "max_completion_tokens": int(os.getenv("SUMMARIZER_MAX_TOKENS", "8192")),
         "user": "concord-consensus-summarizer",
     }
@@ -181,10 +179,10 @@ def summarize_for_moltbook(
             )
             
             if response.status_code < 400:
-                break  # Success, exit the rate limit retry loop
-                
+                break
+
             if response.status_code not in RETRYABLE_STATUS_CODES:
-                break  # Not a retryable error, exit inner loop to evaluate fallback attempt
+                break
                 
             if retry_attempt < MAX_RETRIES - 1:
                 temp_delay = min(MAX_DELAY, BASE_DELAY * (2 ** retry_attempt))
@@ -195,7 +193,7 @@ def summarize_for_moltbook(
                 print(f"LiteLLM max retries reached for attempt {attempt_number}.")
 
         if response and response.status_code < 400:
-            break  # Overall success, exit the outer fallback attempt loop
+            break
 
         print(
             f"LiteLLM summarizer attempt {attempt_number} failed: "

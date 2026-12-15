@@ -63,9 +63,8 @@ def cmd_process(bridge: MoltbookConcordBridge, args: argparse.Namespace) -> int:
 def cmd_post(bridge: MoltbookConcordBridge, args: argparse.Namespace) -> int:
     """Ask a new question: create a post in the submolt as the bridge account.
 
-    Moltbook has no posting form for people on its website; agents post through the API. This
-    also answers the anti-spam challenge, so the post is visible. The running bridge (watch mode)
-    then answers it publicly within about a minute."""
+    Moltbook has no posting form for people on its website; agents post through the API.
+    """
     title = args.title.strip()
     if not args.no_timestamp:   # Moltbook may hide repeated identical text
         title = f"{title} (asked {time.strftime('%Y-%m-%d %H:%M')})"
@@ -89,9 +88,7 @@ def cmd_watch(bridge: MoltbookConcordBridge, args: argparse.Namespace) -> int:
               "Re-run with --confirm-public-posting to enable it.", file=sys.stderr)
         return 1
 
-    # Only answer topics posted after the watcher first started. The start time is kept in the
-    # bridge state (bridge-state volume), so restarts keep it, while a fresh state (first start,
-    # `docker compose down -v`) sets it to "now" and never posts on the submolt's older topics.
+    # Only answer topics posted after the watcher first started; kept in bridge state so restarts keep it.
     since = None if args.include_existing else _parse_time(bridge.state.data.get("watch_since"))
     if since is None and not args.include_existing:
         bridge.state.data["watch_since"] = utc_now()

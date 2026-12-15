@@ -1,15 +1,10 @@
 """SCOPE session marker handling for the ioc_protocol adapter (stdlib only).
 
-The bridge opens one SCOPE session per negotiation. While it is open the bridge posts on the bus
-
-    [scope-session: <id> trace=<32 hex> parent=<16 hex>]   when the run starts, and again when each phase
-                                                           (ACCORD, CONCORD) starts, naming that phase's span
-    [scope-session-end: <id>]                              when it is over
-
-The adapter takes these lines off the stream before the protocol node sees them (they are not protocol
-messages), and appends the open marker to every prompt it gives the Hermes model. The scope_observe plugin
-reads it from the turn and files the turn's spans under the bridge's SCOPE session. With tracing off at the
-bridge nothing is posted and prompts are unchanged.
+The bridge posts `[scope-session: <id> trace=<32 hex> parent=<16 hex>]` on the bus when a session or phase
+(ACCORD, CONCORD) starts, and `[scope-session-end: <id>]` when it ends. The adapter strips these lines before
+the protocol node sees them and appends the open marker to every model prompt; scope_observe reads it off the
+turn to file the turn's spans under the bridge's SCOPE session. With tracing off nothing is posted and prompts
+are unchanged.
 """
 from __future__ import annotations
 
@@ -18,14 +13,6 @@ from typing import Optional, Tuple
 
 _OPEN = re.compile(r"^\s*(\[scope-session:\s*[^\]\s]+(?:\s+trace=[0-9a-f]{32}(?:\s+parent=[0-9a-f]{16})?)?\s*\])\s*$")
 _END = re.compile(r"^\s*\[scope-session-end:\s*([^\]\s]+)\s*\]\s*$")
-
-
-def open_marker(session_id: str) -> str:
-    return f"[scope-session: {session_id}]"
-
-
-def end_marker(session_id: str) -> str:
-    return f"[scope-session-end: {session_id}]"
 
 
 def update(text: str, current: Optional[str]) -> Tuple[bool, Optional[str]]:

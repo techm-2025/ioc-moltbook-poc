@@ -1,26 +1,15 @@
 #!/command/with-contenv sh
 # shellcheck shell=sh
-# Apply this agent's tracked definition (hermes/agents, mounted read-only at /opt/agent-def)
-# to its data volume on EVERY boot, so the persona and config can't drift.
+# Apply this agent's tracked definition (hermes/agents, mounted read-only at /opt/agent-def) to its data
+# volume on EVERY boot, so the persona and config can't drift. Installed as /etc/cont-init.d/03-agent-seed,
+# running as root after 01-hermes-setup and before s6 starts the gateway.
 #
-# Installed as /etc/cont-init.d/03-agent-seed. Runs as root after 01-hermes-setup (the
-# stage2 hook has chowned and seeded $HERMES_HOME) and before s6 starts the gateway.
+# Copies SOUL.md, renders config.template.yaml into config.yaml, replaces the ioc_protocol and scope_observe
+# plugins (with the vendored ACCORD/CONCORD protocol files), and replaces protocol-skills (read-only docs for
+# Hermes, disabled on the ioc-protocol platform since the plugin drives the protocol itself).
 #
-#   hermes/agents/<name>/SOUL.md              -> $HERMES_HOME/SOUL.md                       (overwritten)
-#   hermes/agents/common/config.template.yaml -> $HERMES_HOME/config.yaml                   (rendered, overwritten)
-#   hermes/agents/common/plugins/ioc_protocol -> $HERMES_HOME/plugins/ioc_protocol          (replaced)
-#   hermes/agents/common/plugins/scope_observe -> $HERMES_HOME/plugins/scope_observe        (replaced; SCOPE tracing)
-#   vendor/accord (ACCORD receiver handlers, mounted at /opt/vendor)
-#                                                -> $HERMES_HOME/plugins/ioc_protocol/_vendor/accord
-#   vendor/concord-0.2 (CONCORD 0.2 initiator/receiver skills)
-#                                                -> $HERMES_HOME/plugins/ioc_protocol/_vendor/concord-0.2
-#   vendor/skills/accord-receiver (upstream, unchanged) and vendor/concord-0.2/concord-receiver (the 0.2 skill
-#   matching the receiver the ioc_protocol plugin actually runs, not vendor/skills' stale 0.3-era copy)
-#                                                -> $HERMES_HOME/protocol-skills              (replaced; read-only docs,
-#       listed in config.yaml skills.external_dirs, disabled on the ioc-protocol platform: the plugin drives the protocol)
-#
-# If SOUL.md changed since the last boot, state.db is archived to backups/ first: Hermes
-# stores each conversation's system prompt, so old conversations would keep the old persona.
+# If SOUL.md changed since the last boot, state.db is archived to backups/ first: Hermes stores each
+# conversation's system prompt, so old conversations would keep the old persona.
 set -eu
 
 HERMES_HOME="${HERMES_HOME:-/opt/data}"
@@ -70,8 +59,7 @@ render() {  # render <template> <dest>: fill __AGENT__ and ${VAR} for each RENDE
 }
 render "$DEF/common/config.template.yaml" "$HERMES_HOME/config.yaml"
 
-# 3. ioc_protocol plugin, with the vendored protocol files inside it. concord_room is the plugin's old name:
-#    removed so a volume seeded before the rename does not keep a second, stale copy.
+# 3. ioc_protocol plugin, with the vendored protocol files inside it.
 mkdir -p "$HERMES_HOME/plugins" "$HERMES_HOME/concord"
 rm -rf "$HERMES_HOME/plugins/concord_room" "$HERMES_HOME/plugins/ioc_protocol"
 cp -R "$DEF/common/plugins/ioc_protocol" "$HERMES_HOME/plugins/ioc_protocol"
@@ -86,8 +74,8 @@ if [ -d "$DEF/common/plugins/scope_observe" ]; then
 fi
 
 # 4. ACCORD / CONCORD receiver skills: ACCORD's doc is the upstream one, unchanged; CONCORD's is the 0.2
-#    concord-receiver skill (matching the 0.2 receiver the ioc_protocol plugin actually runs), not
-#    vendor/skills' stale 0.3-era copy. Plain files: nothing in them is made executable.
+#    concord-receiver skill, matching the receiver the ioc_protocol plugin actually runs. Plain files:
+#    nothing in them is made executable.
 rm -rf "$HERMES_HOME/protocol-skills"
 mkdir -p "$HERMES_HOME/protocol-skills"
 [ -d "$VENDOR/skills/accord-receiver" ] && cp -R "$VENDOR/skills/accord-receiver" "$HERMES_HOME/protocol-skills/accord-receiver"

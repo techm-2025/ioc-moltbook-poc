@@ -31,9 +31,8 @@ CASES = [
     ("oNe] hUnD-rEd^ tWeNtY mInUs^ tHiR[tY", 90.0),
 ]
 
-# Real challenges from live runs on 2026-11-27, each answer confirmed by Moltbook (/verify -> 200).
-# (text, verified answer, rules can solve it). The rules miss ones that need physics knowledge
-# ("impulse" = force x time, "three lobsters push") - that is why the LLM is the primary solver.
+# Real challenges from live runs (2026-11-27), each confirmed by Moltbook. Tuple: (text, verified
+# answer, rules can solve it); the rules miss ones needing physics knowledge, hence the LLM primary solver.
 REAL_CASES = [
     ("ThE] Lo.oB-StEr^ ClAw] DeLiV/Ers~ TwEnTy{ FiV-e} NeWtOnS| AnD~ StRiiKeS^ FoR] TwO< SeCOnDs> , Um~ WhAt| Is] ThE^ ImPuLsE?", 50.0, False),
     ("A] lOoObSsTtEr ClA-w] FoR^cE Is SaId To Be T wEeN tYy FoOouR NeUwToNs, Um AnD ThReE LoB.stErS PuSh In ToTaL, HoW MuCh ToTaL FoR^cE Is ThIs?", 72.0, False),
@@ -55,8 +54,7 @@ def _check(label: str, fn, text: str, expected: float) -> bool:
     return ok
 
 
-# Live challenge (2026-11-30) where the LLM fused "tW]eN tY fIfTeEn" into 2015 and answered 2043;
-# Moltbook rejected it. The true answer is unknown, so it is used only for the plausibility check.
+# A live challenge where the LLM fused two number words; the true answer is unknown, so this is used only for the plausibility check.
 IMPLAUSIBLE_CASE = ("A] lOoObBsT-Errr S^wImMs, lOo.k Um, pUsHs^ WiTh tW/eNtY eIgHt] nEwToNs + sHeeR "
                     "lOoOooK mAtE aDdS tW]eN tY fIfTeEn^ nEwToNs, wHaT] iS tHe/ ToTaL FOrCe~?")
 

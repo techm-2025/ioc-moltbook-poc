@@ -1,21 +1,11 @@
 """
 Inject one Moltbook post (and, optionally, its comment thread) into SCOPE as a session.
 
-SCOPE does not take JSON uploads: it reads OpenTelemetry spans made by the AGNTCY Observe SDK and skips any other
-span. So "the format" is a span tree, which this module builds with the SDK through `observability.py`:
+SCOPE only reads OpenTelemetry spans made by the AGNTCY Observe SDK, so this module builds a span
+tree via `observability.py`: one SCOPE session per post, with an agent span for the post author and
+one per comment author. Moltbook ids and times go on the spans as `moltbook.*` attributes.
 
-    session.start / session.end                     one SCOPE session per post
-    moltbook_post_ingest.graph                      the workflow
-      moltbook_bridge.agent                         reads the post (input: post id, output: the post)
-        moltbook_fetch_post.tool                    the post's fields as JSON (no network call)
-      <post author>.agent                           input: the title, output: the post body
-      <comment author>.agent  (one per comment)     input: the text it replies to, output: the comment
-
-Each agent span carries `ioa_observe.entity.input` / `.output`, which SCOPE turns into the agent's input and output
-states. Moltbook ids and times go on the spans as `moltbook.*` attributes.
-
-Nothing is posted to Moltbook and no Moltbook API key is used: pass the post as a dict (e.g. the JSON that
-`GET /posts/<id>` returned, or an entry of a submolt feed).
+Nothing is posted to Moltbook and no Moltbook API key is used: pass the post as a dict.
 
 Usage
 -----
@@ -103,9 +93,6 @@ def ingest_moltbook_post(
 ) -> Optional[str]:
     """Send one Moltbook post (and its comments) to SCOPE as one session.
 
-    `post` is a Moltbook post object; its "comments" list is used when `comments` is not given.
-    `app_name` is the SCOPE application (default: $OBSERVE_APP_NAME, else moltbook-direct-poc).
-    Needs OTLP_HTTP_ENDPOINT (or OBSERVE_ENABLED=true) and ioa-observe-sdk==1.0.56.
     Returns the SCOPE session id, or None when tracing is off (then nothing is sent).
     """
     raw_comments = comments if comments is not None else (post.get("post", post).get("comments") or [])
@@ -125,10 +112,9 @@ def ingest_moltbook_post(
 
 @obs.traced("graph", GRAPH)
 def _run_graph(post_id: str, post: Dict[str, Any], thread: List[Dict[str, Any]]) -> Dict[str, Any]:
-    # 1. the reader fetches the post (the tool returns the given dict; no HTTP)
+    # no real HTTP call; the tool just returns the given dict
     obs.call_agent(READER, _read_post, post_id=post_id, post=post)
 
-    # 2. the author writes the post
     obs.call_agent(
         post["author"],
         _turn(post["content"], post_id=post["id"], submolt=post["submolt"], created_at=post["created_at"],
@@ -136,7 +122,7 @@ def _run_graph(post_id: str, post: Dict[str, Any], thread: List[Dict[str, Any]])
         title=post["title"],
     )
 
-    # 3. each comment answers the text it replies to (its parent comment, else the post)
+    # each comment replies to its parent comment's text, else the post's
     texts = {post["id"]: post["content"]}
     for c in thread:
         texts[c["id"]] = c["content"]
@@ -156,9 +142,7 @@ def _read_post(post_id: str, post: Dict[str, Any]) -> Dict[str, Any]:
 def fetch_moltbook_post(post_id: str, submolt: Optional[str] = None) -> Dict[str, Any]:
     """Read one post and its comments from Moltbook (GET requests only; nothing is posted).
 
-    Uses MOLTBOOK_API_KEY / MOLTBOOK_BASE_URL from the environment, like the bridge. Tries GET /posts/<id> first;
-    if the API refuses that, looks the post up in the submolt feed (the bridge's own way, `get_topic_by_id`).
-    The returned post carries its comment tree under "comments". Runs before tracing starts, so no span is made.
+    Tries GET /posts/<id> first; falls back to scanning the submolt feed if that's refused.
     """
     from bridge_service import MoltbookClient, make_config_from_env  # the bridge image has its dependencies
 

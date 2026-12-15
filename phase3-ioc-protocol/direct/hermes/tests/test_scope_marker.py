@@ -18,6 +18,14 @@ sys.path.insert(0, os.path.join(PLUGINS, "ioc_protocol"))
 import scope  # noqa: E402
 
 
+def open_marker(session_id: str) -> str:
+    return f"[scope-session: {session_id}]"
+
+
+def end_marker(session_id: str) -> str:
+    return f"[scope-session-end: {session_id}]"
+
+
 def load_plugin():
     """The scope_observe plugin with tracing forced off (its hooks then do nothing; the helpers still work)."""
     os.environ["OBSERVE_ENABLED"] = "false"
@@ -33,28 +41,28 @@ SID = "moltbook-direct-poc_9d0544d7-c50a-47d8-bb79-9feb43d01ba5"
 
 class MarkerLines(unittest.TestCase):
     def test_open_sets_the_marker_and_is_not_a_protocol_message(self):
-        is_marker, marker = scope.update(scope.open_marker(SID), None)
+        is_marker, marker = scope.update(open_marker(SID), None)
         self.assertTrue(is_marker)
         self.assertEqual(marker, f"[scope-session: {SID}]")
 
     def test_protocol_text_passes_through_and_keeps_the_marker(self):
-        current = scope.open_marker(SID)
+        current = open_marker(SID)
         for text in ('<concord-init run="r1">...</concord-init>', "", "talk about [scope-session: x] inline", None):
             self.assertEqual(scope.update(text, current), (False, current))
 
     def test_end_closes_only_the_open_session(self):
-        current = scope.open_marker(SID)
-        self.assertEqual(scope.update(scope.end_marker("other_session"), current), (True, current))
-        self.assertEqual(scope.update(scope.end_marker(SID), current), (True, None))
-        self.assertEqual(scope.update(scope.end_marker(SID), None), (True, None))
+        current = open_marker(SID)
+        self.assertEqual(scope.update(end_marker("other_session"), current), (True, current))
+        self.assertEqual(scope.update(end_marker(SID), current), (True, None))
+        self.assertEqual(scope.update(end_marker(SID), None), (True, None))
 
     def test_a_phase_marker_names_its_span_and_replaces_the_run_marker(self):
         phase = f"[scope-session: {SID} trace={'a' * 32} parent={'b' * 16}]"
-        self.assertEqual(scope.update(phase, scope.open_marker(SID)), (True, phase))
-        self.assertEqual(scope.update(scope.end_marker(SID), phase), (True, None))
+        self.assertEqual(scope.update(phase, open_marker(SID)), (True, phase))
+        self.assertEqual(scope.update(end_marker(SID), phase), (True, None))
 
     def test_a_new_session_replaces_the_old_one(self):
-        _, marker = scope.update(scope.open_marker("app_new"), scope.open_marker(SID))
+        _, marker = scope.update(open_marker("app_new"), open_marker(SID))
         self.assertEqual(marker, "[scope-session: app_new]")
 
 
@@ -63,7 +71,7 @@ class PromptTag(unittest.TestCase):
         self.assertEqual(scope.tag("Rate the options.", None), "Rate the options.")
 
     def test_open_session_is_appended_on_its_own_line(self):
-        self.assertEqual(scope.tag("Rate the options.", scope.open_marker(SID)),
+        self.assertEqual(scope.tag("Rate the options.", open_marker(SID)),
                          f"Rate the options.\n\n[scope-session: {SID}]")
 
 
@@ -71,7 +79,7 @@ class PluginReadsTheTag(unittest.TestCase):
     def test_plugin_takes_the_session_from_a_tagged_prompt_and_remembers_it(self):
         plugin = load_plugin()
         self.assertEqual(plugin.AGENT, "careermax")
-        prompt = scope.tag("ACCORD request ...", scope.open_marker(SID))
+        prompt = scope.tag("ACCORD request ...", open_marker(SID))
         self.assertEqual(plugin._sid("hermes-1", prompt), SID)
         self.assertEqual(plugin._sid("hermes-1", "a later turn without the tag"), SID)
         self.assertIsNone(plugin._sid("hermes-2", "untagged chat"))
@@ -83,7 +91,7 @@ class PluginReadsTheTag(unittest.TestCase):
         self.assertEqual(plugin._sid("hermes-3", prompt), SID)
         ctx = plugin._phase_parent(SID, prompt).get_span_context()
         self.assertEqual((format(ctx.trace_id, "032x"), ctx.span_id), (trace_id, 0xFF))
-        self.assertIsNone(plugin._phase_parent(SID, scope.tag("no span", scope.open_marker(SID))))
+        self.assertIsNone(plugin._phase_parent(SID, scope.tag("no span", open_marker(SID))))
 
     def test_long_text_keeps_its_start_and_its_end(self):
         plugin = load_plugin()
@@ -97,7 +105,7 @@ class PluginReadsTheTag(unittest.TestCase):
 
     def test_hooks_do_nothing_when_tracing_is_off(self):
         plugin = load_plugin()
-        plugin.pre_api_request(session_id="s", turn_id="t", user_message=scope.tag("x", scope.open_marker(SID)))
+        plugin.pre_api_request(session_id="s", turn_id="t", user_message=scope.tag("x", open_marker(SID)))
         self.assertEqual(plugin._TURNS, {})
 
 

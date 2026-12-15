@@ -1,6 +1,7 @@
-"""accord_runner: the fixes it applies to the vendored merge script (no network: a fake embedder stands in), and
-AccordRunner driving that script against four participants on an in-memory bus. Each participant is the agents' own
-ACCORD code (`accord.answer` of the ioc_protocol plugin) with a scripted model in place of Hermes.
+"""Tests AccordRunner driving the vendored merge script (no network: a fake embedder stands in)
+against four participants on an in-memory bus; each participant runs the agents' own ACCORD code
+with a scripted model in place of Hermes.
+
 Run from phase3-ioc-protocol/direct/bridge:  python3 tests/test_accord_runner.py
 """
 from __future__ import annotations
@@ -252,9 +253,8 @@ class AccordTests(unittest.TestCase):
 
 
 def _record_calls(test_case):
-    """Monkeypatches `accord_runner.run_skill_script` to keep calling the real implementation while recording
-    every call, so a test can assert on the sequence and shape of script invocations without mocking the actual
-    `accord_initiator.py` subprocess (mirrors `test_concord_script_runner._record_calls`)."""
+    """Monkeypatches `accord_runner.run_skill_script` to record every call while still calling the real
+    implementation, so a test can assert on call sequence/shape without mocking the subprocess."""
     calls = []
     real = accord_runner.run_skill_script
 
@@ -271,9 +271,8 @@ def _record_calls(test_case):
 
 class AccordScriptCallTests(unittest.TestCase):
     """Every ACCORD merge step is a `run_skill_script` call, so SCOPE records it as an `l9-accord-initiator`
-    skill call (Task 6): the script run directly, no `--state` argument (the state path goes in `$ACCORD_STATE`,
-    so the recorded `args[0]` stays the bare subcommand), and the locking call's own recorded stdout -- not
-    anything the bridge computed -- carries the locked contract."""
+    skill call: the script runs directly with no `--state` argument, and the locking call's own recorded
+    stdout -- not anything the bridge computed -- carries the locked contract."""
 
     def test_accord_script_calls_are_recorded_as_skill_calls(self):
         import json as _json
@@ -286,8 +285,7 @@ class AccordScriptCallTests(unittest.TestCase):
         self.assertTrue(all(c["skill"] == "l9-accord-initiator" for c in calls))
         self.assertTrue(all(c["script"] == "accord_initiator.py" for c in calls))
         self.assertEqual(calls[0]["args"][0], "init")                     # the first call is the init phase
-        # One recorded call per phase merge, named by the script's own phase subcommand, so SCOPE's
-        # AccordPhaseCoverage sees every phase (it reads `args[0]`); `handle` merges them invisibly.
+        # One recorded call per phase merge, named by the script's own subcommand; `handle` merges them invisibly.
         commands = [c["args"][0] for c in calls]
         self.assertEqual(set(commands), {"init", "roster", "frame", "glossary", "verify"}, commands)
         self.assertNotIn("handle", commands)
@@ -303,8 +301,7 @@ class AccordScriptCallTests(unittest.TestCase):
                          result["contract"])            # the recorded stdout, unmodified, is the real contract
 
     def test_a_hung_script_call_fails_the_run_cleanly(self):
-        """`run_skill_script` lets `subprocess.TimeoutExpired` propagate (its own docstring); `_cli` must catch
-        it like every other script failure, not let it escape `AccordRunner.run`."""
+        """`_cli` must catch `subprocess.TimeoutExpired` like any other script failure, not let it escape."""
         real = accord_runner.run_skill_script
 
         def hangs(skill, script_path, args, **kw):
@@ -337,125 +334,6 @@ class AccordScriptCallTests(unittest.TestCase):
 # --------------------------------------------------------------------------- the fixes to the vendored script
 
 SCRIPT = os.path.join(HERE, "..", "..", "vendor", "accord", "accord_initiator.py")
-ENV_KEYS = ("ACCORD_EMBEDDING", "ACCORD_EMBEDDING_URL", "LITELLM_URL")
-
-
-class EnvTestCase(unittest.TestCase):
-    """Sets ACCORD_EMBEDDING for the class and puts every touched variable back afterwards."""
-    EMBEDDING = "off"
-
-    def setUp(self):
-        self._saved = {k: os.environ.get(k) for k in ENV_KEYS}
-        os.environ["ACCORD_EMBEDDING"] = self.EMBEDDING
-
-    def tearDown(self):
-        for k, v in self._saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-
-    def load(self):
-        return accord_runner.load_script(SCRIPT, f"accord_test_{self.id().rsplit('.', 1)[-1]}")
-
-
-TERMS = [
-    ("campus life", "qualitative scale of community, belonging and wellness", "studentlife"),
-    ("campus life", "not applicable", "financeguard"),
-    ("campus life", "not applicable — outside my lens", "careermax"),
-    ("campus life", "N/A (cost evaluation outside my lens)", "riskanalyst"),
-    ("job placement", "not applicable", "financeguard"),
-    ("job placement", "Not applicable — outside financeguard lens", "studentlife"),
-    ("out-of-pocket cost", "USD per year after aid", "financeguard"),
-    ("out-of-pocket cost", "a letter grade from A to F", "riskanalyst"),
-]
-
-
-class NotApplicableTests(EnvTestCase):
-    def test_upstream_flags_a_term_only_one_role_uses(self):
-        entries, _ = self.load().build_glossary(TERMS)
-        self.assertEqual({e["term"]: e["status"] for e in entries}["campus life"], "flagged")
-
-    def test_not_applicable_is_not_a_definition(self):
-        mod = self.load()
-        accord_runner.patch_not_applicable(mod)
-        accord_runner.patch_not_applicable(mod)                 # idempotent
-        by = {e["term"]: e for e in mod.build_glossary(TERMS)[0]}
-        self.assertEqual(by["campus life"]["status"], "agreed")
-        self.assertEqual(by["campus life"]["agents"], ["studentlife"])
-        self.assertEqual(by["campus life"]["not_applicable"], ["financeguard", "careermax", "riskanalyst"])
-        self.assertEqual(by["job placement"]["status"], "agreed")               # nobody uses it: not a defect,
-        self.assertTrue(by["job placement"]["unused"])                         # and only the published statuses
-        self.assertIn("not applicable", by["job placement"]["definition"])
-        self.assertTrue({e["status"] for e in by.values()} <= {"agreed", "flagged"})
-        self.assertEqual(by["out-of-pocket cost"]["status"], "flagged")         # a real disagreement stays flagged
-        self.assertNotIn("not_applicable", by["out-of-pocket cost"])
-
-    def test_detection(self):
-        for t in ("not applicable", "N/A", "n / a — outside", "None", "outside my lens", "Not relevant to my role"):
-            self.assertTrue(accord_runner.is_not_applicable(t), t)
-        for t in ("USD per year", "binary pass/fail", "nonessential fees in USD", "annual cost"):
-            self.assertFalse(accord_runner.is_not_applicable(t), t)
-
-    def test_install_without_embedding_leaves_similarity_alone(self):
-        mod = self.load()
-        accord_runner.install_fixes(mod)
-        self.assertNotIn("_vectors", vars(mod.sim))               # no wrapper set on the instance: upstream similarity
-        self.assertFalse(getattr(mod, "_embedding_patch", False))
-        self.assertTrue(mod._not_applicable_patch)
-
-    def test_main_without_arguments_is_a_usage_error(self):
-        self.assertEqual(accord_runner.main([]), 2)
-
-
-class FakeEmbedder:
-    """Same fact -> same direction, whatever the wording."""
-    def encode(self, texts):
-        return [[1.0, 0.0] if "scholarship" in t else [0.0, 1.0] for t in texts]
-
-
-class Broken:
-    def encode(self, texts):
-        raise OSError("endpoint down")
-
-
-class EmbeddingTests(EnvTestCase):
-    EMBEDDING = "litellm"
-    A = "The $25,000/year scholarship at ASU is renewable with a 3.0 GPA."
-    B = "ASU offers a $25,000/yr scholarship, renewable with a 3.0 GPA."
-
-    def test_embeddings_merge_reworded_facts(self):
-        mod = self.load()
-        os.environ["ACCORD_EMBEDDING"] = "off"
-        before = mod.sim("scholarship renewable at ASU with 3.0 GPA!", "Arizona State grant, 3.0 GPA needed to keep it")
-        os.environ["ACCORD_EMBEDDING"] = "litellm"
-        accord_runner.install_fixes(mod, FakeEmbedder())
-        self.assertLess(before, mod.GROUP_THRESHOLD)
-        self.assertGreaterEqual(mod.sim(self.A, "Arizona State grant: scholarship is kept at a 3.0 GPA"), mod.GROUP_THRESHOLD)
-        self.assertLess(mod.sim(self.A, "ASU has a large, friendly campus."), 0.5)
-
-    def test_install_twice_wraps_similarity_once(self):
-        mod = self.load()
-        accord_runner.install_fixes(mod, FakeEmbedder())
-        wrapped = mod.sim._vectors
-        accord_runner.install_fixes(mod, Broken())                      # ignored: already installed
-        self.assertIs(mod.sim._vectors, wrapped)
-        self.assertGreaterEqual(mod.sim(self.A, self.B), mod.GROUP_THRESHOLD)
-
-    def test_endpoint_failure_falls_back_to_text_matching(self):
-        mod = self.load()
-        accord_runner.install_fixes(mod, Broken())
-        self.assertGreater(mod.sim(self.A, self.B), 0.5)          # text matching still answers (no exception)
-        self.assertEqual(mod.sim("same", "same"), 1.0)
-
-    def test_url_from_chat_completions_url(self):
-        os.environ.pop("ACCORD_EMBEDDING_URL", None)
-        os.environ["LITELLM_URL"] = "https://proxy.example/v1/chat/completions"
-        self.assertEqual(accord_runner.embeddings_url(), "https://proxy.example/v1/embeddings")
-        for given in ("https://proxy.example", "https://proxy.example/v1", "https://proxy.example/v1/"):
-            os.environ["LITELLM_URL"] = given
-            self.assertEqual(accord_runner.embeddings_url(), "https://proxy.example/v1/embeddings", given)
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -163,8 +163,7 @@ class ClickHouseRowTest(unittest.TestCase):
 
 
     def test_times_inside_text_move_too(self):
-        """The ACCORD lock record and the CONCORD run record carry real times in their JSON text; SCOPE reads the
-        protocols' token windows from them, so they must move with the spans (plain and escaped quotes)."""
+        """Real times inside ACCORD/CONCORD JSON text (plain and escaped) must move with the spans too."""
         replay = load_replay()
         item = replay.row_to_item({"Timestamp": "2026-12-09 08:32:46.000000000", "TraceId": "a" * 32, "SpanId": "b" * 16,
                                    "SpanName": "x.agent", "Duration": 0, "SpanAttributes": {"session.id": SID}})

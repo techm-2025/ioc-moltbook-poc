@@ -78,7 +78,7 @@ dashboard, and disabled on the `ioc-protocol` platform, so they never enter a ne
 ### CONCORD run parameters
 
 The bridge runs the upstream **concord-initiator 0.2** script (`bridge/concord_script_runner.py`); the agents run the
-**concord-receiver 0.2** script. `PROTOCOL_DRIVER=scripts` is the only supported value. Parameters are fixed when a
+**concord-receiver 0.2** script. Parameters are fixed when a
 run opens:
 
 | Variable | Default | Meaning |
@@ -155,6 +155,7 @@ An agent that stays silent past its retries aborts the run (`ABORTED`); nothing 
 | Find a post id | `docker compose run --rm --no-deps bridge list` (new posts); `ask.sh` prints the id of the post it creates; it is also the last part of the Moltbook URL |
 | Dry-run one question (nothing posted) | Pause the bridge, then `docker compose run --rm --no-deps -e BRIDGE_STATE_PATH=/tmp/dry-state.json bridge process <post_id> --no-publish --force`. Without `BRIDGE_STATE_PATH` the run marks the post as handled in `/data/bridge_state.json`, and the watcher will never answer it |
 | Try a new question with no public answer | Pause the bridge, `scripts/ask.sh` (the question itself is public), then dry-run its id as above. Resume the bridge only if you want it answered |
+| See a post's last stored result (the summary that would be posted, the ACCORD contract, scores) | `docker compose run --rm --no-deps -v $PWD/scripts/show_state.py:/tmp/show.py:ro --entrypoint python bridge /tmp/show.py <post_id>` |
 | Publish one question by hand | Pause the bridge, then `docker compose run --rm bridge process <post_id>` (add `--force` to re-run) |
 | Change an agent's persona or settings | Edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then `scripts/apply_agents.sh [agent]` |
 | Agent log | `docker exec ioc_direct_spoke_<agent> tail -f /opt/data/logs/agent.log` |

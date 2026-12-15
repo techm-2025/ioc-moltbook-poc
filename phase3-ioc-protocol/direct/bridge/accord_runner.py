@@ -1,60 +1,12 @@
-"""ACCORD for the bridge: establish shared intent before the CONCORD run.
-
-ACCORD is orchestrated by one deterministic merge script (upstream `accord_initiator.py`, vendored), driven here as a
-subprocess so its own state file, delivery checks and merge rules stay exactly as published. The bridge only moves
-messages: it sends each phase request to the addressed agent over the bus, hands the agent's reply back to the script
-unedited, and sends whatever the script says is next. When the script reports LOCKED it returns the Intent Contract.
+"""ACCORD for the bridge: establishes shared intent before the CONCORD run, orchestrated by the vendored
+`accord_initiator.py` merge script, driven as a subprocess. The bridge only moves messages: it sends each phase
+request to the addressed agent over the bus, hands the agent's reply back to the script unedited, and sends
+whatever the script says is next. When the script reports LOCKED it returns the Intent Contract.
 
     runner = AccordRunner(bus, agents, state_path)
     result = runner.run(task, key_terms, required_knowledge, objective_clauses)
     result["status"]    # "locked" or "failed"
     result["contract"]  # roster, problem_frame, glossary, verifiable_objective, flagged_items
-
-With `runner.initiator` set (an `initiator_inputs.Initiator`), the arguments `key_terms`, `required_knowledge` and
-`objective_clauses` are only the fallback: the GROUND key terms are nominated from the agents' merged frame once FRAME
-closes, and the VERIFY required knowledge and objective clauses are derived from that frame, as the protocol has the
-initiator do. They are written into the script's state just before the request that carries them is built.
-
-Request/reply envelopes (see hermes/.../ioc_protocol/accord.py):
-    <accord-request to="<agent>" id="<phase>:<agent>:<attempt>"> ... </accord-request>
-    <accord-reply   from="<agent>" id="<phase>:<agent>:<attempt>"> ... </accord-reply>
-
-Every merge step (`init`, then one phase subcommand per completed phase: `roster`, `frame`, `glossary`, `verify`;
-see `_record_reply`) runs the vendored `accord_initiator.py` exactly as published, through
-`skill_calls.run_skill_script(skill="l9-accord-initiator", ...)` (`_cli`): one subprocess, one recorded
-`run_skill_script` tool span, so SCOPE sees the call and lists ACCORD as activated. The session's state path goes in
-the `$ACCORD_STATE` environment variable (the script reads it itself, `vendor/accord/accord_initiator.py:28`), never
-as a `--state` argument, so the recorded `args[0]` is always the subcommand -- what SCOPE reads as the phase. The
-vendored file itself is never modified, and nothing the bridge used to apply at load time runs inside that recorded
-subprocess call any more:
-
-Fix 1 used to be, "not applicable" is not a definition: the upstream receiver skill's GROUND/CLARIFY handler offers
-"not applicable" as an example answer for a key term a role does not use, but the upstream merge (`build_glossary`)
-used to cluster that answer with the real definitions, so a term only one role uses always came out `flagged`
-instead of `agreed`. That merge now runs unpatched inside the recorded `glossary` call (the same `build_glossary` the
-vendored script ships), so the fix had to move upstream of it, to where the "not applicable" text gets written in
-the first place: the deployment's own note in the participants' GROUND prompt (`ioc_protocol/accord.py`'s
-`GROUND_NOTE`) tells every agent to answer every key term with its own best definition and never with "not
-applicable" (or any of its synonyms), so the situation `build_glossary` mishandled stops arising. `render_contract`
-still leaves out any glossary entry marked `unused` (a backstop for a contract from before this deployment note
-existed, or from a model that ignores it) exactly as it already did.
-
-Fix 2 used to be, similarity by meaning (only with ACCORD_EMBEDDING=litellm): it plugged the proxy's embedding
-model into the script's own `sim` object in place of the local MiniLM model the vendored script tries to load by
-default (`sentence-transformers`, usually not installed in this image, so in practice the script's own plain-text
-matching ran anyway). That seam only existed on an in-process module object the bridge loaded and patched itself
-(`load_script`/`install_fixes`); the recorded `init` and phase-merge calls now run the vendored script as its own, separate
-subprocess, which the bridge never loads as a module, so there is nothing left to plug the embedder into inside the
-recorded call. It is dropped there, not replaced: `_cli` forces `ACCORD_EMBEDDING=off` in that subprocess's own
-environment (text matching, the published default for every deployment that never set `ACCORD_EMBEDDING=litellm`
-to begin with) rather than pass a bridge-only value ("litellm") through to the vendored script's own, unrelated
-native reading of that same variable name, where it is not a known setting and reads as "on" -- which would
-silently try the local MiniLM model the fix was written to avoid. `install_fixes`/`patch_not_applicable`/
-`patch_similarity` and the `LiteLLMEmbedder` below are unused by `_cli` and by `_move_past_clarify` now (neither
-`current_action` nor `_mark_issued`, all `_move_past_clarify` reads from its own separately loaded module, ever
-calls `build_glossary` or `sim`, so installing the fixes there had no effect either way -- removed rather than
-left as a no-op call). They stay only for `main()` below, a leftover manual entry point
-(`python accord_runner.py <script> <args>`) this deployment's `_cli` no longer uses to run anything.
 """
 from __future__ import annotations
 
@@ -66,7 +18,6 @@ import re
 import subprocess
 import sys
 import time
-import urllib.request
 from contextlib import ExitStack
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -76,19 +27,15 @@ from skill_calls import run_skill_script
 logger = logging.getLogger("accord_runner")
 
 _REPLY = re.compile(r'\A<accord-reply from="([A-Za-z0-9_-]{1,64})" id="([^"\n]{1,200})">\n(.*)\n</accord-reply>\s*\Z', re.S)
-EMBED_LOG_PREFIX = "accord_embed:"
-DEFAULT_EMBEDDING_MODEL = "azure/text-embedding-3-small"
 
-# SCOPE groups the run by ACCORD's phases (CONVENE, FRAME, GROUND, VERIFY, LOCK): one `<group>.task` span each under
-# `accord.task`. The script's own phase names map onto them: `frame_<n>` (one per objective clause) is FRAME, and
-# `clarify` (asking again about a term the agents define alike but not the same) is the end of GROUND.
+# SCOPE groups the run by ACCORD's phases (CONVENE, FRAME, GROUND, VERIFY, LOCK): one `<group>.task` span each
+# under `accord.task`. The script's own phase names map onto them: `frame_<n>` is FRAME, `clarify` is GROUND.
 PHASE_GROUPS = {"convene": "convene", "frame": "frame", "ground": "ground", "clarify": "ground", "verify": "verify",
                 "locked": "lock"}
 
 
-# Recording a turn waits on the Observe SDK, which sends a topology event to the collector synchronously (~60 ms with
-# SCOPE up, seconds of retries with it down). A turn slower than this many seconds stops live recording for the rest of
-# the run: the remaining turns are recorded after it, under `accord.task`, so a slow or absent SCOPE never stalls ACCORD.
+# Recording a turn waits on the Observe SDK (~60ms with SCOPE up, seconds of retries without). A turn slower
+# than this stops live recording for the rest of the run, so a slow or absent SCOPE never stalls ACCORD.
 LIVE_TURN_BUDGET = float(os.getenv("OBSERVE_LIVE_TURN_BUDGET", "2") or 2)
 
 
@@ -133,117 +80,6 @@ def load_script(script_path: str, name: str = "accord_initiator_patched"):
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
-
-
-def embedding_enabled() -> bool:
-    return os.environ.get("ACCORD_EMBEDDING", "off").lower() == "litellm"
-
-
-def install_fixes(module, embedder=None) -> None:
-    """Apply both fixes to the loaded script; the embedding one only when ACCORD_EMBEDDING=litellm. Safe to call twice."""
-    patch_not_applicable(module)
-    if embedding_enabled():
-        patch_similarity(module, embedder)
-
-
-# --------------------------------------------------------------------------- fix 1: "not applicable" glossary answers
-
-# "not applicable", "n/a", "N/A — outside my lens", "none", "not used by my role", "outside my scope" ...
-_NOT_APPLICABLE = re.compile(
-    r"^\W*(?:not\s+applicable|n\s*/\s*a|none|not\s+used|not\s+relevant|irrelevant|outside\s+(?:my|the|our)\s+(?:lens|scope|role|domain))\b",
-    re.I)
-
-
-def is_not_applicable(definition: str) -> bool:
-    return bool(_NOT_APPLICABLE.match(definition or ""))
-
-
-def patch_not_applicable(module) -> None:
-    """Wrap `module.build_glossary` so that "not applicable" answers are not counted as definitions."""
-    if getattr(module, "_not_applicable_patch", False):
-        return
-    upstream = module.build_glossary
-
-    def build_glossary(terms):
-        used = [t for t in terms if not is_not_applicable(t[1])]
-        unused: Dict[str, List[str]] = {}
-        for term, unit, agent in terms:
-            if is_not_applicable(unit):
-                unused.setdefault(term, []).append(agent)
-        entries, ambiguous = upstream(used)
-        for e in entries:
-            if e["term"] in unused:
-                e["not_applicable"] = list(dict.fromkeys(unused[e["term"]]))
-        defined = {e["term"] for e in entries}
-        for term, agents in unused.items():
-            if term not in defined:
-                names = list(dict.fromkeys(agents))
-                entries.append({"term": term, "status": "agreed", "agents": [], "not_applicable": names, "unused": True,
-                                "definition": f"Not used by any role (answered not applicable by: {', '.join(names)})."})
-        return entries, ambiguous
-
-    module.build_glossary = build_glossary
-    module._not_applicable_patch = True
-
-
-# --------------------------------------------------------------------------- fix 2: similarity from the proxy's embeddings
-
-
-def embeddings_url() -> str:
-    explicit = os.environ.get("ACCORD_EMBEDDING_URL", "").strip()
-    if explicit:
-        return explicit
-    base = os.environ.get("LITELLM_URL", "https://litellm.prod.outshift.ai/v1/chat/completions").strip().rstrip("/")
-    for tail in ("/chat/completions", "/embeddings"):
-        if base.endswith(tail):
-            base = base[: -len(tail)]
-    if not base.endswith("/v1"):                      # OpenAI-compatible path; LITELLM_URL may be a bare host or a /v1 base
-        base += "/v1"
-    return base + "/embeddings"
-
-
-class LiteLLMEmbedder:
-    """Has the one method the script calls on its embedder: encode(list of text) -> list of vectors."""
-
-    def __init__(self, url: str = "", model: str = "", api_key: str = "", timeout: float = 30.0) -> None:
-        self.url = url or embeddings_url()
-        self.model = model or os.environ.get("ACCORD_EMBEDDING_MODEL", "").strip() or DEFAULT_EMBEDDING_MODEL
-        self.api_key = api_key or os.environ.get("LITELLM_API_KEY", "")
-        self.timeout = timeout
-
-    def encode(self, texts: Sequence[str]) -> List[List[float]]:
-        req = urllib.request.Request(
-            self.url, data=json.dumps({"model": self.model, "input": list(texts)}).encode(),
-            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            data = json.load(resp)["data"]
-        return [d["embedding"] for d in sorted(data, key=lambda d: d.get("index", 0))]
-
-
-def patch_similarity(module, embedder=None) -> None:
-    """Point the module's `sim` at `embedder` (default: LiteLLMEmbedder); a failed call falls back to text matching."""
-    if getattr(module, "_embedding_patch", False):
-        return
-    module.SIM_MERGE = float(os.environ.get("ACCORD_SIM_MERGE", "0.70"))
-    module.SIM_CLARIFY = float(os.environ.get("ACCORD_SIM_CLARIFY", "0.65"))
-    sim = module.sim
-    sim._embedder, sim._tried = embedder or LiteLLMEmbedder(), True
-    original = sim._vectors
-    failed = []
-
-    def vectors(texts):
-        if failed:                                          # the endpoint already failed in this process: do not call it again,
-            return None                                     # a merge makes many comparisons and each failed call costs a round trip
-        try:
-            return original(texts)
-        except Exception as exc:  # network, quota, bad answer: keep ACCORD running on text matching
-            failed.append(1)                                # one stderr line per process, not one per comparison
-            print(f"{EMBED_LOG_PREFIX} embeddings unavailable ({type(exc).__name__}: {str(exc)[:120]}), using text matching",
-                  file=sys.stderr)
-            return None
-
-    sim._vectors = vectors
-    module._embedding_patch = True
 
 
 # =========================================================================== bus messages
@@ -317,12 +153,10 @@ class AccordRunner:
         self.reply_timeout, self.resends, self.max_refusals = reply_timeout, resends, max_refusals
         self.poll, self.overall_timeout = poll_seconds, overall_timeout
         self.clock, self.sleep, self.python = clock, sleep, python
-        # Called first thing inside run()'s span, before the bus cursor is taken (the bridge posts its SCOPE
-        # session marker there, so the agents' turns nest under this phase and the run never reads it).
+        # Called first thing inside run()'s span, so the agents' turns nest under this phase.
         self.announce: Optional[Callable[[], None]] = None
-        # The initiator's own choices (`initiator_inputs.Initiator`): the GROUND key terms, nominated from the agents'
-        # merged frame once FRAME has closed, and the VERIFY required knowledge and objective clauses, derived from
-        # that frame. None: the fixed values given to run() are used throughout.
+        # The initiator's own choices (`initiator_inputs.Initiator`). None: the fixed values given to run() are
+        # used throughout.
         self.initiator = None
         self._task, self._rk, self._oc, self._chosen = "", "[]", "[]", set()
 
@@ -330,18 +164,11 @@ class AccordRunner:
 
     def _cli(self, *args: str) -> Dict[str, Any]:
         """Run one merge step of the vendored, unmodified `accord_initiator.py` as a recorded `run_skill_script`
-        call. `args[0]` is the subcommand (`init` or a phase merge); the state path is never a `--state` argument, so it
-        stays the first recorded argument, which is what SCOPE reads as the phase.
+        call. `args[0]` is the subcommand; the state path is never a `--state` argument, so it stays the first
+        recorded argument, which is what SCOPE reads as the phase.
 
-        `ACCORD_EMBEDDING` is forced to `off` in the subprocess's own environment: that name means something
-        different to this vendored script (`on`/`off` its own local-MiniLM embedder) than it does to this
-        deployment's now-removed load-time fix (`off`/`litellm`), and passing a bridge-only value such as
-        `litellm` straight through would not disable the script's own embedder -- it is not one of the strings the
-        script recognises as off, so the script would read it as "on" and try to load a local model that was never
-        the intended embedder (see the module docstring, Fix 2). `off` is also the value every deployment that
-        never opted into `ACCORD_EMBEDDING=litellm` already ran with, so this is no behaviour change for the common
-        case.
-        """
+        `ACCORD_EMBEDDING` is forced to `off` in the subprocess's own environment: any other value is not one
+        the script recognises, so it would read as "on" and try to load a local embedding model."""
         os.makedirs(os.path.dirname(self.state_path) or ".", exist_ok=True)
         env = dict(os.environ, ACCORD_STATE=self.state_path, ACCORD_EMBEDDING="off")
         try:
@@ -357,11 +184,9 @@ class AccordRunner:
         return out["data"]
 
     def _initiator_choices(self, st: Dict[str, Any], mod) -> None:
-        """Make the initiator's choice for the phase about to be requested, from what the agents have said so far.
-
-        Called with the script's state locked, just before `current_action` builds the next requests: when GROUND is
-        next, the key terms the GROUND request carries; when VERIFY is next, the required knowledge and objective
-        clauses the VERIFY request carries and its merge checks against. Each choice is made once per run."""
+        """Make the initiator's choice for the phase about to be requested, from what the agents have said so
+        far. Called with the script's state locked, just before `current_action` builds the next requests.
+        Each choice is made once per run."""
         if self.initiator is None:
             return
         upcoming = mod._infer_phase_key(st)
@@ -377,15 +202,12 @@ class AccordRunner:
     def _move_past_clarify(self) -> Tuple[str, Dict[str, str]]:
         """Leave a CLARIFY that did not resolve every ambiguous term, and issue the VERIFY requests.
 
-        The upstream self-driving `handle` infers the phase from its state, and while `clarify_terms` is non-empty it
-        keeps answering "clarify" with nobody left to ask: it never reaches VERIFY. That happens when a term is still
-        ambiguous after the clarification round. The term stays `flagged` in the glossary (and so in the contract); we
-        record the fact as a defect, clear the pending list the way a resolved CLARIFY would, and ask the script for
-        the next action. The vendored script itself is not modified.
-        """
+        While `clarify_terms` is non-empty, the upstream self-driving `handle` keeps answering "clarify" with
+        nobody left to ask, and never reaches VERIFY. The term stays `flagged` in the glossary; this records
+        the fact as a defect, clears the pending list, and asks the script for the next action."""
         from pathlib import Path
-        mod = load_script(self.script, "accord_initiator_vendored")   # no install_fixes: current_action/_mark_issued
-        with mod.locked_state(Path(self.state_path)) as st:           # below never call build_glossary or sim either
+        mod = load_script(self.script, "accord_initiator_vendored")
+        with mod.locked_state(Path(self.state_path)) as st:
             left = sorted({str(c.get("term")) for c in st.get("clarify_terms") or []})
             st["clarify_terms"] = []
             st["defects"].append(f"clarify_unresolved: {', '.join(left)}")
@@ -402,15 +224,10 @@ class AccordRunner:
         return self._mod
 
     def _record_reply(self, agent: str, reply: str, rk: str, oc: str) -> Dict[str, Any]:
-        """What the script's self-driving `handle` does with one reply, with its merge made visible.
-
-        `handle` checks the reply (its delivery line, then its shape), stores it and, once every specialist has
-        answered the phase, runs that phase's merge itself. SCOPE's AccordPhaseCoverage only sees the merge phases
-        the recorded `run_skill_script` calls name in `args[0]`, so under `handle` every run read as `init` alone
-        (20%) although every phase ran. Here the same checks and bookkeeping run in-process, through the script's
-        own functions, and the merge is a recorded call of the script's own phase subcommand (`roster`, `frame`,
-        `glossary`, `verify`), which performs the same merge on the same state. The next requests come from the
-        script's `current_action`, as under `handle`; the returned dict has `handle`'s shape."""
+        """What the script's self-driving `handle` does with one reply, with its merge made visible: the
+        checks and bookkeeping run in-process through the script's own functions, and the merge is a
+        recorded call of the script's own phase subcommand, so SCOPE sees the phase that actually ran
+        rather than reading every run as `init` alone. The returned dict has `handle`'s shape."""
         from pathlib import Path
         mod = self._script_module()
         path = Path(self.state_path)
@@ -469,10 +286,7 @@ class AccordRunner:
     @traced("task", "accord")
     def run(self, task: str, key_terms: Sequence[str], required_knowledge: Sequence[str],
             objective_clauses: Sequence[str]) -> Dict[str, Any]:
-        # SCOPE: `_run` opens one span per ACCORD phase inside this one and records every turn there as it happens:
-        # each request, each reply (the specialists' included: only these carry the `<accord-delivery state check>`
-        # line the agents' adapter adds after the model answers, which SCOPE's ACCORD metrics match replies to
-        # requests by; the agents' own live spans hold the model's text) and the lock.
+        # `_run` opens one span per ACCORD phase inside this one and records every turn there as it happens.
         return self._run(task, key_terms, required_knowledge, objective_clauses)
 
     def _run(self, task: str, key_terms: Sequence[str], required_knowledge: Sequence[str],
@@ -591,23 +405,3 @@ class AccordRunner:
             for entry in deferred:                        # under accord.task, after the run
                 trace["prior"] = record_turn(entry, trace["prior"], trace["index"])
                 trace["index"] += 1
-
-# =========================================================================== command line (manual entry point)
-
-
-def main(argv: Sequence[str]) -> int:
-    """Run the vendored script's own command line with the fixes installed: argv = [script path, its arguments...].
-
-    A manual entry point only -- `python accord_runner.py <script> <args>` -- kept for ad hoc use (e.g. trying the
-    embedding fix by hand). `AccordRunner._cli` no longer invokes this as a subprocess: it runs `accord_initiator.py`
-    itself, unpatched, through `run_skill_script` (see the module docstring)."""
-    if not argv:
-        print(__doc__, file=sys.stderr)
-        return 2
-    module = load_script(argv[0])
-    install_fixes(module)
-    return module.main(list(argv[1:]))
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

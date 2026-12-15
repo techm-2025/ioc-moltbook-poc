@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-"""Offline test: SCOPE shows ACCORD grouped by its phases. Under `accord.task` there is one span per phase, in order
-(convene, frame, ground, verify, lock), each holding that phase's turns as they happened, and the run announces the
-SCOPE marker again at the start of each phase so the agents' own turns nest under it.
+"""Offline test: SCOPE shows ACCORD grouped by its phases, one span per phase in protocol order.
 
-Drives the real AccordRunner and merge script against four scripted participants on an in-memory bus (the fakes of
-test_accord_runner), with the real Observe SDK and an unreachable collector; spans are read from an in-memory exporter.
     docker run --rm -v <direct dir>:/d -w /d/bridge -e CONCORD_VENDOR_DIR=/d/vendor --entrypoint python \
         ioc-direct-bridge:latest tests/test_accord_phase_spans.py
 """
@@ -14,8 +10,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
-# No collector here: the SDK's synchronous topology events would take seconds of retries per turn, so they are off
-# (the fallback for a slow SCOPE is tested on its own below).
+# No collector here: synchronous topology events would retry for seconds per turn, so they are off (tested below).
 os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true",
                   OBSERVE_REALTIME_OBSERVABILITY_ENABLED="false")
 import observability as obs  # noqa: E402

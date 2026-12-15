@@ -1,28 +1,11 @@
 """Hermes side of the ioc_protocol plugin: bus in, Hermes agent as the model, bus out.
 
-    bus (SSE) --> ACCORD request for me?  --> accord.answer ------------------------> prompt --> Hermes (handle_message)
-              --> CONCORD document?       --> concord.ConcordParticipant (0.2 script) --^
-    bus (POST) <-- the protocol's broadcast                                          <-- Hermes reply (send())
-
+ACCORD requests addressed to this agent go to accord.answer; CONCORD documents go to concord.ConcordParticipant.
 The bridge's `[scope-session: <id>]` / `[scope-session-end: <id>]` lines are taken off the stream here and never
 reach either protocol; while a session is open its marker is appended to each prompt (scope.py, for SCOPE tracing).
-Anything else on the bus (other agents' ACCORD requests and replies, chat) is ignored.
 
-Only the gateway glue lives here. Each prompt is one Hermes turn, and its answer is taken from that turn only:
-Hermes brackets every turn with `on_processing_start` / `on_processing_complete` (the latter once the reply was
-sent), and every `send()` in between belongs to that turn. When the turn completes, the last message of it that
-holds a JSON object is the answer (else its last text, which the node refuses and asks again). So a status notice
-Hermes sends during a turn is never mistaken for the answer, and a reply can never land on a later prompt. That
-used to happen: the first prompt of a new conversation drew a non-JSON notice, the old code handed it over as the
-answer after a grace period, the node asked again, and from then on every prompt of the run got the reply to the
-prompt before it. If the agent never finishes a turn, the ask times out and the node retries; anything that turn
-still sends stays with it.
-
-Config (platforms.ioc-protocol.extra in config.yaml):
-    bus_url:   http://bus:8080
-    agent:     careermax                 # this agent's id in both protocols ([A-Za-z0-9_-], <= 64)
-    store_dir: /opt/data/concord         # the CONCORD receiver's state, so a restart resumes a run
-    ask_timeout: 240                     # seconds to wait for one model answer
+Each prompt is one Hermes turn: the turn's answer is its last message holding a JSON object, else its last text,
+so a mid-turn status send is never mistaken for the answer and a reply can never land on a later prompt.
 """
 from __future__ import annotations
 
@@ -119,8 +102,8 @@ class IocProtocolAdapter(BasePlatformAdapter):
     async def _subscribe(self) -> None:
         """Read the bus forever, resuming after the last seen sequence number."""
         assert self._http is not None
-        # Start at the current end of the bus: a restarted agent must not replay old runs. The CONCORD receiver's
-        # own stored state and the protocol's resend mechanism cover a run that was in progress.
+        # Start at the bus's current end: a restarted agent must not replay old runs (CONCORD's stored state
+        # and resend mechanism cover a run that was in progress).
         last = await self._current_last()
         while True:
             try:
@@ -189,8 +172,7 @@ class IocProtocolAdapter(BasePlatformAdapter):
                     logger.warning("ioc-protocol: no model answer within %ss", self._ask_timeout)
                     return ""
             finally:
-                # A turn still running keeps its record until Hermes completes it, so what it still sends stays
-                # with it and cannot reach the next prompt.
+                # A turn still running keeps its record until Hermes completes it, so what it still sends stays with it.
                 if turn.fut.done():
                     self._turns.pop(msg_id, None)
                 else:

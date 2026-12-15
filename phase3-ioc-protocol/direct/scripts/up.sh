@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Start the whole stack (and SCOPE first, if SCOPE_DIR is set), wait until it is set up and verified,
-# then print the health report and the list of UIs / dashboards to open.
+# Start the whole stack (and SCOPE first, if SCOPE_DIR is set in .env), wait until it is up, then print the
+# health report and the list of UIs. See docs/SCOPE.md for enabling and pinning SCOPE.
 #
 #   scripts/up.sh                       # = docker compose up -d --build --wait, then the report
 #   scripts/up.sh --no-watch            # everything but the bridge watcher (it posts PUBLICLY on Moltbook);
@@ -8,25 +8,10 @@
 #   scripts/up.sh --restart-scope       # start/rebuild SCOPE even when it is already running
 #   scripts/up.sh --wait-timeout 600    # any other argument goes to `docker compose up`
 #
-# SCOPE: set SCOPE_DIR in .env to a checkout of github.com/ioc-project/scope (stock SCOPE) (the folder holding
-# deploy/docker-compose), relative to this folder or absolute, pinned to exactly commit a116325 (full sha in
-# SCOPE_REF below; this stack is tested against this commit -- its backend uv.lock pins the cognition-protocols
-# metrics code at 45dd6cf, and a different SCOPE commit could pin a different one). A checkout on any other
-# commit is refused with a message below, and this script never fetches, pulls or checks it out itself -- fix
-# the checkout by hand, or set SCOPE_REF to the commit you deliberately want. SCOPE then starts first as its
-# own Compose project (scope-compose, with its own .env and volumes, so its stored sessions are kept) -- unless it
-# is already running and answering, in which case it is left as it is (pass --restart-scope to start it anyway) --
-# built from source (at this pinned commit its released images don't cover every service any more -- its
-# compose file's failure-detection and ui-lite services have no published image under either name), with its
-# own FF_COGNITION_PROTOCOLS turned on (shows the Cognition Protocols tab, which lists this stack's ACCORD/CONCORD
-# runs) and FF_COGNITIVE_OBSERVABILITY turned on (the separate cognitive-failures view; see docs/SCOPE.md); this
-# stack starts once SCOPE's collector and API answer. Point the spans at it
-# with OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318. Leave SCOPE_DIR empty to start this stack alone.
 # Stop both with scripts/down.sh.
 #
-# Why a script: in detached mode (-d) Docker Compose prints only container states, never container
-# output, so the report that the stack-health container prints is not shown by `docker compose up -d`.
-# It is always available afterwards with: docker compose logs stack-health
+# Why a script: `docker compose up -d` prints only container states, so the report that the stack-health
+# container prints is not shown. It is always available afterwards with: docker compose logs stack-health
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -67,10 +52,9 @@ if [ -n "$scope_dir" ]; then
     echo "SCOPE has no $compose_dir/.env yet: copy .env.template there and fill it in (LLM gateway, passwords)." >&2
     exit 1
   fi
-  # Pinned to one exact commit (not "at or after"): a different SCOPE commit can pin a different
-  # cognition-protocols commit in its own backend uv.lock, which would silently change the metrics this
-  # stack's runs are checked against. Read-only: never fetches, pulls or checks out the clone -- fix the
-  # checkout by hand (or set SCOPE_REF deliberately), then run again.
+  # Pinned to one exact commit: a different SCOPE commit can pin a different cognition-protocols commit in its
+  # own uv.lock, silently changing the metrics checked against. Read-only -- never fetches or checks out; fix
+  # the checkout by hand (or set SCOPE_REF deliberately) and run again.
   scope_ref=$(setting SCOPE_REF); scope_ref=${scope_ref:-a11632530884ea5f44cb87692391b14bb64d75c4}
   scope_head=$(git -C "$scope_dir" rev-parse HEAD 2>/dev/null)
   if [ -z "$scope_head" ]; then
@@ -123,14 +107,10 @@ if [ -n "$scope_dir" ]; then
   else
   branch=$(git -C "$scope_dir" branch --show-current 2>/dev/null || true)
   echo "Starting SCOPE from $compose_dir${branch:+ (branch $branch)}, built from source..."
-  # This stack's bridge runs the real upstream ACCORD/CONCORD initiator scripts and records each run as an
-  # l9-accord-initiator / l9-concord-initiator run_skill_script call, so stock SCOPE's cognition-protocols
-  # worker lists them as enabled and activated: always on, not an opt-in flag.
-  # SCOPE's cognition-protocols worker installs its metrics from GitHub (a git dependency in SCOPE's
-  # backend/uv.lock). Builds inside Docker cannot always reach GitHub (e.g. behind a DNS-rewriting security
-  # agent) while this host can, so: fetch exactly the commit the lock pins into .cache/ on this host, and
-  # build that worker with SCOPE's own Dockerfile plus two lines that point git at the local copy.
-  # SCOPE's checkout is not edited; the same commit is installed.
+  # SCOPE's cognition-protocols worker installs its metrics from GitHub via a git dependency in its uv.lock.
+  # Builds inside Docker can't always reach GitHub (e.g. behind a DNS-rewriting security agent), so: fetch the
+  # exact pinned commit into .cache/ on this host, and build the worker from SCOPE's own Dockerfile plus two
+  # lines pointing git at that local copy. SCOPE's checkout itself is not edited.
   cp_url=https://github.com/ioc-project/cognition-protocols.git
   cp_sha=$(grep -oE 'cognition-protocols\.git\?[^"]*#[0-9a-f]{40}' "$scope_dir/backend/uv.lock" | sed 's/.*#//' | sort -u)
   if [ "$(printf '%s\n' "$cp_sha" | grep -c .)" -ne 1 ]; then
@@ -195,9 +175,7 @@ if [ $watch -eq 0 ]; then
   echo "Leaving the bridge watcher off (--no-watch)."
 fi
 # A fresh stack-health on every run: an old one keeps its "all passed" marker for a few seconds after the
-# agents are recreated, so `up --wait` would return while they are still booting. A new one starts with no
-# marker (and a 300 s grace period), so --wait returns only after a full pass against the containers as they
-# are now. It is a light container (a bash loop); the agents themselves are not touched by this.
+# agents are recreated, so --wait would return before they finish booting. Light container; agents untouched.
 docker compose rm -sf stack-health >/dev/null 2>&1
 docker compose up -d --build --wait "${args[@]}" "${services[@]}"
 rc=$?

@@ -10,10 +10,9 @@ FROM ${HERMES_BASE}
 
 USER root
 
-# SCOPE tracing: the Observe SDK for the scope_observe plugin (hermes/agents/common/plugins/scope_observe).
-# Same pins as the Mycelium stack's image. Installed without dependencies on top of the OpenTelemetry 1.45
-# packages Hermes already ships (a full install adds ~80 packages); the venv has no pip, so ensurepip brings
-# one in for this step and it is removed again. The plugin does nothing unless OTLP_HTTP_ENDPOINT is set.
+# SCOPE tracing: the Observe SDK for the scope_observe plugin. Installed --no-deps on top of the
+# OpenTelemetry 1.45 packages Hermes already ships (a full install adds ~80 packages); the venv has no pip,
+# so ensurepip brings one in for this step and it is removed again. Does nothing unless OTLP_HTTP_ENDPOINT is set.
 RUN /opt/hermes/.venv/bin/python -m ensurepip --default-pip \
  && /opt/hermes/.venv/bin/python -m pip install --no-cache-dir --no-deps --disable-pip-version-check --timeout 60 --retries 8 \
       "ioa-observe-sdk==1.0.56" "opentelemetry-exporter-otlp-proto-grpc==1.45.2" \

@@ -51,9 +51,7 @@ class ParseOutputTests(unittest.TestCase):
         self.assertIsNone(step.outcome)
 
     def test_parse_output_complete_send_has_no_stdout_outcome(self):
-        """The call that finishes the run while it still has something to relay: `RUN COMPLETE` is already
-        in stdout (`complete` is True), but the outcome/winner/scores text only goes to stderr -- stdout
-        alone cannot give an outcome here (see `ConcordScriptRunner`'s docstring)."""
+        """Stdout can show `complete=True` while the outcome/winner/scores text still only lands in stderr."""
         step = parse_output(_read("handle_complete_send_no_outcome.txt"))
         self.assertEqual(step.status, "SEND")
         self.assertTrue(step.complete)
@@ -70,17 +68,14 @@ class ParseOutputTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------
-# an in-memory bus, and four scripted (non-LLM) participants that drive the real
-# concord-receiver 0.2.0 script to answer it
+# an in-memory bus, and four scripted (non-LLM) participants driving the real concord-receiver script
 # --------------------------------------------------------------------------
 
 class MemBus:
-    """An in-memory bus with `HttpBus`'s shape: `post`/`fetch`/`last`. Additionally notifies every
-    registered participant, synchronously, whenever `bridge` posts a message -- so a participant's reply is
-    already on the bus by the time the runner's very next `fetch()` call looks for it (no sleeping needed to
-    make the test deterministic). Participants never react to each other directly on the bus: CONCORD's own
-    relay (kept on; see the module docstring) is what lets them learn of each other's replies, exactly as it
-    would with a real bus where only the bridge is a subscriber on everyone's behalf."""
+    """An in-memory bus shaped like `HttpBus` (`post`/`fetch`/`last`), that also notifies registered
+    participants synchronously on `bridge` posts, so a reply lands before the runner's next `fetch()`
+    (no sleeping needed). Participants only learn of each other via CONCORD's own relay, as with a
+    real bus."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -113,13 +108,10 @@ _MIN_REASON_PAD = ", which is long enough to pass the minimum reasoning length t
 
 
 class ScriptedParticipant:
-    """Drives the real `concord_receiver.py` for one agent. Always answers anchor/seed/repair honestly and
-    deterministically; `score_for` gives this agent's raw (0-100) score for each candidate id, defaulting to
-    50 for any id not listed. When `silent_on_score` is set, score (and repair) requests are seen -- the
-    receiver still records that a question is pending -- but never answered, so the run can go silent on
-    this agent exactly the way a real agent that stopped responding would. `silent_on_repair` is the same,
-    but only for a repair request (not score) -- for a test that needs this agent to score normally (so it is
-    the one `advance()` picks to repair) and only go silent once asked to repair."""
+    """Drives the real `concord_receiver.py` for one agent: answers anchor/seed/repair honestly and
+    deterministically, using `score_for` (default 50) for each candidate id. `silent_on_score` leaves
+    score/repair requests unanswered, like an agent that stopped responding; `silent_on_repair` does
+    the same but only for repair."""
 
     def __init__(self, agent_id, bus, state_dir, score_for=None, silent_on_score=False, silent_on_repair=False):
         self.id = agent_id
@@ -174,9 +166,8 @@ class ScriptedParticipant:
 
 
 def _record_calls(test_case):
-    """Monkeypatches `concord_script_runner.run_skill_script` to keep calling the real implementation while
-    recording every call, so a test can assert on the sequence of script invocations without mocking the
-    actual `concord_initiator.py` subprocess."""
+    """Monkeypatches `concord_script_runner.run_skill_script` to record every call while still calling
+    the real implementation, so a test can assert on the sequence without mocking the subprocess."""
     calls = []
     real = concord_script_runner.run_skill_script
 
@@ -201,8 +192,7 @@ class RunnerIntegrationTests(unittest.TestCase):
         bus = MemBus()
         state_path, state_dir = self._state_path()
         for agent in agents:
-            # Every agent scores seed-a highest (0.8 normalised, clears a 0.6 threshold); everything else
-            # scores low enough that no other seed could win instead.
+            # Every agent scores seed-a highest (clears the 0.6 threshold); everything else scores too low to win.
             ScriptedParticipant(agent, bus, state_dir, score_for={"seed-a": 80, "seed-b": 40, "seed-c": 40, "seed-d": 40})
 
         calls = _record_calls(self)
@@ -229,12 +219,9 @@ class RunnerIntegrationTests(unittest.TestCase):
         self.assertTrue(any(c["stdin"] in bus_texts for c in handle_calls if c["stdin"]),
                         "expected at least one handle call whose stdin is a participant's reply verbatim")
 
-        # Every block relayed to agent X is also posted (unaddressed) to every other agent, and a fetch
-        # batch can be drained one message per outer-loop iteration, re-fetching the rest -- both are
-        # ways the same underlying reply could end up recorded more than once in `messages` if collection
-        # (or the transcript built from it) did not dedupe. This run never needs a repair round (seed-a
-        # already clears the threshold for everyone), so each agent appears in `messages` exactly once per
-        # kind: one anchor, one seed proposal, one set of scores.
+        # A reply could be recorded more than once in `messages` if dedup failed (relay rebroadcasts, and a
+        # fetch batch can be drained one message per iteration). This run needs no repair round, so each
+        # agent should appear exactly once per kind.
         by_kind_agent = {}
         for msg in payload["messages"]:
             by_kind_agent.setdefault(msg["kind"], []).append(msg["sender_handle"])
@@ -249,8 +236,7 @@ class RunnerIntegrationTests(unittest.TestCase):
         state_path, state_dir = self._state_path()
         for agent in agents[:-1]:
             ScriptedParticipant(agent, bus, state_dir, score_for={"seed-a": 80, "seed-b": 40, "seed-c": 40, "seed-d": 40})
-        # "d" anchors and seeds normally (the protocol has no way to skip an agent that owes those), then
-        # goes silent for every scoring/repair request from here on.
+        # "d" anchors and seeds normally (no way to skip those), then goes silent for scoring/repair requests.
         ScriptedParticipant("d", bus, state_dir, silent_on_score=True)
 
         calls = _record_calls(self)
@@ -264,8 +250,7 @@ class RunnerIntegrationTests(unittest.TestCase):
         self.assertTrue(any(c["args"][1] == "d" for c in mark_missing_calls))
         self.assertIn(payload["plan"]["outcome"], ("SUCCESS", "BEST_EFFORT"))
         self.assertIn(payload["status"], ("session_complete", "session_best_effort_no_public_summary"))
-        # The sweep must only ever offer a pair `status` itself says "d" still owes -- never a candidate it
-        # has already scored, and never a bare guess -- so a clean run records zero failing calls.
+        # The sweep must only offer pairs `status` says "d" still owes, never a candidate already scored.
         failing = [c for c in mark_missing_calls if c["exit_code"] != 0]
         self.assertEqual(failing, [], f"a clean run must record no failing mark-missing calls, got {failing!r}")
         self.assertTrue(any(c["args"][0] == "status" for c in calls),
@@ -291,11 +276,8 @@ class RunnerIntegrationTests(unittest.TestCase):
 
 class StateFileNamingTests(unittest.TestCase):
     """SCOPE's cognition-protocols metrics source finds a run's state_id by matching a replayed `State:`
-    path against `concord-state-([0-9a-f]+)\\.json` (see `bridge_service.concord_state_path`'s docstring,
-    and `/tmp/.../scopecheck/check.py`'s own side-by-side run against the real `concord_mce_metrics` package,
-    which showed the old `concord_bridge.json` base name leaving `anchored`/`pool` empty and every `steps`
-    flag false, against this base name resolving all of them). The real vendored `init` call must therefore
-    report a state path matching that regex for the bridge's actual default base name."""
+    path against `concord-state-([0-9a-f]+)\\.json`. The real vendored `init` call must report a state
+    path matching that regex for the bridge's default base name."""
 
     def test_init_state_path_matches_scope_regex(self):
         tmp = tempfile.mkdtemp(prefix="concord-state-naming-test-")
@@ -313,13 +295,9 @@ class StateFileNamingTests(unittest.TestCase):
 
 
 class MarkMissingPhaseRestrictionTests(unittest.TestCase):
-    """`mark-missing` only ever records a candidate as unscored by an agent, so it is only a valid move in
-    the Score phase: Anchor and Seed have no candidate yet to mark anyone missing on, and the single agent
-    `advance()` picks to Repair was chosen precisely because it already has a score for every pool candidate
-    including the incumbent (`min(rated)` over agents who do) -- so any `mark-missing` pair offered for it
-    would die with "already has a score" (`cmd_mark_missing`'s own check). A run gone silent in any of these
-    three phases must end promptly as failed instead, never attempt a doomed mark-missing call, and never
-    wait out the (much longer) overall timeout."""
+    """`mark-missing` only records a candidate as unscored, so it's only valid in the Score phase: Anchor
+    and Seed have no candidate yet, and the agent Repair picks already has a score for every candidate.
+    A silent agent in any of these phases must fail promptly, never attempt a doomed mark-missing call."""
 
     def _state_path(self):
         tmp = tempfile.mkdtemp(prefix="concord-script-runner-sweep-test-")
@@ -352,10 +330,8 @@ class MarkMissingPhaseRestrictionTests(unittest.TestCase):
         agents = ["a", "b", "c", "d"]
         bus = MemBus()
         state_path, state_dir = self._state_path()
-        # A near-impossible threshold forces at least one repair round. "d" scores everything low, including
-        # its own seed, so `advance()`'s REPAIR branch (`min(rated)` over agents already scoring x_star)
-        # always picks "d" first -- confirmed empirically against the real scripts with this exact setup.
-        # "d" answers score normally (so it is actually the one picked) but goes silent once asked to repair.
+        # A near-impossible threshold forces a repair round; "d" scores everything (including its own seed)
+        # low enough that advance()'s REPAIR branch always picks it first, then "d" goes silent on repair.
         for agent in agents:
             if agent == "d":
                 score_for = {"seed-a": 30, "seed-b": 20, "seed-c": 20, "seed-d": 20}
@@ -378,11 +354,9 @@ class MarkMissingPhaseRestrictionTests(unittest.TestCase):
 
 
 class NonConcordBusMessageTests(unittest.TestCase):
-    """A message left on the bus by something other than a CONCORD participant -- a late ACCORD reply, say
-    -- carries no `<concord-` element. The runner must consume it (advance past it, same as any other
-    message) without ever handing it to `handle`: doing so would still 'work' (the script just reprints its
-    current nudge) but would add a recorded `run_skill_script` span with nothing CONCORD-related in it, next
-    to the real traffic."""
+    """A message on the bus from something other than a CONCORD participant (e.g. a late ACCORD reply)
+    carries no `<concord-` element. The runner must skip it rather than hand it to `handle`, which would
+    still 'work' but add a recorded `run_skill_script` span unrelated to CONCORD."""
 
     def _state_path(self):
         tmp = tempfile.mkdtemp(prefix="concord-script-runner-noise-test-")

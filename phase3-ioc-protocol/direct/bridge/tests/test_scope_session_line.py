@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Offline test of what the bridge does for SCOPE around a run:
-
-* it announces the SCOPE session on the bus before the protocols start and closes it afterwards, also when
-  the run fails; with tracing off it posts nothing;
-* each protocol runner calls `announce` inside its own span and before it takes its bus cursor, so the
-  marker names that phase's span and the runner never reads it;
-* the marker carries the active span (`trace=.. parent=..`);
-* the declared topology names the agents SCOPE records.
+"""Offline test of what the bridge does for SCOPE around a run: it announces the SCOPE session on
+the bus before the protocols start and closes it after (even on failure, or not at all when tracing
+is off); each protocol runner announces inside its own span, before reading its bus cursor; the
+marker carries the active span (`trace=.. parent=..`); and the declared topology names the agents
+SCOPE records.
 
 Every bus, Moltbook and LiteLLM call is faked.
 

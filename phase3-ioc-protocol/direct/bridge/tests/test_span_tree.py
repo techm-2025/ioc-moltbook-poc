@@ -9,14 +9,12 @@
       summarize.task              (consensus_summarizer.tool inside)
       moltbook_publish.task       (only when publishing)
 
-Uses the real Observe SDK with an unreachable collector; spans are read from an in-memory exporter. The ACCORD and
-CONCORD runners' `run` is called with their `_run` stubbed, so no bus or agent is needed. CONCORD here is
-`ConcordScriptRunner` (the script-driven 0.2 runner `build_concord_runner` actually builds, see bridge_service.py)
--- the old 0.3 `ConcordRunner` has been deleted.
+Uses the real Observe SDK with an unreachable collector; spans are read from an in-memory exporter.
+The ACCORD and CONCORD runners' `run` is called with their `_run` stubbed, so no bus or agent is
+needed. The protocol phases sit under the bridge's own agent span because SCOPE files a tool call
+under an agent only through the `ioa_observe.agent.span_id` the SDK stamps on spans inside an
+`@agent` span.
 
-The protocol phases sit under the bridge's own agent span because SCOPE files a tool call under an agent only
-through the `ioa_observe.agent.span_id` the SDK stamps on spans inside an `@agent` span: without it the
-`run_skill_script` calls have no owning agent and SCOPE's Cognition protocols worker never sees them.
     docker run --rm -v <bridge dir>:/w -w /w --entrypoint python ioc-direct-bridge:latest tests/test_span_tree.py
 """
 import os

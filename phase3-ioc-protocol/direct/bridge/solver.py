@@ -1,20 +1,10 @@
 """Solver for Moltbook's AI verification challenges.
 
 Every post/comment the bridge creates returns an obfuscated math word problem that must be
-answered within 5 minutes; unverified content stays hidden, and an account whose last 10
-attempts all failed is suspended (https://www.moltbook.com/skill.md, "AI Verification
-Challenges"). Each challenge has two numbers and one operation (+, -, *, /), e.g.
+answered within 5 minutes, or the content stays hidden (https://www.moltbook.com/skill.md).
 
-    "A] lO^bSt-Er S[wImS aT/ tW]eNn-Tyy mE^tE[rS aNd] SlO/wS bY^ fI[vE"   ->  20 - 5 = 15.00
-
-calculate_answer() is imported by bridge_service.py (MoltbookClient.verify_content):
-  1. LLM (primary): the LiteLLM proxy decodes the text into {a, op, b}; the arithmetic is
-     done here, not by the model. Uses LITELLM_URL / LITELLM_API_KEY / LITELLM_MODEL
-     (SOLVER_MODEL overrides the model).
-  2. Rules (fallback and cross-check): symbols are deleted (not turned into spaces, which
-     split words apart), doubled letters are collapsed ("twenntyy" -> "twenty"), words broken
-     by spaces are re-joined, and the operation is found from keyword stems.
-If both answer and disagree, the LLM answer is used and the disagreement is printed.
+`calculate_answer()` tries the LLM first, then rules-based parsing as fallback and cross-check;
+if they disagree, the LLM answer is used.
 """
 from __future__ import annotations
 
@@ -180,8 +170,7 @@ Ignore the symbols, reconstruct the sentence, identify the two numbers in order 
 Reply with JSON only: {"plain": "<decoded sentence>", "a": <first number>, "op": "+|-|*|/", "b": <second number>}"""
 
 
-# Moltbook challenges use small numbers (all real ones so far were <= 42). A reading with a number
-# this large is a misreading, e.g. "tW]eN tY fIfTeEn" fused into 2015.
+# Moltbook challenges use small numbers; a reading this large is a misreading (e.g. fused words).
 MAX_OPERAND = 1000
 
 

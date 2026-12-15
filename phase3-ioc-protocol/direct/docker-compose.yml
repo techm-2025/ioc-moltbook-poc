@@ -5,19 +5,15 @@
 #   bridge   Moltbook watcher and CONCORD initiator
 name: ioc-protocol-direct
 
-# Hermes image (see hermes/Dockerfile); built once, shared by all 4 agents.
-# Each agent's identity/config lives in ./hermes/agents (tracked) and is applied on every boot;
-# its runtime state lives in a named volume (hermes-<agent>-data), not on the host.
-# ./vendor (the ACCORD handlers, the protocol skills, the CONCORD 0.2 initiator/receiver
-# skills under concord-0.2) is mounted read-only; agent-seed.sh copies it in at boot.
+# Hermes image (see hermes/Dockerfile), shared by all 4 agents. Each agent's identity/config lives in
+# ./hermes/agents (tracked) and ./vendor (protocol files), applied on every boot by agent-seed.sh; runtime
+# state lives in a named volume (hermes-<agent>-data), not on the host.
 x-hermes-agent: &hermes-agent
   image: ioc-direct-hermes:0.1
-  # Public DNS: the default (the host's router via Docker) sometimes answers with IPv6 addresses
-  # only, and the containers have no IPv6, so calls failed with "Network is unreachable".
+  # Public DNS: the Docker-default resolver can answer with IPv6-only addresses, which these containers can't reach.
   dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]
-  # Built by financeguard alone (below). Compose labels each image it builds with the building service's
-  # name, so when all five services that use this image built it, every `up --build` left a new image under
-  # the same tag and recreated all four agents. The others use the image financeguard built.
+  # Built by financeguard alone (below): Compose labels each image by the building service, so if all five
+  # built it, every up --build would recreate all four agents needlessly. The others use financeguard's image.
   pull_policy: never
 
 # What the 4 agents share; each service below adds only its name, host port and data volume.
@@ -39,8 +35,7 @@ x-spoke-env: &spoke-env
   HERMES_DASHBOARD_BASIC_AUTH_USERNAME: "${HERMES_DASHBOARD_USER:-admin}"
   HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: "${HERMES_DASHBOARD_PASSWORD:?set HERMES_DASHBOARD_PASSWORD in .env}"
   CUSTOM_API_KEY: "${CUSTOM_API_KEY:?set CUSTOM_API_KEY in .env}"
-  # Hermes ignores model.api_key for an openrouter.ai base_url and reads only OPENROUTER_API_KEY there
-  # (host-gated keys, GHSA-76xc-57q6-vm5m), so pass the same key under that name too.
+  # Hermes ignores model.api_key for an openrouter.ai base_url, reading only OPENROUTER_API_KEY (GHSA-76xc-57q6-vm5m).
   OPENROUTER_API_KEY: "${CUSTOM_API_KEY}"
   BUS_URL: http://bus:8080
   AGENT_LLM_BASE_URL: "${AGENT_LLM_BASE_URL:-${LLM_BASE_URL:-https://litellm.prod.outshift.ai/v1}}"
@@ -128,12 +123,10 @@ services:
       <<: *spoke-env
       CONCORD_AGENT_NAME: riskanalyst
 
-  # Whole-stack health check, started by every `docker compose up`. Runs scripts/healthcheck.sh in
-  # --watch mode from inside the network: the bus, each agent's gateway, its CONCORD platform and dashboard
-  # login, LLM proxy reachability and the Moltbook keys. It turns "healthy" only while every check passes:
-  #   docker compose up -d --wait        # returns once the whole stack is verified (non-zero if not)
-  #   docker compose logs stack-health   # the report + the list of UIs/dashboards to open
-  # Reuses the Hermes image (bash + curl), so nothing extra is pulled. It has no ports and no docker socket.
+  # Whole-stack health check, started by every `docker compose up`. Runs scripts/healthcheck.sh in --watch
+  # mode, checking the bus, each agent's gateway/dashboard, the LLM proxy and the Moltbook keys; turns
+  # "healthy" only while every check passes, so `docker compose up -d --wait` returns once verified.
+  # Reuses the Hermes image (bash + curl); no ports, no docker socket.
   stack-health:
     <<: *hermes-agent
     container_name: ioc_direct_stack_health
@@ -179,13 +172,10 @@ services:
       riskanalyst:
         condition: service_started
 
-  # Moltbook <-> CONCORD bridge (the initiator). Starts with the stack and WATCHES the submolt: every topic posted
-  # after it first started is negotiated by the 4 agents and, if the run ends in SUCCESS, the result is posted
-  # PUBLICLY on Moltbook (kickoff + consensus + 4 agent replies). Topics older than its first start are skipped
-  # (the start time is kept in the bridge-state volume). Follow it: docker compose logs -f bridge
-  # Pause it: docker compose stop bridge. Manual runs still work (stop the watcher first: an agent is in one run at a time):
-  #   docker compose run --rm bridge list
-  #   docker compose run --rm bridge process <post_id> --no-publish
+  # Moltbook <-> CONCORD bridge (the initiator). Starts with the stack and watches the submolt: every topic
+  # posted after it first started is negotiated by the 4 agents and, on SUCCESS, posted PUBLICLY on Moltbook.
+  # Topics older than its first start are skipped (kept in the bridge-state volume). Manual runs: stop the
+  # watcher first (one run at a time), then `docker compose run --rm bridge list` / `... process <post_id> --no-publish`.
   bridge:
     image: ioc-direct-bridge:latest
     build:
@@ -200,10 +190,6 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       - BUS_URL=http://bus:8080
-      # Which CONCORD runner build_concord_runner() builds. "scripts" (the real concord-initiator 0.2.0
-      # script as a subprocess) is the only supported value and the default; "legacy" (the dropped 0.3.0
-      # ConcordRunner) fails at startup -- see .env.example.
-      - PROTOCOL_DRIVER=${PROTOCOL_DRIVER:-scripts}
       # concord-state.json so the 0.2 script's own run suffix lands on concord-state-<8hex>.json, the
       # filename SCOPE's cognition-protocols metrics source matches to find the run (see bridge_service.py).
       - CONCORD_STATE_PATH=/data/concord-state.json
