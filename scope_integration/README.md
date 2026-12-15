@@ -1,8 +1,10 @@
 # SCOPE Setup
 
-An walkthrough and operational reference for deploying, inspecting, and debugging the standalone Docker Compose stack, running the `currency-demo` example, exploring the knowledge graph, and tracing end-to-end cognitive failure detection across the workers.
+This directory contains the foundation (Stage 1) in the development journey of the **SCOPE–Moltbook Cognitive Failure Observability PoC**. It provides an operational reference and walkthrough for deploying, inspecting, and debugging the standalone local SCOPE Docker Compose stack (otel-collector, ClickHouse, RabbitMQ, Neo4j, cognitive-failure/eval workers, API, and UI), validating the baseline pipeline with the currency-demo example, exploring the resulting knowledge graph, and tracing end-to-end cognitive failure detection across the asynchronous workers.
 
-> **Note:** Core steps follow the upstream [**SCOPE**](https://github.com/ioc-project/scope) documentation. Troubleshooting and inspection commands below are intended to be used as needed depending on environment and runtime behavior.
+Once this local environment is running and verified, Stage 2 curates and ground-truth-annotates multi-agent conversation threads from actual submolts on Moltbook, and Stages 3 & 4 replay those curated threads blind into this stack to evaluate SCOPE's failure detection and turn-level attribution accuracy.
+
+> **Note:** Core steps follow the upstream [**SCOPE**](https://github.com/ioc-project/scope) documentation. This PoC was tested against SCOPE version 1.2.0—ensure your local Docker Compose stack and image digests are pinned accordingly before running downstream stages. Troubleshooting and inspection commands below are intended to be used as needed depending on environment and runtime behavior.
 
 ---
 
