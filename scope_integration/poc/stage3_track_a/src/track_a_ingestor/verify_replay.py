@@ -449,15 +449,16 @@ def write_replay_summary_csv(
 
     with csv_path.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["corpus_id", "session_id", "session_end_utc", "cognitive_failure", "failure_type"])
+        writer.writerow(["session_id", "session_start_utc",  "session_end_utc", "corpus_id", "cognitive_failure", "failure_type"])
         for ev in evaluations:
             has_failure = "YES" if ev.any_failure_detected else "NO"
             failure_types = "; ".join(ev.detected_codes) if ev.detected_codes else "NONE"
             writer.writerow(
                 [
-                    ev.corpus_id,
                     ev.scope_session_id,
+                    ev.clickhouse_gate.session_start_utc or "Unknown",
                     ev.clickhouse_gate.session_end_utc or "Unknown",
+                    ev.corpus_id,
                     has_failure,
                     failure_types,
                 ]
