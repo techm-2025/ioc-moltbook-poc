@@ -1,6 +1,7 @@
 # Stage 3 & 4 Track A — SCOPE Evaluation & Attribution Report (`demo_v1`)
 
-- **Generated (UTC):** 2026-12-11T14:39:37.077919+00:00
+- **Generated (UTC):** 2026-12-16T03:42:48.029718+00:00
+- **Batch Replay Finished (`MAX(session.end)` UTC):** 2026-12-11 11:03:15.196921510
 - **SCOPE Application ID:** `moltbook-track-a-poc`
 - **Sessions Evaluated:** 16 (15 candidate failures, 1 healthy controls)
 

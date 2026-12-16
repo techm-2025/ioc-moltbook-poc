@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import os
 import re
 from datetime import datetime, timezone
@@ -35,6 +36,8 @@ class ClickHouseGateResult(BaseModel):
     agent_span_count: int = 0
     expected_agent_spans: int = 0
     leak_matches: list[str] = Field(default_factory=list)
+    session_start_utc: Optional[str] = None
+    session_end_utc: Optional[str] = None
 
     @property
     def passed(self) -> bool:
@@ -139,7 +142,8 @@ def check_clickhouse_session(
     auth = (clickhouse_user, clickhouse_password) if clickhouse_password else None
 
     span_query = (
-        "SELECT SpanName, SpanAttributes['ioa_observe.entity.kind'] AS kind, "
+        "SELECT SpanName, toString(Timestamp) AS ts, "
+        "SpanAttributes['ioa_observe.entity.kind'] AS kind, "
         "SpanAttributes['entity.name'] AS ename, "
         "SpanAttributes['entity.input'] AS ein, "
         "SpanAttributes['entity.output'] AS eout "
@@ -172,8 +176,10 @@ def check_clickhouse_session(
 
         if sname == "session.start":
             result.has_session_start = True
+            result.session_start_utc = row.get("ts")
         elif sname == "session.end":
             result.has_session_end = True
+            result.session_end_utc = row.get("ts")
         elif kind == "graph" or sname.endswith(".graph"):
             result.graph_span_count += 1
         elif kind == "agent" or sname.endswith(".agent"):
@@ -312,16 +318,22 @@ def render_evaluation_markdown(
     attr_hits = sum(1 for e in attr_eligible if e.attribution_hits)
     ch_passed = sum(1 for e in evaluations if e.clickhouse_gate.passed)
     leaks_total = sum(len(e.clickhouse_gate.leak_matches) for e in evaluations)
+    end_timestamps = [
+            e.clickhouse_gate.session_end_utc
+            for e in evaluations
+            if e.clickhouse_gate.session_end_utc
+        ]
+    batch_finished_utc = max(end_timestamps) if end_timestamps else "Unknown"
 
     recall = (tp / len(gt_failures) * 100.0) if gt_failures else 0.0
     precision = (tp / (tp + fp) * 100.0) if (tp + fp) else 0.0
     exact_rate = (exact_code_hits / len(gt_failures) * 100.0) if gt_failures else 0.0
     attr_rate = (attr_hits / len(attr_eligible) * 100.0) if attr_eligible else 0.0
-
     lines: list[str] = [
         f"# Stage 3 & 4 Track A — SCOPE Evaluation & Attribution Report (`{run_tag}`)",
         "",
         f"- **Generated (UTC):** {datetime.now(timezone.utc).isoformat()}",
+        f"- **Batch Replay Finished (`MAX(session.end)` UTC):** {batch_finished_utc}",
         f"- **SCOPE Application ID:** `{application_id}`",
         f"- **Sessions Evaluated:** {total} ({len(gt_failures)} candidate failures, {len(gt_healthy)} healthy controls)",
         "",
@@ -423,6 +435,35 @@ def render_evaluation_markdown(
         lines.append("")
 
     return "\n".join(lines)
+
+
+def write_replay_summary_csv(
+    evaluations: list[SessionEvaluation],
+    *,
+    out_dir: Path,
+    timestamp_str: Optional[str] = None,
+) -> Path:
+    ts = timestamp_str or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = out_dir / f"replay_summary_{ts}.csv"
+
+    with csv_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["corpus_id", "session_id", "session_end_utc", "cognitive_failure", "failure_type"])
+        for ev in evaluations:
+            has_failure = "YES" if ev.any_failure_detected else "NO"
+            failure_types = "; ".join(ev.detected_codes) if ev.detected_codes else "NONE"
+            writer.writerow(
+                [
+                    ev.corpus_id,
+                    ev.scope_session_id,
+                    ev.clickhouse_gate.session_end_utc or "Unknown",
+                    has_failure,
+                    failure_types,
+                ]
+            )
+
+    return csv_path
 
 
 # ---------------------------------------------------------------------------
@@ -563,11 +604,17 @@ def main() -> int:
     fp = sum(1 for e in evaluations if e.binary_outcome == "FP")
     leaks = sum(len(e.clickhouse_gate.leak_matches) for e in evaluations)
 
+    summary_csv_path = write_replay_summary_csv(
+        evaluations,
+        out_dir=args.out.parent,
+    )
+
     print(
         f"Verification complete ({len(evaluations)} sessions): "
         f"TP={tp}, FN={fn}, TN={tn}, FP={fp} | Blind leaks={leaks}"
     )
     print(f"Report written to: {args.out}")
+    print(f"Summary CSV written to: {summary_csv_path}")
     return 0
 
 
