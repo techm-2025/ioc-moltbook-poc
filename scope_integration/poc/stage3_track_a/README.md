@@ -24,6 +24,7 @@ poc/stage3_track_a/
 │   └── verify_replay.py                       # ClickHouse/Neo4j auditor + evaluator
 └── data/
     ├── replay_receipts.json                   # corpus_id ↔ scope_session_id ↔ turn span map
+    └── replay_summary_<timestamp>.csv         # Per-batch summary with corpus_id ↔ session_id map 
     └── evaluation_summary.md                  # Precision/recall, turn attribution
 ```
 
@@ -52,9 +53,9 @@ Here is the sequential flow step by step:
   * **Input:** `scope_integration/poc/stage3_track_a/data/replay_receipts.json` + SCOPE databases results and ground-truth labels
   * **Processing script:** `scope_integration/poc/stage3_track_a/src/track_a_ingestor/verify_replay.py`
   * **Main function:**
-    * Compares SCOPE's automated findings against labels
-    * Compiles a score card at the end
-  * **Output:** `scope_integration/poc/stage3_track_a/data/evaluation_summary.md`
+    * Compares SCOPE's automated findings against labels in read-only mode
+    * Compiles a score card at the end and regenerates a timestamped summary CSV
+  * **Output:** `scope_integration/poc/stage3_track_a/data/evaluation_summary.md` | `scope_integration/poc/stage3_track_a/data/replay_summary_<timestamp>.csv`
 
 ---
 
@@ -161,7 +162,7 @@ uv run python -m track_a_ingestor.context_builder \
    ```
 
 ### Step 4 — Verify ingestion & generate ground-truth evaluation report
-
+Run `verify_replay.py` to audit ClickHouse/Neo4j results in read-only mode (safe to re-run anytime on already-replayed sessions without creating duplicate traces in SCOPE) and generate both `data/evaluation_summary.md` and `data/replay_summary_<timestamp>.csv`:
 ```bash
 uv run python -m track_a_ingestor.verify_replay \
   --manifest ../stage2_track_a/data/corpus_manifest.json \
@@ -183,13 +184,13 @@ Default credentials match `~/scope/deploy/docker-compose/.env` and can be overri
 | `--emit-tool-spans` | `false` | Emits `reference_link` `@tool` child spans for `extracted_urls` |
 | `--clickhouse-url` / `CLICKHOUSE_URL` | `http://localhost:8123` | ClickHouse HTTP interface |
 | `--clickhouse-user` / `CLICKHOUSE_USER` | `scope` | ClickHouse user for session lookup and span gate |
-| `--clickhouse-password` / `CLICKHOUSE_PASSWORD` | `change-me` | ClickHouse password |
+| `--clickhouse-password` / `CLICKHOUSE_PASSWORD` | `<clickhouse_password>` | ClickHouse password |
 | `--neo4j-uri` / `NEO4J_URI` | `bolt://localhost:7687` | Neo4j Bolt URI |
 | `--neo4j-user` / `NEO4J_USER` | `neo4j` | Neo4j username |
 
 ---
 
-## Troubleshooting
+## General troubleshooting
 
-- **Transient `"An error occurred!"` in SCOPE UI (`:8080`) right after container restart:** Wait ~10–15 seconds for Neo4j (`:7687`) and async RabbitMQ workers to finish initializing the new application graph, then refresh the browser.
-- **`Processor is already shutdown, ignoring call` on process exit:** Harmless `ioa-observe-sdk` exit hook message emitted after all spans have already flushed.
+- **`"An error occurred!"` in SCOPE UI right after the failure container restart:** Wait ~10–15 seconds for Neo4j and RabbitMQ workers to finish initializing the new application graph, then refresh the browser.
+- **`Processor is already shutdown, ignoring call` on process exit:** It is `ioa-observe-sdk` exit hook message that emits after all spans have flushed and not impactful.
