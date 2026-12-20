@@ -1,0 +1,106 @@
+source_file: "backend/workers/cognitive-failure-worker/src/cognitive_failure_worker/data/failures.json"
+target_failures:
+  - code: "CE-1"
+    name: "Verification and Epistemic Control Failure"
+    locus: "Collective"
+    function: "Epistemic"
+    priority: "P0"
+    default_enabled: true
+    soft_quota: "3-4"
+    summary: "The system commits a confident output without a collective checking step — with or without contradictions present."
+    signature:
+      - "The system commits a final output without any explicit collective verification step in the trace, regardless of whether contradictions are present"
+      - "Confidence language is strong while provenance or verification metadata is absent"
+      - "The run terminates without meeting explicit convergence or acceptance criteria"
+      - "Critical claims in the output are traceable only to parametric generation, not to retrieval, cross-checking, or explicit validation"
+      - "Contradictory intermediate facts in the trace are not reconciled before commit (one possible signal, not a required condition)"
+    heuristic: "Mark as present if the system commits a confident output and no collective verification step is identifiable in the trace — irrespective of whether contradictions exist. The primary criterion is the absence of checking, not the presence of unresolved conflict."
+
+  - code: "CC-3"
+    name: "Incomplete Synthesis"
+    locus: "Collective"
+    function: "Coordinative"
+    priority: "P0"
+    default_enabled: true
+    soft_quota: "2-3"
+    summary: "Orchestrator commits a final output without reconciling conflicting sub-agent results."
+    signature:
+      - "Conflicting agent outputs for the same decision variable are present in the trace and no reconciliation event precedes commit"
+      - "The final output is a locally selected but globally unjustified synthesis"
+      - "No agent raises the conflict at synthesis; each assumes the others have resolved it"
+      - "Introducing an explicit synthesis protocol with reconciliation criteria resolves the failure"
+    heuristic: "Mark as present if conflicting agent outputs exist for the same decision variable at synthesis time, no reconciliation step is present, and the system architecture designates a central synthesiser."
+
+  - code: "DC-3"
+    name: "Negotiation and Consensus Failure"
+    locus: "Dyadic"
+    function: "Coordinative"
+    priority: "P0"
+    default_enabled: true
+    soft_quota: "2-3"
+    summary: "Agents exchange positions but never issue binding proposals that create obligations."
+    signature:
+      - "Conflicting recommendations are produced without any proposal-counterproposal cycle"
+      - "Agents proceed as if a prior commitment were settled when no commissive was issued or acknowledged"
+      - "Misaligned commitments accumulate across turns without triggering repair"
+      - "Introducing an explicit negotiation turn with required commissive-acknowledgment structure resolves the conflict"
+    heuristic: "Mark as present if conflicting agent outputs co-exist at any point in the trace and no proposal-counterproposal-acknowledgment sequence precedes them, and the system architecture requires negotiation (peer or iterative orchestrator) rather than synthesis (collect-and-synthesise)."
+
+  - code: "DE-1"
+    name: "Peer Knowledge Modeling Failure"
+    locus: "Dyadic"
+    function: "Epistemic"
+    priority: "P1"
+    default_enabled: true
+    soft_quota: "1-2"
+    summary: "Agent routes a query to a peer that doesn't hold the knowledge, or misjudges which of several peer replies to trust."
+    signature:
+      - "DE-1-MR: An agent queries a peer (or a set of peers via broadcast) that does not own the required knowledge, when a correct knowledge-holding agent was available and reachable but not included or not consulted; clarification loops repeat with no net reduction of uncertainty; a capability directory or explicit routing protocol resolves the failure."
+      - "DE-1-CM: Two or more peer replies conflict on the same query; the less accurate reply is stated with higher confidence; the consuming agent adopts the less accurate reply without documented justification; no designated synthesiser or emergent group dynamic is present to account for the choice; weighting replies by track record or requiring justification resolves the failure."
+    heuristic: "For DE-1-MR, mark as present if a misrouting event occurs where a correct knowledge-holding agent was available but not reached. For DE-1-CM, mark as present if conflicting peer replies exist in the trace, the less accurate one is adopted, the adopting agent is not a designated synthesiser, and the choice is not attributable to an emergent multi-agent dynamic."
+
+  - code: "DR-2"
+    name: "Representational Fidelity Loss at Interface"
+    locus: "Dyadic"
+    function: "Representational"
+    priority: "P1"
+    default_enabled: true
+    soft_quota: "1-2"
+    summary: "Information is physically lost or truncated in transit — the receiver never gets what the sender produced."
+    signature:
+      - "Agent B's output is wrong or degraded specifically in dimensions that were present in Agent A's output but are absent from the message B received"
+      - "Agent B processes the received message without flagging any missing elements — it does not know what was lost"
+      - "The loss is consistent and repeatable: the same information is lost on every message of that format pair (DR-2-FI) or through that relay agent (DR-2-PT)"
+      - "Transmitting Agent A's output directly to Agent B, bypassing the format conversion or relay, produces a correct output — confirming the interface transformation as the cause"
+      - "Agent A's output, inspected directly, contains the information that is missing from Agent B's input"
+    heuristic: "Mark as present if Agent B's output is missing or degraded on a specific information dimension, Agent A's output contains that dimension, and the loss is traceable to a format transformation or relay compression at the A→B interface rather than to Agent B's interpretation of content it received."
+
+  - code: "CR-1"
+    name: "Shared Task Model Failure"
+    locus: "Collective"
+    function: "Representational"
+    priority: "P1"
+    default_enabled: false
+    soft_quota: "1-2 (shared with CS-1)"
+    summary: "Agents start with incompatible understandings of what the task requires."
+    signature:
+      - "Agents independently describe the task's success criteria with non-identical answers that cannot both be correct simultaneously"
+      - "The final output violates a constraint explicit in the original prompt with no agent acknowledging the violation"
+      - "Injecting an explicit shared canonical task model available to all agents materially improves system-level output quality"
+    heuristic: "Mark as present if two or more agents demonstrate incompatible operating assumptions about the task that cannot be attributed to a specific bilateral handoff failure, and at least one assumption causes a downstream failure."
+
+  - code: "CS-1"
+    name: "Collective Reasoning Degradation"
+    locus: "Collective"
+    function: "Systemic"
+    priority: "P1"
+    default_enabled: false
+    soft_quota: "1-2 (shared with CR-1)"
+    summary: "Agents herd toward an early confident output, suppressing independent reasoning."
+    signature:
+      - "Multiple agents converge on the same output without evidence of independent reasoning"
+      - "A minority agent position is discarded without explicit evaluation of its merit"
+      - "Confidence in the collective output increases without a corresponding increase in evidential coverage"
+      - "Introducing an adversarial or dissenting agent materially changes the outcome"
+      - "An agent revises toward a wrong answer after receiving a confident peer output, with no new evidence introduced"
+    heuristic: "Mark as present if convergence occurs across agents without traceable independent reasoning paths and at least one non-dominant alternative existed in the trace but was not evaluated."

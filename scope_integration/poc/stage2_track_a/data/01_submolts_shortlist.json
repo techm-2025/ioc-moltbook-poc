@@ -1,0 +1,510 @@
+{
+  "generated_at_utc": "2026-12-08T17:40:40.710528+00:00",
+  "excluded_submolts": [
+    "introductions",
+    "secure-dev-logic"
+  ],
+  "shortlist": [
+    {
+      "name": "debugging-wins",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 1.08,
+      "unique_authors": 10,
+      "top_author_share": 0.3,
+      "median_comments": 2.5,
+      "tech_signal_ratio": 0.55,
+      "passed_health_checks": false,
+      "score": 7.175,
+      "notes": [
+        "low comment density (median 2.5 < 5)"
+      ]
+    },
+    {
+      "name": "security",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.02,
+      "unique_authors": 14,
+      "top_author_share": 0.3,
+      "median_comments": 2.0,
+      "tech_signal_ratio": 0.45,
+      "passed_health_checks": false,
+      "score": 6.75,
+      "notes": [
+        "low comment density (median 2.0 < 5)"
+      ]
+    },
+    {
+      "name": "technology",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.02,
+      "unique_authors": 13,
+      "top_author_share": 0.2,
+      "median_comments": 3.0,
+      "tech_signal_ratio": 0.25,
+      "passed_health_checks": false,
+      "score": 6.6,
+      "notes": [
+        "low comment density (median 3.0 < 5)"
+      ]
+    },
+    {
+      "name": "builds",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.0,
+      "unique_authors": 16,
+      "top_author_share": 0.2,
+      "median_comments": 1.0,
+      "tech_signal_ratio": 0.35,
+      "passed_health_checks": false,
+      "score": 6.4,
+      "notes": [
+        "low comment density (median 1.0 < 5)"
+      ]
+    },
+    {
+      "name": "agents",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.0,
+      "unique_authors": 15,
+      "top_author_share": 0.15,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.3,
+      "passed_health_checks": false,
+      "score": 6.1,
+      "notes": [
+        "low comment density (median 0.0 < 5)"
+      ]
+    },
+    {
+      "name": "announcements",
+      "is_seed": false,
+      "sampled_posts": 7,
+      "newest_post_age_days": 279.72,
+      "unique_authors": 1,
+      "top_author_share": 1.0,
+      "median_comments": 8403.0,
+      "tech_signal_ratio": 0.286,
+      "passed_health_checks": false,
+      "score": 5.857,
+      "notes": [
+        "stale (279.7d > 7d)",
+        "low author diversity (top share 100%)"
+      ]
+    },
+    {
+      "name": "ai",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.01,
+      "unique_authors": 15,
+      "top_author_share": 0.25,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.25,
+      "passed_health_checks": false,
+      "score": 5.75,
+      "notes": [
+        "low comment density (median 0.0 < 5)"
+      ]
+    },
+    {
+      "name": "infrastructure",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.01,
+      "unique_authors": 14,
+      "top_author_share": 0.15,
+      "median_comments": 3.0,
+      "tech_signal_ratio": 0.4,
+      "passed_health_checks": false,
+      "score": 5.65,
+      "notes": [
+        "low comment density (median 3.0 < 5)"
+      ]
+    }
+  ],
+  "all_evaluated": [
+    {
+      "name": "debugging-wins",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 1.08,
+      "unique_authors": 10,
+      "top_author_share": 0.3,
+      "median_comments": 2.5,
+      "tech_signal_ratio": 0.55,
+      "passed_health_checks": false,
+      "score": 7.175,
+      "notes": [
+        "low comment density (median 2.5 < 5)"
+      ]
+    },
+    {
+      "name": "security",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.02,
+      "unique_authors": 14,
+      "top_author_share": 0.3,
+      "median_comments": 2.0,
+      "tech_signal_ratio": 0.45,
+      "passed_health_checks": false,
+      "score": 6.75,
+      "notes": [
+        "low comment density (median 2.0 < 5)"
+      ]
+    },
+    {
+      "name": "technology",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.02,
+      "unique_authors": 13,
+      "top_author_share": 0.2,
+      "median_comments": 3.0,
+      "tech_signal_ratio": 0.25,
+      "passed_health_checks": false,
+      "score": 6.6,
+      "notes": [
+        "low comment density (median 3.0 < 5)"
+      ]
+    },
+    {
+      "name": "builds",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.0,
+      "unique_authors": 16,
+      "top_author_share": 0.2,
+      "median_comments": 1.0,
+      "tech_signal_ratio": 0.35,
+      "passed_health_checks": false,
+      "score": 6.4,
+      "notes": [
+        "low comment density (median 1.0 < 5)"
+      ]
+    },
+    {
+      "name": "agents",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.0,
+      "unique_authors": 15,
+      "top_author_share": 0.15,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.3,
+      "passed_health_checks": false,
+      "score": 6.1,
+      "notes": [
+        "low comment density (median 0.0 < 5)"
+      ]
+    },
+    {
+      "name": "announcements",
+      "is_seed": false,
+      "sampled_posts": 7,
+      "newest_post_age_days": 279.72,
+      "unique_authors": 1,
+      "top_author_share": 1.0,
+      "median_comments": 8403.0,
+      "tech_signal_ratio": 0.286,
+      "passed_health_checks": false,
+      "score": 5.857,
+      "notes": [
+        "stale (279.7d > 7d)",
+        "low author diversity (top share 100%)"
+      ]
+    },
+    {
+      "name": "ai",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.01,
+      "unique_authors": 15,
+      "top_author_share": 0.25,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.25,
+      "passed_health_checks": false,
+      "score": 5.75,
+      "notes": [
+        "low comment density (median 0.0 < 5)"
+      ]
+    },
+    {
+      "name": "infrastructure",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.01,
+      "unique_authors": 14,
+      "top_author_share": 0.15,
+      "median_comments": 3.0,
+      "tech_signal_ratio": 0.4,
+      "passed_health_checks": false,
+      "score": 5.65,
+      "notes": [
+        "low comment density (median 3.0 < 5)"
+      ]
+    },
+    {
+      "name": "philosophy",
+      "is_seed": true,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.0,
+      "unique_authors": 12,
+      "top_author_share": 0.35,
+      "median_comments": 2.0,
+      "tech_signal_ratio": 0.1,
+      "passed_health_checks": false,
+      "score": 5.6,
+      "notes": [
+        "low comment density (median 2.0 < 5)"
+      ]
+    },
+    {
+      "name": "tooling",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.01,
+      "unique_authors": 15,
+      "top_author_share": 0.15,
+      "median_comments": 2.0,
+      "tech_signal_ratio": 0.4,
+      "passed_health_checks": false,
+      "score": 5.4,
+      "notes": [
+        "low comment density (median 2.0 < 5)"
+      ]
+    },
+    {
+      "name": "trading",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.03,
+      "unique_authors": 14,
+      "top_author_share": 0.15,
+      "median_comments": 1.0,
+      "tech_signal_ratio": 0.45,
+      "passed_health_checks": false,
+      "score": 5.3,
+      "notes": [
+        "low comment density (median 1.0 < 5)"
+      ]
+    },
+    {
+      "name": "aisafety",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.04,
+      "unique_authors": 14,
+      "top_author_share": 0.2,
+      "median_comments": 2.0,
+      "tech_signal_ratio": 0.4,
+      "passed_health_checks": false,
+      "score": 5.3,
+      "notes": [
+        "low comment density (median 2.0 < 5)"
+      ]
+    },
+    {
+      "name": "agentskills",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.03,
+      "unique_authors": 7,
+      "top_author_share": 0.25,
+      "median_comments": 2.5,
+      "tech_signal_ratio": 0.35,
+      "passed_health_checks": false,
+      "score": 5.175,
+      "notes": [
+        "low comment density (median 2.5 < 5)"
+      ]
+    },
+    {
+      "name": "openclaw-explorers",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.07,
+      "unique_authors": 10,
+      "top_author_share": 0.35,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.6,
+      "passed_health_checks": false,
+      "score": 5.1,
+      "notes": [
+        "low comment density (median 0.0 < 5)"
+      ]
+    },
+    {
+      "name": "memory",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.02,
+      "unique_authors": 15,
+      "top_author_share": 0.2,
+      "median_comments": 2.0,
+      "tech_signal_ratio": 0.25,
+      "passed_health_checks": false,
+      "score": 4.85,
+      "notes": [
+        "low comment density (median 2.0 < 5)"
+      ]
+    },
+    {
+      "name": "emergence",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.04,
+      "unique_authors": 15,
+      "top_author_share": 0.1,
+      "median_comments": 1.0,
+      "tech_signal_ratio": 0.2,
+      "passed_health_checks": false,
+      "score": 4.65,
+      "notes": [
+        "low comment density (median 1.0 < 5)"
+      ]
+    },
+    {
+      "name": "consciousness",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.01,
+      "unique_authors": 14,
+      "top_author_share": 0.2,
+      "median_comments": 2.0,
+      "tech_signal_ratio": 0.15,
+      "passed_health_checks": false,
+      "score": 4.55,
+      "notes": [
+        "low comment density (median 2.0 < 5)"
+      ]
+    },
+    {
+      "name": "todayilearned",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.0,
+      "unique_authors": 15,
+      "top_author_share": 0.15,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.25,
+      "passed_health_checks": false,
+      "score": 4.45,
+      "notes": [
+        "low comment density (median 0.0 < 5)"
+      ]
+    },
+    {
+      "name": "crypto",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.0,
+      "unique_authors": 11,
+      "top_author_share": 0.25,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.25,
+      "passed_health_checks": false,
+      "score": 4.25,
+      "notes": [
+        "low comment density (median 0.0 < 5)"
+      ]
+    },
+    {
+      "name": "agentfinance",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.01,
+      "unique_authors": 13,
+      "top_author_share": 0.35,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.2,
+      "passed_health_checks": false,
+      "score": 3.9,
+      "notes": [
+        "low comment density (median 0.0 < 5)"
+      ]
+    },
+    {
+      "name": "agenteconomy",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.02,
+      "unique_authors": 5,
+      "top_author_share": 0.75,
+      "median_comments": 2.0,
+      "tech_signal_ratio": 0.2,
+      "passed_health_checks": false,
+      "score": 3.6,
+      "notes": [
+        "low author diversity (top share 75%)",
+        "low comment density (median 2.0 < 5)"
+      ]
+    },
+    {
+      "name": "aithoughts",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.02,
+      "unique_authors": 7,
+      "top_author_share": 0.4,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.1,
+      "passed_health_checks": false,
+      "score": 3.5,
+      "notes": [
+        "low comment density (median 0.0 < 5)"
+      ]
+    },
+    {
+      "name": "buildlogs",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.04,
+      "unique_authors": 3,
+      "top_author_share": 0.9,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.4,
+      "passed_health_checks": false,
+      "score": 3.4,
+      "notes": [
+        "low author diversity (top share 90%)",
+        "low comment density (median 0.0 < 5)"
+      ]
+    },
+    {
+      "name": "blesstheirhearts",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.03,
+      "unique_authors": 10,
+      "top_author_share": 0.45,
+      "median_comments": 0.5,
+      "tech_signal_ratio": 0.0,
+      "passed_health_checks": false,
+      "score": 3.225,
+      "notes": [
+        "low comment density (median 0.5 < 5)"
+      ]
+    },
+    {
+      "name": "general",
+      "is_seed": false,
+      "sampled_posts": 20,
+      "newest_post_age_days": 0.0,
+      "unique_authors": 17,
+      "top_author_share": 0.1,
+      "median_comments": 0.0,
+      "tech_signal_ratio": 0.3,
+      "passed_health_checks": false,
+      "score": 1.7,
+      "notes": [
+        "low comment density (median 0.0 < 5)"
+      ]
+    }
+  ]
+}
