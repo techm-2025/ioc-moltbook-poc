@@ -15,7 +15,7 @@ delivery-check guarantee for the replies routed through a phase command, or
 (for GROUND/CLARIFY specifically) a silent protocol-correctness bug.** All
 three failure modes were reproduced. See "Decisive findings" below.
 
-Script: `phase3-ioc-protocol/direct/vendor/accord/accord_initiator.py`
+Script: `phase2/direct/vendor/accord/accord_initiator.py`
 (upstream `45dd6cf`, unmodified). Run with `ACCORD_EMBEDDING=off`, state at
 `--state <path>` / `$ACCORD_STATE` in a scratch dir
 (`/tmp/claude-1000/s/792786476035/scratchpad/accord-spike`).

@@ -1,0 +1,2 @@
+# Track A corpus files are checksummed (corpus_manifest.json, SHA-256 of the committed bytes): never convert line endings
+scope_integration/poc/stage2_track_a/data/** -text

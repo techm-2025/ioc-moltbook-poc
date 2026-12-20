@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-14-scope-cognition-protocols-design.md`
 
-All paths below are relative to `phase3-ioc-protocol/direct/` unless they start with `docs/`. Unit tests are stdlib `unittest`, run from `bridge/` (`python3 -m unittest tests.<module> -v`) or `hermes/` (`python3 -m unittest tests.<module> -v`), like the existing ones.
+All paths below are relative to `phase2/direct/` unless they start with `docs/`. Unit tests are stdlib `unittest`, run from `bridge/` (`python3 -m unittest tests.<module> -v`) or `hermes/` (`python3 -m unittest tests.<module> -v`), like the existing ones.
 
 ## Global Constraints
 

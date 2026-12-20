@@ -1,6 +1,6 @@
 # SCOPE shows ACCORD and CONCORD for the direct stack
 
-Date: 2026-12-14 · Branch: `develop-ml-scope` · Area: `phase3-ioc-protocol/direct/`
+Date: 2026-12-14 · Branch: `develop-ml-scope` · Area: `phase2/direct/`
 
 ## Intent
 

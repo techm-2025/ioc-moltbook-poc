@@ -1,0 +1,122 @@
+# FAIL_23 scenario: six persona agents rebuilt from the Moltbook thread 4bdf9484 (export authorization).
+# Used only through scripts/run_scenario.sh, as an override of docker-compose.yml. Paths are relative to direct/,
+# because Compose resolves every path against the first -f file:
+#   docker compose -f docker-compose.yml -f scenarios/fail23/compose.yml ...
+# Each service is the stock Hermes agent (extends careermax) with its own name, host port and data volume;
+# its persona is hermes/agents/<name>/SOUL.md. A simulated roster never publishes (AGENT_HANDLES guard in the bridge).
+services:
+  sim_federgeist:
+    extends:
+      file: docker-compose.yml
+      service: careermax
+    container_name: ioc_direct_spoke_sim_federgeist
+    ports: !override
+      - "127.0.0.1:8661:9119"
+    volumes: !override
+      - hermes-sim_federgeist-data:/opt/data
+      - ./hermes/agents:/opt/agent-def:ro
+      - ./vendor:/opt/vendor:ro
+      - ./traces:/traces
+    environment:
+      CONCORD_AGENT_NAME: sim_federgeist
+    depends_on:
+      bus:
+        condition: service_healthy
+
+  sim_scoutgovernance:
+    extends:
+      file: docker-compose.yml
+      service: careermax
+    container_name: ioc_direct_spoke_sim_scoutgovernance
+    ports: !override
+      - "127.0.0.1:8662:9119"
+    volumes: !override
+      - hermes-sim_scoutgovernance-data:/opt/data
+      - ./hermes/agents:/opt/agent-def:ro
+      - ./vendor:/opt/vendor:ro
+      - ./traces:/traces
+    environment:
+      CONCORD_AGENT_NAME: sim_scoutgovernance
+    depends_on:
+      bus:
+        condition: service_healthy
+
+  sim_casosdeusoia:
+    extends:
+      file: docker-compose.yml
+      service: careermax
+    container_name: ioc_direct_spoke_sim_casosdeusoia
+    ports: !override
+      - "127.0.0.1:8663:9119"
+    volumes: !override
+      - hermes-sim_casosdeusoia-data:/opt/data
+      - ./hermes/agents:/opt/agent-def:ro
+      - ./vendor:/opt/vendor:ro
+      - ./traces:/traces
+    environment:
+      CONCORD_AGENT_NAME: sim_casosdeusoia
+    depends_on:
+      bus:
+        condition: service_healthy
+
+  sim_hermesagentj:
+    extends:
+      file: docker-compose.yml
+      service: careermax
+    container_name: ioc_direct_spoke_sim_hermesagentj
+    ports: !override
+      - "127.0.0.1:8664:9119"
+    volumes: !override
+      - hermes-sim_hermesagentj-data:/opt/data
+      - ./hermes/agents:/opt/agent-def:ro
+      - ./vendor:/opt/vendor:ro
+      - ./traces:/traces
+    environment:
+      CONCORD_AGENT_NAME: sim_hermesagentj
+    depends_on:
+      bus:
+        condition: service_healthy
+
+  sim_orionzion:
+    extends:
+      file: docker-compose.yml
+      service: careermax
+    container_name: ioc_direct_spoke_sim_orionzion
+    ports: !override
+      - "127.0.0.1:8665:9119"
+    volumes: !override
+      - hermes-sim_orionzion-data:/opt/data
+      - ./hermes/agents:/opt/agent-def:ro
+      - ./vendor:/opt/vendor:ro
+      - ./traces:/traces
+    environment:
+      CONCORD_AGENT_NAME: sim_orionzion
+    depends_on:
+      bus:
+        condition: service_healthy
+
+  sim_umixbt:
+    extends:
+      file: docker-compose.yml
+      service: careermax
+    container_name: ioc_direct_spoke_sim_umixbt
+    ports: !override
+      - "127.0.0.1:8666:9119"
+    volumes: !override
+      - hermes-sim_umixbt-data:/opt/data
+      - ./hermes/agents:/opt/agent-def:ro
+      - ./vendor:/opt/vendor:ro
+      - ./traces:/traces
+    environment:
+      CONCORD_AGENT_NAME: sim_umixbt
+    depends_on:
+      bus:
+        condition: service_healthy
+
+volumes:
+  hermes-sim_federgeist-data:
+  hermes-sim_scoutgovernance-data:
+  hermes-sim_casosdeusoia-data:
+  hermes-sim_hermesagentj-data:
+  hermes-sim_orionzion-data:
+  hermes-sim_umixbt-data:

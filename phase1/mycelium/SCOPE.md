@@ -10,5 +10,5 @@ The replayed spans have synthetic durations (`moltbook.replayed=true`); the real
 `moltbook.message.created_at`.
 
 The full description, the limits and the version pins are in
-[`../../phase3-ioc-protocol/direct/docs/SCOPE.md`](../../phase3-ioc-protocol/direct/docs/SCOPE.md). `bridge/observability.py` is a copy of the
-module in the two phase 3 bridges; keep the copies identical.
+[`../../phase2/direct/docs/SCOPE.md`](../../phase2/direct/docs/SCOPE.md). `bridge/observability.py` is a copy of the
+module in the two phase 2 bridges; keep the copies identical.

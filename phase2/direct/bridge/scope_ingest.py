@@ -1,0 +1,336 @@
+"""
+Inject one Moltbook post (and its comment thread) into SCOPE as a session.
+
+SCOPE only reads OpenTelemetry spans made by the AGNTCY Observe SDK, so this module builds a span tree via
+`observability.py`: one SCOPE session per post, with one `<author>.agent` span for the post and one per comment, all
+under one graph span. Each reply's handoff source is the comment it answers (SCOPE's reply link). A comment's input
+is Amlan's context for it (track_a.py: the thread's topic, the comment it answers, its branch and the latest turns)
+and its output its own text, both plain. Spans sit at the real `created_at`. Moltbook ids go on the spans as
+`moltbook.*` attributes, and the post id also as `gen_ai.conversation.id`.
+
+Nothing is ever posted to Moltbook. Needs Amlan's Track A code (scope_integration/poc; scripts/ingest_post.sh
+mounts it) and, for SCOPE, OTLP_HTTP_ENDPOINT.
+
+Usage
+-----
+    python scope_ingest.py post.json [comments.json]    # a post object; comments in its "comments" or a 2nd file
+    python scope_ingest.py --id <post_id>               # read from Moltbook (GET only, MOLTBOOK_API_KEY)
+    python scope_ingest.py --corpus ta_fail_005         # one of Amlan's frozen, labelled threads
+        [--run-tag T] [--receipts PATH]                 # its receipt, for his scorer (scripts/score_corpus.sh)
+
+`--dry-run` reads the post and shows what would be sent, and sends nothing.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from typing import Any, Dict, List, Optional, Sequence
+
+import observability as obs
+import track_a
+
+GRAPH = "moltbook_post_ingest"
+LAST_SPANS: Dict[str, tuple] = {}   # the last run's (span id, trace id) per turn: "post" and each comment id
+
+
+def _name(value: Any, default: str) -> str:
+    """Moltbook gives authors and submolts either as a string or as {"name": ...}."""
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("username") or value.get("display_name")
+    return str(value).strip() if value else default
+
+
+def normalise_post(post: Dict[str, Any]) -> Dict[str, Any]:
+    """The fields SCOPE gets from a Moltbook post, whichever API shape it came in."""
+    post = post.get("post", post)  # GET /posts/<id> wraps it in {"post": {...}}
+    return {
+        "id": str(post.get("id") or ""),
+        "title": str(post.get("title") or ""),
+        "content": str(post.get("content") or post.get("body") or post.get("text") or ""),
+        "author": _name(post.get("author") or post.get("author_name"), "moltbook_author"),
+        "submolt": _name(post.get("submolt") or post.get("submolt_name"), ""),
+        "created_at": str(post.get("created_at") or ""),
+        "upvotes": post.get("upvotes"),
+        "downvotes": post.get("downvotes"),
+        "url": str(post.get("url") or ""),
+    }
+
+
+def normalise_comments(comments: Optional[Sequence[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Flatten a comment tree (nested "replies"/"children") into a list sorted by time, keeping parent ids."""
+    out: List[Dict[str, Any]] = []
+
+    def walk(items: Sequence[Dict[str, Any]], parent: str) -> None:
+        for c in items or []:
+            if not isinstance(c, dict):
+                continue
+            cid = str(c.get("id") or "")
+            out.append({
+                "id": cid,
+                "parent_id": str(c.get("parent_id") or parent or ""),
+                "author": _name(c.get("author") or c.get("author_name"), "moltbook_commenter"),
+                "content": str(c.get("content") or c.get("body") or c.get("text") or ""),
+                "created_at": str(c.get("created_at") or ""),
+            })
+            walk(c.get("replies") or c.get("children") or [], cid)
+
+    walk(comments or [], "")
+    if out and all(c["created_at"] for c in out):
+        out.sort(key=lambda c: c["created_at"])
+    return out
+
+
+HANDOFF_SPANS = "ioa_observe.handoff.source.span_ids"
+HANDOFF_TRACES = "ioa_observe.handoff.source.trace_ids"
+TURN_SPAN_NS = 1_000_000  # a post or comment is a point in time: its span lasts 1 ms
+
+
+def _iso_to_ns(created_at: str) -> int:
+    """`2026-12-08T12:01:55.153Z` as epoch nanoseconds, or 0 when it is missing or unreadable."""
+    from datetime import datetime, timezone
+
+    try:
+        dt = datetime.fromisoformat(str(created_at).strip().replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return 0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp() * 1_000_000) * 1000
+
+
+def _active_span():
+    """The active span when it is a live SDK span, else None."""
+    try:
+        from opentelemetry import trace
+
+        span = trace.get_current_span()
+        return span if span.is_recording() else None
+    except Exception:
+        return None
+
+
+def _span_ids(span) -> tuple:
+    ctx = span.get_span_context()
+    return format(ctx.span_id, "016x"), format(ctx.trace_id, "032x")
+
+
+def _pin_time(span, start_ns: int, end_ns: int) -> None:
+    """Move `span` to [start_ns, end_ns]: the OTel start and end times and SCOPE's `ioa_start_time`, which the SDK
+    stamps with the clock and SCOPE reads as the call's start. The SDK's decorators take no start time, so the
+    span's start is set directly and its end pinned. Best effort: the span keeps its own times otherwise."""
+    if not start_ns or not hasattr(span, "_start_time"):
+        return
+    try:
+        span._start_time = start_ns  # read when the span is exported
+        span.set_attribute("ioa_start_time", start_ns / 1e9)
+        end = span.end
+        span.end = lambda end_time=None: end(end_time=max(end_ns, start_ns + TURN_SPAN_NS))  # the decorator ends it
+    except Exception:
+        pass
+
+
+def _turn(text: str, prior: str, attrs: Dict[str, Any], start_ns: int,
+          replies_to: Optional[tuple], ids: Dict[str, tuple], key: str):
+    """An agent body for one post or comment: it records the real text, not a model call.
+
+    Input is `prior` (the post's title, or a comment's context) and output its own text, both plain. `replies_to`
+    is the (span id, trace id) of the parent turn: it replaces the SDK's handoff source, which is the agent span
+    that ran just before (the previous comment in time), with the comment this one actually answers. Its own ids
+    go into `ids[key]` for its replies."""
+
+    def body(**_inputs: Any) -> str:
+        span = _active_span()
+        if span is not None:
+            ids[key] = _span_ids(span)
+            for name, value in attrs.items():
+                if value is not None and value != "":
+                    span.set_attribute(name, value)
+            if obs._content_on():
+                span.set_attribute("ioa_observe.entity.input", prior)
+            if replies_to:
+                span.set_attribute(HANDOFF_SPANS, (replies_to[0],))
+                span.set_attribute(HANDOFF_TRACES, (replies_to[1],))
+            _pin_time(span, start_ns, start_ns + TURN_SPAN_NS)
+        obs._plain_output(text)
+        return text
+
+    return body
+
+
+def ingest_moltbook_post(
+    post: Dict[str, Any],
+    comments: Optional[Sequence[Dict[str, Any]]] = None,
+    app_name: Optional[str] = None,
+    inputs: Optional[Dict[str, str]] = None,
+) -> Optional[str]:
+    """Send one Moltbook post (and its comments) to SCOPE as one session.
+
+    `inputs` are the comments' inputs by comment id; by default each comment's Track A context.
+    Returns the SCOPE session id, or None when tracing is off (then nothing is sent).
+    """
+    raw_comments = comments if comments is not None else (post.get("post", post).get("comments") or [])
+    p = normalise_post(post)
+    thread = normalise_comments(raw_comments)
+    if not p["id"] and not p["content"]:
+        raise ValueError("post has neither an id nor any content")
+    if inputs is None:
+        inputs = track_a.comment_inputs(p, thread)
+
+    if not obs.init_observability(app_name):
+        print("SCOPE tracing is off (set OTLP_HTTP_ENDPOINT); nothing sent.")
+        return None
+
+    with obs.observe_session() as session_id:
+        _run_graph(post_id=p["id"], title=p["title"], comments=len(thread), post=p, thread=thread,
+                   inputs=inputs)
+    return session_id
+
+
+@obs.traced("graph", GRAPH, redact=("post", "thread", "inputs"))
+def _run_graph(post_id: str, title: str, comments: int, post: Dict[str, Any],
+               thread: List[Dict[str, Any]], inputs: Dict[str, str]) -> Dict[str, Any]:
+    """One `<author>.agent` span per post and comment, all directly under this graph span. Who answers whom is
+    carried by each span's handoff source, the only reply link SCOPE reads; nesting the spans instead would hide
+    the replies from SCOPE's conversation chain.
+
+    Spans sit at the real `created_at` only when the post and every comment have one: a half-moved timeline
+    would mislead. `session.end` keeps the ingest time either way, since SCOPE only picks up new ones."""
+    times = [_iso_to_ns(post["created_at"])] + [_iso_to_ns(c["created_at"]) for c in thread]
+    real_times = all(times)
+    graph = _active_span()
+    if graph is not None and real_times:
+        _pin_time(graph, min(times), max(times) + TURN_SPAN_NS)
+
+    common = {obs.POST_KEY: post["id"], "gen_ai.conversation.id": post["id"], "moltbook.submolt": post["submolt"]}
+    ids: Dict[str, tuple] = {}
+    obs.call_agent(
+        post["author"],
+        _turn(post["content"], post["title"],
+              {**common, "moltbook.kind": "post", "moltbook.created_at": post["created_at"]},
+              times[0] if real_times else 0, None, ids, "post"),
+        title=post["title"],
+    )
+
+    for c, start_ns in zip(thread, times[1:]):
+        parent = c["parent_id"] if c["parent_id"] and c["parent_id"] != post["id"] else "post"
+        missing = parent not in ids  # its parent is not in the thread we have (or came later): answer the post
+        if missing:
+            parent = "post"
+        obs.call_agent(
+            c["author"],
+            _turn(c["content"], inputs[c["id"]],
+                  {**common, "moltbook.kind": "comment", "moltbook.comment.id": c["id"],
+                   "moltbook.comment.parent_id": c["parent_id"] or post["id"],
+                   "moltbook.comment.parent_missing": True if missing else None,
+                   "moltbook.created_at": c["created_at"]},
+                  start_ns if real_times else 0, ids.get(parent), ids, c["id"]),
+            post_id=post["id"],
+            comment_id=c["id"],
+        )
+    LAST_SPANS.clear()
+    LAST_SPANS.update(ids)
+    return {"post_id": post["id"], "comments": len(thread), "real_times": real_times}
+
+
+def fetch_moltbook_post(post_id: str, submolt: Optional[str] = None) -> Dict[str, Any]:
+    """Read one post and its comments from Moltbook (GET requests only; nothing is posted).
+
+    Tries GET /posts/<id> first; falls back to scanning the submolt feed if that's refused.
+    """
+    from bridge_service import MoltbookClient, make_config_from_env  # the bridge image has its dependencies
+
+    cfg = make_config_from_env()
+    if not cfg.moltbook_api_key:
+        raise RuntimeError("MOLTBOOK_API_KEY is not set")
+    client = MoltbookClient(cfg.moltbook_api_key, cfg.moltbook_base_url)
+    try:
+        data = client._get(f"/posts/{post_id}")
+        post = data.get("post", data)
+    except RuntimeError:
+        post = {}
+    if not post.get("id"):
+        feed = client._get(f"/submolts/{submolt or cfg.submolt_name}/feed", params={"sort": "new", "limit": 100})
+        post = next((p for p in feed.get("posts", []) if str(p.get("id")) == str(post_id)), {})
+    if not post.get("id"):
+        raise LookupError(f"Moltbook post {post_id} not found")
+    if not post.get("comments"):
+        post["comments"] = client._get(f"/posts/{post_id}/comments", params={"limit": 100}).get("comments", [])
+    return post
+
+
+def ingest_moltbook_post_by_id(post_id: str, app_name: Optional[str] = None,
+                               submolt: Optional[str] = None) -> Optional[str]:
+    """Fetch a Moltbook post by id (with its comments) and send it to SCOPE. Returns the SCOPE session id."""
+    return ingest_moltbook_post(fetch_moltbook_post(post_id, submolt), app_name=app_name)
+
+
+def ingest_corpus_thread(corpus_id: str, *, run_tag: str, receipts: str,
+                         manifest: str = track_a.DEFAULT_MANIFEST) -> Optional[str]:
+    """Send one of Amlan's labelled threads to SCOPE (its labels never leave his loader) and record a receipt in
+    his format for his scorer. Returns the SCOPE session id."""
+    post, comments, inputs = track_a.corpus_thread(track_a.load_thread(corpus_id, manifest))
+    app = os.getenv("OBSERVE_APP_NAME", "moltbook-corpus")
+    sid = ingest_moltbook_post(post, comments, app_name=app, inputs=inputs)
+    if sid:
+        track_a.write_receipt(receipts, corpus_id=corpus_id, run_tag=run_tag, app=app,
+                              otlp_endpoint=os.getenv("OTLP_HTTP_ENDPOINT", ""), graph_name=GRAPH,
+                              session_id=sid, post=post, comments=comments, spans=dict(LAST_SPANS))
+        print(f"Receipt: {receipts} (run tag {run_tag})")
+    return sid
+
+
+def _load(path: str) -> Any:
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _show(post: Dict[str, Any], comments: List[Dict[str, Any]], inputs: Dict[str, str], label: str) -> None:
+    """What --dry-run prints: the thread and the first comment's input."""
+    print(f"{label}post {post['id']} by {post['author']}: {post['title']!r} | comments: {len(comments)} "
+          f"by {sorted({c['author'] for c in comments})}")
+    if inputs:
+        print("first comment's input:\n" + next(iter(inputs.values()))[:600])
+
+
+def _parse(argv: List[str]) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(prog="scope_ingest.py", description="Send a Moltbook thread to SCOPE.")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("post_file", nargs="?", help="a post object as JSON")
+    src.add_argument("--id", dest="post_id", help="a Moltbook post id (read with GET requests)")
+    src.add_argument("--corpus", dest="corpus_id", help="one of Amlan's labelled threads, e.g. ta_fail_005")
+    ap.add_argument("comments_file", nargs="?", help="with post_file: its comments as JSON")
+    ap.add_argument("--run-tag", default="direct", help="--corpus: the receipt's run tag (default: direct)")
+    ap.add_argument("--receipts", default="/corpus_runs/receipts.json", help="--corpus: the receipts file")
+    ap.add_argument("--manifest", default=track_a.DEFAULT_MANIFEST, help="--corpus: his corpus manifest")
+    ap.add_argument("--dry-run", action="store_true", help="read and show the thread, send nothing")
+    return ap.parse_args(argv)
+
+
+def _main(argv: List[str]) -> None:
+    args = _parse(argv)
+    if args.corpus_id:
+        if args.dry_run:
+            post, comments, inputs = track_a.corpus_thread(track_a.load_thread(args.corpus_id, args.manifest))
+            _show(post, comments, inputs, f"{args.corpus_id} (checksum ok): ")
+            return
+        sid = ingest_corpus_thread(args.corpus_id, run_tag=args.run_tag, receipts=args.receipts,
+                                   manifest=args.manifest)
+    elif args.post_id:
+        if args.dry_run:
+            raw = fetch_moltbook_post(args.post_id)
+            post, comments = normalise_post(raw), normalise_comments(raw.get("comments"))
+            _show(post, comments, track_a.comment_inputs(post, comments), "")
+            return
+        sid = ingest_moltbook_post_by_id(args.post_id)
+    else:
+        comments = _load(args.comments_file) if args.comments_file else None
+        if isinstance(comments, dict):
+            comments = comments.get("comments", [])
+        sid = ingest_moltbook_post(_load(args.post_file), comments)
+    print(f"SCOPE session: {sid}" if sid else "No session sent.")
+
+
+if __name__ == "__main__":
+    _main(sys.argv[1:])

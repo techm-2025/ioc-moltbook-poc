@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Offline test: the SCOPE span tree `scope_ingest.py` builds for a post and its comment thread.
+
+A post with three comments: c1 and c2 answer the post, c3 answers c1 (and is written after c2). Checks that
+
+* each reply's handoff source (`ioa_observe.handoff.source.span_ids`, the only reply link SCOPE reads) is the
+  span of the comment it answers, not the one written just before it;
+* inputs and outputs are plain text: the post's input is its title, a comment's the input it is given (its Track A
+  context; stand-ins here, so this test does not need Amlan's code; tests/test_track_a.py covers the real one);
+* there is no stand-in reader agent or fetch tool;
+* each span sits at the comment's real `created_at` (OTel start time and SCOPE's `ioa_start_time`);
+* every span carries the post id.
+
+Uses the real Observe SDK with an unreachable collector; spans are read from an in-memory exporter.
+
+    docker run --rm -v <bridge dir>:/w -w /w --entrypoint python ioc-direct-bridge:latest tests/test_scope_ingest.py
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true",
+                  OBSERVE_SESSION_END_DELAY="0")
+import observability as obs  # noqa: E402
+import scope_ingest  # noqa: E402
+
+POST = {
+    "id": "p1",
+    "title": "NYU or ASU?",
+    "content": "Which university should I choose?",
+    "author": {"name": "asker"},
+    "created_at": "2026-12-08T12:00:00.000Z",
+    "comments": [
+        {"id": "c1", "author": {"name": "alice"}, "content": "ASU: the scholarship matters.",
+         "created_at": "2026-12-08T12:01:00.000Z",
+         "replies": [{"id": "c3", "author": "carol", "content": "Agree with alice, debt is the risk.",
+                      "created_at": "2026-12-08T12:03:00.000Z"}]},
+        {"id": "c2", "author": "bob", "content": "NYU: the network pays off.",
+         "created_at": "2026-12-08T12:02:00.000Z"},
+    ],
+}
+
+
+def ns(iso):
+    return scope_ingest._iso_to_ns(iso)
+
+
+def ingest(post):
+    """Ingest a post with a stand-in input per comment."""
+    comments = scope_ingest.normalise_comments(post["comments"])
+    return scope_ingest.ingest_moltbook_post(post, inputs={c["id"]: f"context of {c['id']}" for c in comments})
+
+
+def main() -> int:
+    if not obs._ensure():
+        print("FAIL  Observe SDK did not initialise")
+        return 1
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    trace.get_tracer_provider().add_span_processor(SimpleSpanProcessor(exporter))
+    ingest(json.loads(json.dumps(POST)))
+    spans = exporter.get_finished_spans()
+
+    agents = [s for s in spans if s.name.endswith(".agent")]
+    by_comment = {s.attributes.get("moltbook.comment.id") or "post": s for s in agents}
+    graph = next((s for s in spans if s.name == f"{scope_ingest.GRAPH}.graph"), None)
+
+    def hx(span):
+        return format(span.context.span_id, "016x")
+
+    def source(key):
+        return tuple(by_comment[key].attributes.get("ioa_observe.handoff.source.span_ids") or ())
+
+    def attr(key, name):
+        return by_comment[key].attributes.get(name)
+
+    checks = [("graph span exists", graph is not None),
+              ("one agent span for the post and one per comment", sorted(by_comment) == ["c1", "c2", "c3", "post"]),
+              ("no stand-in reader agent", not any(s.name == f"{obs.INITIATOR}.agent" for s in spans)),
+              ("no stand-in fetch tool", not any(s.name.endswith(".tool") for s in spans))]
+    if graph is None or sorted(by_comment) != ["c1", "c2", "c3", "post"]:
+        return report(checks)
+
+    checks += [
+        ("post agent is its author", by_comment["post"].name == "asker.agent"),
+        ("comment agents are their authors", [by_comment[k].name for k in ("c1", "c2", "c3")]
+         == ["alice.agent", "bob.agent", "carol.agent"]),
+        ("all agent spans are children of the graph span",
+         all(s.parent and s.parent.span_id == graph.context.span_id for s in agents)),
+        ("c1 replies to the post", source("c1") == (hx(by_comment["post"]),)),
+        ("c2 replies to the post", source("c2") == (hx(by_comment["post"]),)),
+        ("c3 replies to c1, not to c2 (written just before it)", source("c3") == (hx(by_comment["c1"]),)),
+        ("post has no handoff source", not source("post")),
+        ("c3 handoff trace id is c1's", tuple(attr("c3", "ioa_observe.handoff.source.trace_ids") or ())
+         == (format(by_comment["c1"].context.trace_id, "032x"),)),
+        ("post output is its plain text", attr("post", "ioa_observe.entity.output") == POST["content"]),
+        ("post input is its plain title", attr("post", "ioa_observe.entity.input") == POST["title"]),
+        ("c3 output is its plain text", attr("c3", "ioa_observe.entity.output") == "Agree with alice, debt is the risk."),
+        ("c3 input is the input it was given", attr("c3", "ioa_observe.entity.input") == "context of c3"),
+        ("c2 input is the input it was given", attr("c2", "ioa_observe.entity.input") == "context of c2"),
+        ("c3 records its parent id", attr("c3", "moltbook.comment.parent_id") == "c1"),
+        ("every agent span carries the post id", all(s.attributes.get("moltbook.post.id") == "p1" for s in agents)),
+        ("every agent span carries the conversation id", all(s.attributes.get("gen_ai.conversation.id") == "p1" for s in agents)),
+        ("graph input is small (no whole thread)", len(graph.attributes.get("ioa_observe.entity.input") or "") < 300),
+    ]
+    times = {"post": POST["created_at"], "c1": "2026-12-08T12:01:00.000Z", "c2": "2026-12-08T12:02:00.000Z",
+             "c3": "2026-12-08T12:03:00.000Z"}
+    for key, iso in times.items():
+        checks.append((f"{key} span starts at its created_at", by_comment[key].start_time == ns(iso)))
+        checks.append((f"{key} ioa_start_time is its created_at",
+                       abs(float(by_comment[key].attributes.get("ioa_start_time")) - ns(iso) / 1e9) < 1e-3))
+        checks.append((f"{key} span ends after it starts", by_comment[key].end_time > by_comment[key].start_time))
+    checks.append(("graph span covers the thread",
+                   graph.start_time <= ns(POST["created_at"]) and graph.end_time >= ns(times["c3"])))
+    checks.append(("session.end stays at ingest time (SCOPE's trigger only sees new ones)",
+                   all(s.start_time > ns(times["c3"]) for s in spans if s.name == "session.end")))
+
+    # A reply whose parent is not in the thread (e.g. past the fetched page) answers the post, and says so.
+    exporter.clear()
+    orphan = json.loads(json.dumps(POST))
+    orphan["comments"] = [{"id": "c9", "parent_id": "gone", "author": "dave", "content": "Late reply.",
+                           "created_at": "2026-12-08T12:05:00.000Z"}]
+    ingest(orphan)
+    o_agents = {s.attributes.get("moltbook.comment.id") or "post": s for s in exporter.get_finished_spans()
+                if s.name.endswith(".agent")}
+    checks.append(("orphan reply's handoff source is the post",
+                   tuple(o_agents["c9"].attributes.get("ioa_observe.handoff.source.span_ids") or ())
+                   == (hx(o_agents["post"]),)))
+    checks.append(("orphan reply is marked", o_agents["c9"].attributes.get("moltbook.comment.parent_missing") is True))
+
+    # Without timestamps on every message, no span is moved (a half-moved timeline would mislead).
+    exporter.clear()
+    untimed = json.loads(json.dumps(POST))
+    untimed["comments"][1]["created_at"] = ""
+    ingest(untimed)
+    u_agents = [s for s in exporter.get_finished_spans() if s.name.endswith(".agent")]
+    checks.append(("missing created_at: spans keep ingest time", all(s.start_time > ns(times["c3"]) for s in u_agents)))
+    return report(checks)
+
+
+def report(checks) -> int:
+    failed = 0
+    for name, ok in checks:
+        print(f"{'PASS' if ok else 'FAIL'}  {name}")
+        failed += not ok
+    print(f"\n{len(checks) - failed}/{len(checks)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
