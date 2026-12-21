@@ -1,7 +1,9 @@
 """SCOPE session marker handling for the ioc_protocol adapter (stdlib only).
 
-The bridge posts `[scope-session: <id> trace=<32 hex> parent=<16 hex> post=<Moltbook post id>]` on the bus when a session or phase
-(ACCORD, CONCORD) starts, and `[scope-session-end: <id>]` when it ends. The adapter strips these lines before
+The bridge posts `[scope-session: <id> trace=<32 hex> parent=<16 hex> post=<Moltbook post id>
+reply_to=<agent>:<16 hex>,...]` on the bus when a session or phase (ACCORD, CONCORD) starts and before each batch of
+requests (`reply_to` names the span of the request each agent is answering), and `[scope-session-end: <id>]` when
+it ends. The adapter strips these lines before
 the protocol node sees them and appends the open marker to every model prompt; scope_observe reads it off the
 turn to file the turn's spans under the bridge's SCOPE session. With tracing off nothing is posted and prompts
 are unchanged.
@@ -12,7 +14,8 @@ import re
 from typing import Optional, Tuple
 
 _OPEN = re.compile(r"^\s*(\[scope-session:\s*[^\]\s]+(?:\s+trace=[0-9a-f]{32}(?:\s+parent=[0-9a-f]{16})?)?"
-                   r"(?:\s+post=[A-Za-z0-9_-]{1,100})?\s*\])\s*$")
+                   r"(?:\s+post=[A-Za-z0-9_-]{1,100})?"
+                   r"(?:\s+reply_to=[A-Za-z0-9_-]{1,64}:[0-9a-f]{16}(?:,[A-Za-z0-9_-]{1,64}:[0-9a-f]{16}){0,63})?\s*\])\s*$")
 _END = re.compile(r"^\s*\[scope-session-end:\s*([^\]\s]+)\s*\]\s*$")
 
 

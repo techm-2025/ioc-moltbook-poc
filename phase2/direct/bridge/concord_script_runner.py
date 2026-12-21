@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from accord_runner import LIVE_TURN_BUDGET
-from observability import record_turn, task_span, traced
+from observability import INITIATOR, last_turn_ids, note_requests, record_turn, task_span, traced
+from protocol_context import ProtocolLog, concord_reply_text
 from skill_calls import ScriptRun, concord02_path, run_skill_script
 import turn_text
 
@@ -334,26 +335,39 @@ class ConcordScriptRunner:
         report: Optional[Dict[str, Any]] = None
         failure: Optional[str] = None
 
-        said: Dict[str, Any] = {"prior": context, "live": True, "later": []}   # the bridge's own SCOPE turns
+        said: Dict[str, Any] = {"live": True, "later": [], "phase": None}   # the bridge's own SCOPE turns
+        log = ProtocolLog("CONCORD", topic or context, INITIATOR)   # each turn's SCOPE input (protocol_context.py)
 
-        def say(display: str) -> None:
-            """One bridge turn in SCOPE's Conversation tab (the agents' own turns come from their processes). Like
-            ACCORD's turns: recorded as they happen while SCOPE takes spans quickly, else after the run, so a slow
-            collector never holds up the negotiation."""
+        def say(display: str, recipients: Sequence[str] = ()) -> Optional[Tuple[str, str]]:
+            """One bridge turn in SCOPE's Conversation tab (the agents' own turns come from their processes), its
+            input the run's context so far. Like ACCORD's turns: recorded as they happen while SCOPE takes spans
+            quickly, else after the run, so a slow collector never holds up the negotiation. Returns the turn's
+            (span id, trace id), or None when it was not recorded now."""
+            phase = phases.current or ""
+            if phase != said["phase"]:
+                if said["phase"]:
+                    log.phase_done(said["phase"])
+                said["phase"] = phase
+            prior = log.context(phase, recipients)
+            log.add_request(phase, display)
             if not said["live"]:
-                said["later"].append(display)
-                return
+                said["later"].append((display, prior))
+                return None
             began = time.monotonic()
-            said["prior"] = record_turn({"request": display, "display": display}, said["prior"])
+            record_turn({"request": display, "display": display}, prior)
             if time.monotonic() - began > LIVE_TURN_BUDGET:
                 said["live"] = False
+            return last_turn_ids()
 
         def post_blocks(blocks: List[Tuple[List[str], str]]) -> None:
             for recipients, text in blocks:
-                self.bus.post(self.me, text)
                 shown = turn_text.concord_block_text(recipients, text)   # None: a relay of other agents' replies
-                if shown:
-                    say(shown)
+                ids = say(shown, recipients) if shown else None
+                if ids:                                   # before the block, so its recipients link their answers
+                    note_requests({r: ids for r in recipients})
+                    if self.announce:
+                        self.announce()
+                self.bus.post(self.me, text)
 
         def advance(run_result: ScriptRun) -> None:
             """Apply one `handle`/`mark-missing` result: post its blocks, track who is still owed a reply,
@@ -435,6 +449,7 @@ class ConcordScriptRunner:
                     pass
                 else:
                     awaited.discard(m.get("from"))
+                    log.add_reply(m.get("from") or "", phases.current or "", concord_reply_text(text))
                     run, err = self._call(["handle", "--state", state_path], stdin=text)
                     if err is not None:
                         failure = f"handle failed: {err}"
@@ -453,8 +468,8 @@ class ConcordScriptRunner:
         if report is not None:
             say(turn_text.concord_result_text(report, tau))
         phases.close()
-        for display in said["later"]:                  # under concord.task, after the run
-            said["prior"] = record_turn({"request": display, "display": display}, said["prior"])
+        for display, prior in said["later"]:           # under concord.task, after the run
+            record_turn({"request": display, "display": display}, prior)
 
         if failure is not None:
             return self._failed(topic, context, agents, state_id, failure)

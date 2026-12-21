@@ -8,7 +8,8 @@ A post with three comments: c1 and c2 answer the post, c3 answers c1 (and is wri
 * inputs and outputs are plain text: the post's input is its title, a comment's the input it is given (its Track A
   context; stand-ins here, so this test does not need Amlan's code; tests/test_track_a.py covers the real one);
 * there is no stand-in reader agent or fetch tool;
-* each span sits at the comment's real `created_at` (OTel start time and SCOPE's `ioa_start_time`);
+* each span sits at the comment's real `created_at` moved by one delta so the post lands at ingest time (OTel start
+  time and SCOPE's `ioa_start_time`), or at the real date with SCOPE_INGEST_ORIGINAL_TIMES=1;
 * every span carries the post id.
 
 Uses the real Observe SDK with an unreachable collector; spans are read from an in-memory exporter.
@@ -17,6 +18,7 @@ Uses the real Observe SDK with an unreachable collector; spans are read from an 
 """
 import json
 import os
+import time
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -62,7 +64,9 @@ def main() -> int:
 
     exporter = InMemorySpanExporter()
     trace.get_tracer_provider().add_span_processor(SimpleSpanProcessor(exporter))
+    t0 = time.time_ns()
     ingest(json.loads(json.dumps(POST)))
+    t1 = time.time_ns()
     spans = exporter.get_finished_spans()
 
     agents = [s for s in spans if s.name.endswith(".agent")]
@@ -109,15 +113,36 @@ def main() -> int:
     ]
     times = {"post": POST["created_at"], "c1": "2026-12-08T12:01:00.000Z", "c2": "2026-12-08T12:02:00.000Z",
              "c3": "2026-12-08T12:03:00.000Z"}
+    # Replayed as of now: one delta (ingest time - the post's time) moves every turn, so the gaps are kept.
+    shift = by_comment["post"].start_time - ns(POST["created_at"])
+    checks.append(("post lands at ingest time", t0 <= by_comment["post"].start_time <= t1))
+    checks.append(("delta is recorded on the spans",
+                   abs(float(attr("c2", "moltbook.time_shift_s")) - shift / 1e9) < 1e-3))
+    checks.append(("original created_at is kept", attr("c2", "moltbook.created_at") == times["c2"]))
     for key, iso in times.items():
-        checks.append((f"{key} span starts at its created_at", by_comment[key].start_time == ns(iso)))
-        checks.append((f"{key} ioa_start_time is its created_at",
-                       abs(float(by_comment[key].attributes.get("ioa_start_time")) - ns(iso) / 1e9) < 1e-3))
+        checks.append((f"{key} span starts at its created_at + delta", by_comment[key].start_time == ns(iso) + shift))
+        checks.append((f"{key} ioa_start_time is its created_at + delta",
+                       abs(float(by_comment[key].attributes.get("ioa_start_time")) - (ns(iso) + shift) / 1e9) < 1e-3))
         checks.append((f"{key} span ends after it starts", by_comment[key].end_time > by_comment[key].start_time))
+    checks.append(("gaps between turns are unchanged",
+                   by_comment["c3"].start_time - by_comment["c1"].start_time == ns(times["c3"]) - ns(times["c1"])))
     checks.append(("graph span covers the thread",
-                   graph.start_time <= ns(POST["created_at"]) and graph.end_time >= ns(times["c3"])))
+                   graph.start_time <= ns(POST["created_at"]) + shift and graph.end_time >= ns(times["c3"]) + shift))
     checks.append(("session.end stays at ingest time (SCOPE's trigger only sees new ones)",
-                   all(s.start_time > ns(times["c3"]) for s in spans if s.name == "session.end")))
+                   all(t0 <= s.start_time <= t1 for s in spans if s.name == "session.end")))
+
+    # SCOPE_INGEST_ORIGINAL_TIMES=1 keeps the real dates.
+    exporter.clear()
+    os.environ["SCOPE_INGEST_ORIGINAL_TIMES"] = "1"
+    try:
+        ingest(json.loads(json.dumps(POST)))
+    finally:
+        os.environ.pop("SCOPE_INGEST_ORIGINAL_TIMES", None)
+    r_agents = {s.attributes.get("moltbook.comment.id") or "post": s for s in exporter.get_finished_spans()
+                if s.name.endswith(".agent")}
+    for key, iso in times.items():
+        checks.append((f"original times: {key} starts at its created_at", r_agents[key].start_time == ns(iso)))
+    checks.append(("original times: no delta recorded", "moltbook.time_shift_s" not in r_agents["c2"].attributes))
 
     # A reply whose parent is not in the thread (e.g. past the fetched page) answers the post, and says so.
     exporter.clear()

@@ -6,7 +6,7 @@ This directory contains the implementations of the final stages (**Stage 3 as we
 
 The [**Stage 1**](https://github.com/techm-2025/ioc-moltbook-poc/tree/develop-phase3-as-scope/scope_integration) talks about the end-to-end setup for SCOPE stack (using docker compose) and [**Stage 2**](https://github.com/techm-2025/ioc-moltbook-poc/tree/develop-phase3-as-scope/scope_integration/poc/stage2_track_a) shows how to curate multi-agent converssation threads from actual submolts on **Moltbook**. In Stage 2, raw threads go through a **2-pass triage (rule-based signals plus a LLM screener) to surface likely failures, followed by a human audit that assigns ground-truth labels**. 
 
-Before replaying into SCOPE, the Stage 3 component strips out all those human labels so the SCOPE LLM judge evaluates each conversation completely blind without seeing the labels. It takes input from the Stage 2 corpus (`ioc-moltbook-poc/scope_integration/poc/stage2_track_a/data/corpus_manifest.json` and `ioc-moltbook-poc/scope_integration/poc/stage2_track_a/data/04_curated_corpus/`), replays each curated thread as a single completed session into SCOPE stack via `ioa-observe-sdk` and finally Stage 4 verifies ClickHouse and Neo4j ingestion and generates a Ground-truth vs. SCOPE detection and turn-attribution report (`ioc-moltbook-poc/scope_integration/poc/stage2_track_a/data/evaluation_summary.md`).
+Before replaying into SCOPE, the Stage 3 component strips out all those human labels so the SCOPE LLM judge evaluates each conversation completely blind without seeing the labels. It takes input from the Stage 2 corpus (`ioc-moltbook-poc/phase2/scope_integration/poc/stage2_track_a/data/corpus_manifest.json` and `ioc-moltbook-poc/phase2/scope_integration/poc/stage2_track_a/data/04_curated_corpus/`), replays each curated thread as a single completed session into SCOPE stack via `ioa-observe-sdk` and finally Stage 4 verifies ClickHouse and Neo4j ingestion and generates a Ground-truth vs. SCOPE detection and turn-attribution report (`ioc-moltbook-poc/phase2/scope_integration/poc/stage2_track_a/data/evaluation_summary.md`).
 
 ---
 
@@ -35,8 +35,8 @@ poc/stage3_track_a/
 Here is the sequential flow step by step:
 
 * **Ground truth removal and context preparation**
-  * **Input:** `ioc-moltbook-poc/scope_integration/poc/stage2_track_a/data/04_curated_corpus` | `ioc-moltbook-poc/scope_integration/poc/stage2_track_a/data/corpus_manifest.json`
-  * **Processing script:** `ioc-moltbook-poc/scope_integration/poc/stage3_track_a/src/track_a_ingestor/loader.py`, `ioc-moltbook-poc/scope_integration/poc/stage3_track_a/src/track_a_ingestor/context_builder.py`
+  * **Input:** `ioc-moltbook-poc/phase2/scope_integration/poc/stage2_track_a/data/04_curated_corpus` | `ioc-moltbook-poc/phase2/scope_integration/poc/stage2_track_a/data/corpus_manifest.json`
+  * **Processing script:** `ioc-moltbook-poc/phase2/scope_integration/poc/stage3_track_a/src/track_a_ingestor/loader.py`, `ioc-moltbook-poc/phase2/scope_integration/poc/stage3_track_a/src/track_a_ingestor/context_builder.py`
   * **Main function:**
     * Strips all labels from the corpus to make the evalution process 100% blind
     * Reconstructs reply tree for each turn in the conversation
@@ -44,18 +44,18 @@ Here is the sequential flow step by step:
 
 * **SCOPE replay ingestion**
   * **Input:** Conversation payload
-  * **Processing script:** `ioc-moltbook-poc/scope_integration/poc/stage3_track_a/src/track_a_ingestor/moltbook_scope_ingestor.py`
+  * **Processing script:** `ioc-moltbook-poc/phase2/scope_integration/poc/stage3_track_a/src/track_a_ingestor/moltbook_scope_ingestor.py`
   * **Main function:**
     * Replays each conversation step-by-step into SCOPE as a live multi-agent session (via ioa observer sdk) and records a mapping receipt JSON at the end
-  * **Output:** A live SCOPE session | `ioc-moltbook-poc/scope_integration/poc/stage3_track_a/data/replay_receipts.json`
+  * **Output:** A live SCOPE session | `ioc-moltbook-poc/phase2/scope_integration/poc/stage3_track_a/data/replay_receipts.json`
 
 * **Automated Scoring and attribution**
-  * **Input:** `ioc-moltbook-poc/scope_integration/poc/stage3_track_a/data/replay_receipts.json` + SCOPE databases results and ground-truth labels
-  * **Processing script:** `ioc-moltbook-poc/scope_integration/poc/stage3_track_a/src/track_a_ingestor/verify_replay.py`
+  * **Input:** `ioc-moltbook-poc/phase2/scope_integration/poc/stage3_track_a/data/replay_receipts.json` + SCOPE databases results and ground-truth labels
+  * **Processing script:** `ioc-moltbook-poc/phase2/scope_integration/poc/stage3_track_a/src/track_a_ingestor/verify_replay.py`
   * **Main function:**
     * Compares SCOPE's automated findings against labels in read-only mode
     * Compiles a score card at the end and regenerates a timestamped summary CSV
-  * **Output:** `ioc-moltbook-poc/scope_integration/poc/stage3_track_a/data/evaluation_summary.md` | `ioc-moltbook-poc/scope_integration/poc/stage3_track_a/data/replay_summary_<timestamp>.csv`
+  * **Output:** `ioc-moltbook-poc/phase2/scope_integration/poc/stage3_track_a/data/evaluation_summary.md` | `ioc-moltbook-poc/phase2/scope_integration/poc/stage3_track_a/data/replay_summary_<timestamp>.csv`
 
 ---
 
@@ -65,7 +65,7 @@ Here is the sequential flow step by step:
 
 - Verify that `corpus_manifest.json` and `04_curated_corpus/` present at `../stage2_track_a/data/` :
 ```bash
-cd ~/<path-to-your_cloned_repo>/scope_integration/poc/stage3_track_a/ && ls -a ../stage2_track_a/data/
+cd ~/<path-to-your_cloned_repo>/phase2/scope_integration/poc/stage3_track_a/ && ls -a ../stage2_track_a/data/
 ```
 
 - This POC was tested against **SCOPE version 1.2.0**, ensure to pin your setup accordingly. It is also assumned that the SCOPE project repo has been cloned into your machine root. Run below command to verify the health of the docker compose stack of SCOPE:
@@ -96,7 +96,7 @@ cd ~/<path-to-your_cloned_repo>/scope_integration/poc/stage3_track_a/ && ls -a .
 From `stage3_track_a/` install dependencies:
 
 ```bash
-cd ~/<path-to-your_cloned_repo>/scope_integration/poc/stage3_track_a/
+cd ~/<path-to-your_cloned_repo>/phase2/scope_integration/poc/stage3_track_a/
 uv sync
 ```
 
@@ -107,7 +107,7 @@ uv sync
 ### Step 0 - Go to component root
 
 ```bash
-cd ~/<path-to-your_cloned_repo>/scope_integration/poc/stage3_track_a/
+cd ~/<path-to-your_cloned_repo>/phase2/scope_integration/poc/stage3_track_a/
 ```
 
 ### Step 1 — Validate manifest checksums & schema using loader module passing '--manifest' argument.

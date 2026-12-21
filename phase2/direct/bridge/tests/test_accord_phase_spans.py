@@ -65,7 +65,11 @@ def main() -> int:
              turn_group.get(s.context.span_id) == "lock.task" for s in turns)),
         ("phase spans follow each other without overlap",
          all(a.end_time <= b.start_time for a, b in zip(groups, groups[1:]))),
-        ("each phase announced from inside its own span", set(announced[1:]) == group_ids and len(announced) == 1 + len(groups)),
+        # once on entering the phase, then again before each batch of requests (naming the requests' spans), always
+        # from inside the phase's own span; the first announcement is the run's, before any phase
+        ("each phase announced from inside its own span",
+         announced[0] not in group_ids and set(announced[1:]) == group_ids
+         and list(dict.fromkeys(announced[1:])) == [s.context.span_id for s in groups]),
         ("phase spans carry the session", all(dict(s.attributes).get("session.id") for s in groups)),
     ]
     # SCOPE slow: after the first turn, the rest are recorded after the run; the run itself is not held up.

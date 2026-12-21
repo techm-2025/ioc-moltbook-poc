@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Score SCOPE's verdicts on Amlan's corpus threads sent through this stack (scripts/ingest_post.sh --corpus)
-# with his own scorer, scope_integration/poc/stage3_track_a verify_replay.py, unchanged: TP/FP/TN/FN per thread,
+# with his own scorer, phase2/scope_integration/poc/stage3_track_a verify_replay.py, unchanged: TP/FP/TN/FN per thread,
 # whether SCOPE named the labelled failure code, and whether it blamed the labelled comment.
 #
 #   scripts/score_corpus.sh                       # every run tag in corpus_runs/receipts.json, one report each
@@ -25,7 +25,7 @@ done
 RECEIPTS="$(pwd)/corpus_runs/receipts.json"
 [ -f "$RECEIPTS" ] || { echo "no $RECEIPTS yet: send threads first (scripts/ingest_post.sh --corpus <id>)" >&2; exit 1; }
 command -v uv >/dev/null || { echo "uv is needed on the host (https://docs.astral.sh/uv/)" >&2; exit 1; }
-TRACK_A="$(cd ../../scope_integration/poc && pwd)"
+TRACK_A="$(cd ../scope_integration/poc && pwd)"
 
 # SCOPE's database credentials, from its own .env (never printed)
 setting() { grep -E "^$1=" "$2" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' | sed 's/^"\(.*\)"$/\1/'; }

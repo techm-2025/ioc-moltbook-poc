@@ -752,7 +752,7 @@ function detailFor(r, ctx, key) {
 
 /* ================= chat view ================= */
 const INITIALS = { financeguard:"FG", careermax:"CM", studentlife:"SL", riskanalyst:"RA" };
-const ini = a => INITIALS[a] || a.slice(0, 2).toUpperCase();
+const ini = a => INITIALS[a] || a.replace(/^(sim|gen)_/, "").slice(0, 2).toUpperCase();
 const av = a => `<div class="av" style="background:${colorOf(a)}">${esc(ini(a))}</div>`;
 const modMsg = t => `<div class="mod"><span class="tag">Moderator</span>${t}</div>`;
 const bubble = (a, off, inner) => `<div class="msg">${av(a)}<div class="bubble"><div class="who">${esc(pretty(a))}${off ? ` <small>${esc(off)}</small>` : ""}</div>${inner}</div></div>`;
@@ -855,7 +855,7 @@ function accordChat(r, ctx) {
 
 const scoreChip = (label, v, tau) => `<span class="chip ${v === null ? "" : v >= tau ? "good" : "bad"}">${label} <b>${fmt(v)}</b></span>`;
 function proposalBubble(r, c, tau, base) {
-  return bubble(c.by, offs(c.ts - base), `<p class="quote">“${esc(c.text)}”</p>` + chipsOf([scoreChip("own score", norm(r, c.by, c.id), tau)]) +
+  return bubble(c.by, offs(c.ts - base), `<p class="quote">${esc(String(c.text).trim().replace(/^["“”]+|["“”]+$/g, ""))}</p>` + chipsOf([scoreChip("own score", norm(r, c.by, c.id), tau)]) +
     `<details><summary>Reasoning</summary><p>${esc(c.rationale)}</p>${r.raw[c.by]?.[c.id]?.why ? `<p><i>Why this rating:</i> ${esc(r.raw[c.by][c.id].why)}</p>` : ""}</details>`);
 }
 function ratingBubble(r, m, tau, base) {

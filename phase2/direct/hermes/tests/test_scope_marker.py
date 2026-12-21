@@ -132,6 +132,35 @@ class MarkerCarriesThePost(unittest.TestCase):
         self.assertNotIn(f"{SID}-old", plugin._POSTS)
 
 
+class MarkerNamesEachAgentsRequest(unittest.TestCase):
+    """The bridge adds `reply_to=<agent>:<span id>,...`: the span of the request each agent is answering, so the
+    agent's turn links to that request in SCOPE (its handoff source) instead of to whatever came before it."""
+
+    TRACE = "a" * 32
+    MARKER = (f"[scope-session: {SID} trace={TRACE} parent={'b' * 16} post=p1 "
+              f"reply_to=careermax:00000000000000c1,financeguard:00000000000000f1]")
+
+    def test_the_adapter_accepts_the_reply_to_field(self):
+        self.assertEqual(scope.update(self.MARKER, None), (True, self.MARKER))
+
+    def test_the_plugin_links_its_turn_to_its_own_request(self):
+        plugin = load_plugin()   # AGENT = careermax
+        self.assertEqual(plugin._reply_source("ask\n\n" + self.MARKER), ("00000000000000c1", self.TRACE))
+        self.assertEqual(plugin._sid("hermes-reply", self.MARKER), SID)
+        self.assertIsNotNone(plugin._marker_parent("x\n\n" + self.MARKER))
+
+    def test_no_link_when_the_marker_names_no_request_for_this_agent(self):
+        plugin = load_plugin()
+        other = f"[scope-session: {SID} trace={self.TRACE} parent={'b' * 16} reply_to=financeguard:00000000000000f1]"
+        self.assertIsNone(plugin._reply_source("x\n\n" + other))
+        self.assertIsNone(plugin._reply_source("x\n\n" + open_marker(SID)))   # no trace: nothing to link to
+
+    def test_the_last_marker_in_the_prompt_wins(self):
+        plugin = load_plugin()
+        newer = self.MARKER.replace("00000000000000c1", "00000000000000c2")
+        self.assertEqual(plugin._reply_source(f"{self.MARKER}\n...\n{newer}"), ("00000000000000c2", self.TRACE))
+
+
 class PluginPlainTurns(unittest.TestCase):
     """What SCOPE's Conversation tab shows for a turn: the protocol prompt and reply in plain text (turn_text.py)."""
 

@@ -10,9 +10,9 @@ Checks that
   missing;
 * the receipt is valid in his own format, with one receipt turn per agent span (his scorer's span check).
 
-Needs the Observe SDK and his code, so run it in the bridge image with scope_integration/poc mounted:
+Needs the Observe SDK and his code, so run it in the bridge image with phase2/scope_integration/poc mounted:
 
-    docker run --rm -v <direct dir>/bridge:/w -v <repo>/scope_integration/poc:/scope_integration:ro -w /w \
+    docker run --rm -v <direct dir>/bridge:/w -v <repo>/phase2/scope_integration/poc:/scope_integration:ro -w /w \
         --entrypoint python ioc-direct-bridge:latest tests/test_track_a.py
 """
 import json

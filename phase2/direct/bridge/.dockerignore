@@ -10,6 +10,7 @@
 !concord_script_runner.py
 !initiator_inputs.py
 !turn_text.py
+!protocol_context.py
 !solver.py
 !run_bridge.py
 !requirements.txt

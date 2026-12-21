@@ -1,5 +1,5 @@
 """
-Amlan's Track A code (scope_integration/poc) in this stack's SCOPE ingest.
+Amlan's Track A code (phase2/scope_integration/poc) in this stack's SCOPE ingest.
 
 Three things are taken from it, imported and never copied:
 
@@ -10,7 +10,7 @@ Three things are taken from it, imported and never copied:
   schema and secret checks, labels split off so they never reach SCOPE.
 * **His receipt format** (`replay_receipts.json`), so his scorer (`verify_replay.py`) scores our sessions unchanged.
 
-His code is found at `TRACK_A_ROOT` (scripts/ingest_post.sh mounts scope_integration/poc at /scope_integration).
+His code is found at `TRACK_A_ROOT` (scripts/ingest_post.sh mounts phase2/scope_integration/poc at /scope_integration).
 """
 from __future__ import annotations
 

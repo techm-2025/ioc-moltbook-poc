@@ -126,12 +126,35 @@ def observe_session() -> Iterator[Optional[str]]:
         _current["id"] = None
         _end_session(session_id)
         _current["post"] = None
+        _reply_to.clear()
         _flush()
 
 
 _in_session = False
 _attempted = False
 _current: Dict[str, Optional[str]] = {"id": None, "post": None}
+_reply_to: Dict[str, str] = {}   # agent -> span id (16 hex) of the request it is answering, for the marker
+_last_turn: Dict[str, Optional[Tuple[str, str]]] = {"ids": None}
+HANDOFF_SPANS = "ioa_observe.handoff.source.span_ids"
+HANDOFF_TRACES = "ioa_observe.handoff.source.trace_ids"
+_AGENT_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_SPAN_RE = re.compile(r"[0-9a-f]{16}")
+
+
+def note_requests(targets: Dict[str, Optional[Tuple[str, str]]]) -> None:
+    """Remember, per agent, the span of the request it is about to answer ((span id, trace id) as
+    `last_turn_ids` gives it), so the next marker names it (`reply_to=`). Agents not named keep their entry: one
+    still answering an earlier request finds that request in a later marker. No-op outside a session."""
+    if not _current["id"]:
+        return
+    for agent, ids in (targets or {}).items():
+        if ids and _AGENT_RE.fullmatch(str(agent)) and _SPAN_RE.fullmatch(str(ids[0])):
+            _reply_to[str(agent)] = str(ids[0])
+
+
+def last_turn_ids() -> Optional[Tuple[str, str]]:
+    """(span id, trace id) in hex of the turn `record_turn` last recorded, or None (nothing recorded)."""
+    return _last_turn["ids"]
 POST_KEY = "moltbook.post.id"
 
 
@@ -167,15 +190,19 @@ def current_session_id() -> Optional[str]:
 
 
 def scope_marker() -> str:
-    """`[scope-session: <id> trace=<trace id> parent=<span id> post=<post id>]` for the run in progress, "" when tracing is
-    off. The bridge posts it on the bus so the agents' own spans (in other processes) join the session and
-    nest under the span that posted it. Without an active span it carries the session id only."""
+    """`[scope-session: <id> trace=<trace id> parent=<span id> post=<post id> reply_to=<agent>:<span id>,...]` for the
+    run in progress, "" when tracing is off. The bridge posts it on the bus so the agents' own spans (in other
+    processes) join the session, nest under the span that posted it, and link to the request each agent is
+    answering (`reply_to`, see note_requests). Without an active span it carries the session id only."""
     if not _current["id"]:
         return ""
     trace_id, span_id = _current_span_ids()
     where = f" trace={trace_id} parent={span_id}" if trace_id and span_id else ""
     post = f" post={_current['post']}" if _current["post"] and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", _current["post"]) else ""
-    return f"[scope-session: {_current['id']}{where}{post}]"
+    # The request each agent is answering (note_requests): its turn links there. Only with a trace to link in.
+    reply_to = (" reply_to=" + ",".join(f"{a}:{s}" for a, s in sorted(_reply_to.items()))
+                if _reply_to and where else "")
+    return f"[scope-session: {_current['id']}{where}{post}{reply_to}]"
 
 
 def _current_span_ids() -> Tuple[str, str]:
@@ -328,8 +355,10 @@ def annotate(**attributes: Any) -> None:
         pass
 
 
-def _replay_turn(content: str) -> Callable[..., str]:
-    """Build the replay callable for one message: input = prior message, output = `content`."""
+def _replay_turn(content: str, replies_to: Optional[Tuple[str, str]] = None) -> Callable[..., str]:
+    """Build the replay callable for one message: input = `prior` (the previous message, or the turn's context),
+    output = `content`. `replies_to` ((span id, trace id)) is the turn it answers: SCOPE's reply link, in place of
+    the SDK's default (the agent span that ran just before)."""
 
     def turn(prior: str, created_at: str = "", index: int = 0, phase: str = "") -> str:
         annotate(
@@ -342,10 +371,28 @@ def _replay_turn(content: str) -> Callable[..., str]:
                 "moltbook.message.phase": phase,
             }
         )
+        _link_and_remember(replies_to)
         _plain_output(content)
         return content
 
     return turn
+
+
+def _link_and_remember(replies_to: Optional[Tuple[str, str]]) -> None:
+    """On the active turn span: set its reply link when given, and remember its ids for `last_turn_ids`."""
+    try:
+        from opentelemetry import trace
+
+        span = trace.get_current_span()
+        if not span.is_recording():
+            return
+        if replies_to and replies_to[0] and replies_to[1]:
+            span.set_attribute(HANDOFF_SPANS, (replies_to[0],))
+            span.set_attribute(HANDOFF_TRACES, (replies_to[1],))
+        ctx = span.get_span_context()
+        _last_turn["ids"] = (format(ctx.span_id, "016x"), format(ctx.trace_id, "032x"))
+    except Exception:  # telemetry only
+        pass
 
 
 def _plain_output(text: str) -> None:
@@ -466,15 +513,19 @@ def task_span(name: str, **inputs: Any) -> Iterator[None]:
                 pass
 
 
-def record_turn(msg: Dict[str, Any], prior: str = "", index: int = 0) -> str:
+def record_turn(msg: Dict[str, Any], prior: str = "", index: int = 0,
+                replies_to: Optional[Tuple[str, str]] = None) -> str:
     """Record one message (any shape `_turn_fields` reads) as a `*.agent` span under the active span, as it happens,
-    so its time is the real one. Returns its text, the next turn's `prior` (or `prior` when nothing was recorded)."""
+    so its time is the real one. `prior` is its input (the previous message, or a context: protocol_context.py);
+    `replies_to` the (span id, trace id) of the turn it answers. Returns its text, the next turn's `prior` (or
+    `prior` when nothing was recorded); `last_turn_ids()` then gives the new span's ids."""
+    _last_turn["ids"] = None
     turn = _turn_fields(msg) if _ensure() else None
     if not turn:
         return prior
     try:
-        call_agent(turn["agent"], _replay_turn(turn["content"]), prior=prior, created_at=turn["created_at"],
-                   index=index, phase=turn["phase"])
+        call_agent(turn["agent"], _replay_turn(turn["content"], replies_to), prior=prior,
+                   created_at=turn["created_at"], index=index, phase=turn["phase"])
     except Exception as exc:  # telemetry must never break the pipeline
         print(f"WARN: SCOPE turn not recorded: {exc}")
         return prior

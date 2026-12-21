@@ -12,7 +12,7 @@
 #                                                          # corpus_runs/receipts.json (scripts/score_corpus.sh)
 #
 # Runs in the bridge image with the stack's .env (MOLTBOOK_API_KEY, OTLP_HTTP_ENDPOINT); the agents and the bus are
-# not needed. Needs scope_integration/poc next to phase2. Every run makes a new SCOPE session.
+# not needed. Needs phase2/scope_integration/poc. Every run makes a new SCOPE session.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows: keep /app/... container paths as they are
@@ -41,8 +41,8 @@ done
 
 # Mount our scripts (so they work before the bridge image is rebuilt) and Amlan's Track A code, read only.
 HERE="$(pwd -W 2>/dev/null || pwd)"
-TRACK_A="$(cd ../../scope_integration/poc 2>/dev/null && (pwd -W 2>/dev/null || pwd))" \
-  || { echo "scope_integration/poc not found next to phase2" >&2; exit 1; }
+TRACK_A="$(cd ../scope_integration/poc 2>/dev/null && (pwd -W 2>/dev/null || pwd))" \
+  || { echo "phase2/scope_integration/poc not found" >&2; exit 1; }
 MOUNTS=(-v "$HERE/bridge/scope_ingest.py:/app/scope_ingest.py:ro"
         -v "$HERE/bridge/track_a.py:/app/track_a.py:ro"
         -v "$TRACK_A:/scope_integration:ro")

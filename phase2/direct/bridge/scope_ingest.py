@@ -5,10 +5,11 @@ SCOPE only reads OpenTelemetry spans made by the AGNTCY Observe SDK, so this mod
 `observability.py`: one SCOPE session per post, with one `<author>.agent` span for the post and one per comment, all
 under one graph span. Each reply's handoff source is the comment it answers (SCOPE's reply link). A comment's input
 is Amlan's context for it (track_a.py: the thread's topic, the comment it answers, its branch and the latest turns)
-and its output its own text, both plain. Spans sit at the real `created_at`. Moltbook ids go on the spans as
+and its output its own text, both plain. Spans keep the gaps between the real `created_at` times, moved forward so the post lands at ingest time
+(SCOPE_INGEST_ORIGINAL_TIMES=1 keeps the real dates). Moltbook ids go on the spans as
 `moltbook.*` attributes, and the post id also as `gen_ai.conversation.id`.
 
-Nothing is ever posted to Moltbook. Needs Amlan's Track A code (scope_integration/poc; scripts/ingest_post.sh
+Nothing is ever posted to Moltbook. Needs Amlan's Track A code (phase2/scope_integration/poc; scripts/ingest_post.sh
 mounts it) and, for SCOPE, OTLP_HTTP_ENDPOINT.
 
 Usage
@@ -26,6 +27,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from typing import Any, Dict, List, Optional, Sequence
 
 import observability as obs
@@ -199,11 +201,21 @@ def _run_graph(post_id: str, title: str, comments: int, post: Dict[str, Any],
     would mislead. `session.end` keeps the ingest time either way, since SCOPE only picks up new ones."""
     times = [_iso_to_ns(post["created_at"])] + [_iso_to_ns(c["created_at"]) for c in thread]
     real_times = all(times)
+    shift_ns = 0
+    if real_times and os.environ.get("SCOPE_INGEST_ORIGINAL_TIMES", "").lower() not in ("1", "true", "yes"):
+        # Replayed as of now: delta = ingest time - the post's time, added to every turn, so the post lands at ingest
+        # time and the gaps between turns are unchanged (a thread that took two days ends two days from now).
+        # SCOPE stamps session.start at ingest time, so turns left at their old dates would make every turn look
+        # days long. The original time stays in `moltbook.created_at`, the delta in `moltbook.time_shift_s`.
+        shift_ns = time.time_ns() - min(times)
+        times = [t + shift_ns for t in times]
     graph = _active_span()
     if graph is not None and real_times:
         _pin_time(graph, min(times), max(times) + TURN_SPAN_NS)
 
     common = {obs.POST_KEY: post["id"], "gen_ai.conversation.id": post["id"], "moltbook.submolt": post["submolt"]}
+    if shift_ns:
+        common["moltbook.time_shift_s"] = round(shift_ns / 1e9, 3)
     ids: Dict[str, tuple] = {}
     obs.call_agent(
         post["author"],
@@ -231,7 +243,7 @@ def _run_graph(post_id: str, title: str, comments: int, post: Dict[str, Any],
         )
     LAST_SPANS.clear()
     LAST_SPANS.update(ids)
-    return {"post_id": post["id"], "comments": len(thread), "real_times": real_times}
+    return {"post_id": post["id"], "comments": len(thread), "real_times": real_times, "time_shift_s": shift_ns / 1e9}
 
 
 def fetch_moltbook_post(post_id: str, submolt: Optional[str] = None) -> Dict[str, Any]:

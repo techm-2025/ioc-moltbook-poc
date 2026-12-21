@@ -20,7 +20,11 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger(__name__)
 
 _MARKER = re.compile(r"\[scope-session:\s*([^\]\s]+)(?:\s+trace=([0-9a-f]{32})(?:\s+parent=([0-9a-f]{16}))?)?"
-                     r"(?:\s+post=([A-Za-z0-9_-]{1,100}))?\s*\]")
+                     r"(?:\s+post=([A-Za-z0-9_-]{1,100}))?"
+                     r"(?:\s+reply_to=([A-Za-z0-9_:,-]{1,6000}))?\s*\]")
+# SCOPE's reply link: the span(s) a turn answers. The SDK sets them on its own agent spans; these are built by hand.
+HANDOFF_SPANS = "ioa_observe.handoff.source.span_ids"
+HANDOFF_TRACES = "ioa_observe.handoff.source.trace_ids"
 # The conductor's header in a wake message, e.g. `│ concord · score · turn 3 of 20 · financeguard`.
 _PHASE = re.compile(r"^\W*(accord|concord) · ", re.M)
 _TRACES: Dict[str, str] = {}            # SCOPE session id -> the bridge's trace id (from the marker)
@@ -180,6 +184,20 @@ def _marker_parent(user_message: Any):
     return None
 
 
+def _reply_source(user_message: Any) -> Optional[tuple]:
+    """(span id, trace id) of the bridge request this agent is answering, from the last marker in the turn
+    (`reply_to=<agent>:<span id>,...`, in the marker's trace), so SCOPE links the turn to that request. None when
+    the marker names no request for this agent."""
+    found = _MARKER.findall(user_message) if isinstance(user_message, str) else []
+    if not found or not found[-1][1] or not found[-1][4]:
+        return None
+    for pair in found[-1][4].split(","):
+        agent, _, span = pair.partition(":")
+        if agent == AGENT and re.fullmatch(r"[0-9a-f]{16}", span):
+            return span, found[-1][1]
+    return None
+
+
 def _phase_parent(sid: str, user_message: Any):
     """The bridge's accord / concord span for this turn, named by the wake's header, so SCOPE shows the turn
     inside that phase's group. None (a top-level turn) when the header names no phase or the trace is unknown."""
@@ -239,6 +257,10 @@ def _turn(turn_id: str, sid: str, user_message: Any, started: Optional[float]) -
                 # its agent if the agent span started first, so a tie left spans unlinked.
                 started - 0.001 if isinstance(started, (int, float)) and started > 0 else started,
                 parent=_phase_parent(sid, user_message))
+            source = _reply_source(user_message)
+            if source:
+                span.set_attribute(HANDOFF_SPANS, (source[0],))
+                span.set_attribute(HANDOFF_TRACES, (source[1],))
             turn = _TURNS[turn_id] = {"span": span, "sid": sid}
         return turn
 

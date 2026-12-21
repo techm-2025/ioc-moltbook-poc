@@ -160,11 +160,21 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
   starts, before the runner takes its bus cursor, and `[scope-session-end: <id>]` when the run ends. For ACCORD
   the runner (`accord_runner._run`) re-posts it again every time the phase group changes (`enter(phase)`), so
   each agent turn nests under the ACCORD sub-phase (convene/frame/ground/verify/lock) that asked for it. For
-  CONCORD the script runner (`ConcordScriptRunner.run()`) only posts it once, at the top of the whole run --
-  `_PhaseSpans.enter()` opens and closes the `anchor`/`seed`/`score`/`repair`/`stop` sub-phase spans on the
-  bridge's own side as it infers them from the script's output, but never re-announces, so every CONCORD agent
-  turn nests under the run-level `concord.task` span, not under the specific sub-phase span active when it was
-  sent. The `ioc_protocol` plugin's adapter takes these lines off the stream (the protocol node never sees them) and
+  CONCORD the script runner (`ConcordScriptRunner.run()`) posts it at the top of the run and again before each
+  block it sends, from inside the `anchor`/`seed`/`score`/`repair`/`stop` sub-phase span `_PhaseSpans.enter()`
+  has open, so CONCORD agent turns nest under their sub-phase too.
+* **Reply links.** Both runners record each request turn *before* posting the request, then re-post the marker
+  with `reply_to=<agent>:<span id>,...`: the span of the request each agent is now answering. `scope_observe`
+  sets that span as the turn's `ioa_observe.handoff.source.span_ids` / `.trace_ids`, so SCOPE links an agent's
+  reply to the exact request it answers instead of to whichever span ran just before it. An agent the marker does
+  not name keeps its last entry. With `SCOPE_BRIDGE_RECORDS_REPLIES` the bridge's own copy of each ACCORD reply is
+  linked the same way, its input being the request it answers.
+* **Turn context.** Each bridge request turn's input (`ioa_observe.entity.input`) is a plain-text context in the
+  shape of the Track A comment context (`bridge/protocol_context.py`): the negotiation topic, protocol and phase,
+  who the request went to, the phases completed, the agents' replies since the bridge last asked (up to 8), and
+  up to 4 earlier turns, each cut to 420 characters. Before, it was only the previous message. The agents'
+  prompts and replies are unchanged.
+* The `ioc_protocol` plugin's adapter takes these lines off the stream (the protocol node never sees them) and
   appends the open marker to every prompt it gives the model (`ioc_protocol/scope.py`); the plugin parents each
   turn on the span the marker last named, in the bridge's trace. Its image installs the SDK with pip (the venv
   has none; it is removed again). There is no `OBSERVE_SESSION_END_DELAY`

@@ -21,7 +21,8 @@ import time
 from contextlib import ExitStack
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from observability import record_turn, task_span, traced
+from observability import INITIATOR, last_turn_ids, note_requests, record_turn, task_span, traced
+from protocol_context import ProtocolLog
 from skill_calls import run_skill_script
 import turn_text
 
@@ -308,8 +309,10 @@ class AccordRunner:
         transcript: List[Dict[str, str]] = []
         pending: Dict[Tuple[str, str], Dict[str, Any]] = {}   # (phase, agent) -> {text, sent, attempt, refusals}
         spans = ExitStack()                               # the open ACCORD phase span (SCOPE)
-        trace = {"group": None, "prior": task, "index": 0, "live": True}
-        deferred: List[Dict[str, Any]] = []               # turns left to record after the run (SCOPE was too slow)
+        trace = {"group": None, "phase": None, "index": 0, "live": True}
+        deferred: List[Tuple[Dict[str, Any], str, Any]] = []   # turns left to record after the run (SCOPE was too slow)
+        log = ProtocolLog("ACCORD", task, INITIATOR)      # what each request's SCOPE input says (protocol_context.py)
+        asked: Dict[str, Tuple[Any, str]] = {}            # agent -> (span ids, text) of the request it is answering
 
         def enter(phase: str) -> None:
             """Close the previous phase's span and open this one's, then announce it, so the agents' own turns for
@@ -329,18 +332,39 @@ class AccordRunner:
             transcript.append(entry)
             scope_turn(entry if scope is None else scope)
 
-        def scope_turn(entry: Dict[str, Any]) -> None:
+        def scope_turn(entry: Dict[str, Any], prior: Optional[str] = None, replies_to: Any = None) -> Any:
+            """Record `entry` in SCOPE with input `prior` (default: the context of a request in its phase) and reply
+            link `replies_to`. Returns the new span's (span id, trace id), or None (not recorded, or deferred)."""
             if not entry:
-                return
+                return None
+            if prior is None:
+                prior = log.context(entry.get("phase", ""), (entry.get("to") or "").split(","))
             if not trace["live"]:
-                deferred.append(entry)
-                return
+                deferred.append((entry, prior, replies_to))
+                return None
             began = time.monotonic()
-            trace["prior"] = record_turn(entry, trace["prior"], trace["index"])
+            record_turn(entry, prior, trace["index"], replies_to=replies_to)
             trace["index"] += 1
             if time.monotonic() - began > LIVE_TURN_BUDGET:
                 trace["live"] = False
                 logger.warning("SCOPE is slow to take spans; the rest of the ACCORD turns are recorded after the run")
+            return last_turn_ids()
+
+        def asking(agents: Sequence[str], phase: str, entry: Dict[str, Any]) -> None:
+            """Record one request turn for `agents` and announce the marker naming it, before the request goes out
+            (the agents tag their answer's prompt with the last marker they saw, which links it to this turn)."""
+            if phase != trace["phase"]:
+                if trace["phase"]:
+                    log.phase_done(trace["phase"])
+                trace["phase"] = phase
+            ids = scope_turn(entry)
+            log.add_request(phase, turn_text.request_text(entry.get("request", "")))
+            for agent in agents:
+                asked[agent] = (ids, entry.get("display") or "")
+            if ids:
+                note_requests({agent: ids for agent in agents})
+                if self.announce:
+                    self.announce()
 
         def readable(agents: Sequence[str], text: str, note: str = "") -> Dict[str, Any]:
             """The SCOPE turn for one request sent to `agents`: who it went to and what it asks, in plain text."""
@@ -348,11 +372,14 @@ class AccordRunner:
                     "display": f"{turn_text.recipients_line(agents)}{note}\n{turn_text.request_text(text)}"}
 
         def issue(phase: str, agent: str, text: str, attempt: int = 0, refusals: int = 0, grouped: bool = False) -> None:
+            """Post one request (its SCOPE turn first, unless `grouped`: issue_all records those)."""
             rid = f"{phase}:{agent}:{attempt}"
+            if not grouped:
+                note = " (refused, asked again)" if refusals and attempt else " (asked again)" if attempt else ""
+                asking([agent], phase, {**readable([agent], text, note), "phase": phase})
             self.bus.post(self.me, wrap_request(agent, rid, text))
             pending[(phase, agent)] = {"text": text, "sent": self.clock(), "attempt": attempt, "refusals": refusals}
-            note = " (refused, asked again)" if refusals and attempt else " (asked again)" if attempt else ""
-            log_turn({"to": agent, "phase": phase, "request": text}, {} if grouped else readable([agent], text, note))
+            transcript.append({"to": agent, "phase": phase, "request": text})
 
         def issue_all(phase: str, messages: Dict[str, str]) -> None:
             """Send each agent its request; SCOPE gets one turn per distinct request, naming every agent it went to."""
@@ -360,11 +387,11 @@ class AccordRunner:
                 enter(phase)
             groups: Dict[str, List[str]] = {}
             for agent, text in messages.items():
-                issue(phase, agent, text, grouped=True)
                 groups.setdefault(turn_text.request_text(text), []).append(agent)
             for shown, agents in groups.items():
-                text = messages[agents[0]]
-                scope_turn({**readable(agents, text), "phase": phase})
+                asking(agents, phase, {**readable(agents, messages[agents[0]]), "phase": phase})
+            for agent, text in messages.items():
+                issue(phase, agent, text, grouped=True)
 
         try:
             def fail(why: str, **extra: Any) -> Dict[str, Any]:
@@ -392,7 +419,11 @@ class AccordRunner:
                     if slot is None or not rid.startswith(f"{phase}:{agent}:"):
                         continue                              # stale, duplicate or unexpected reply
                     reply = {"from": agent, "phase": phase, "reply": body}
-                    log_turn(reply, {**reply, "display": turn_text.reply_text(body)} if BRIDGE_RECORDS_REPLIES else {})
+                    transcript.append(reply)
+                    if BRIDGE_RECORDS_REPLIES:                # the agent's own span links to its request the same way
+                        ids, request = asked.get(agent, (None, ""))
+                        scope_turn({**reply, "display": turn_text.reply_text(body)}, prior=request, replies_to=ids)
+                    log.add_reply(agent, phase, turn_text.reply_text(body))
                     try:
                         out = self._record_reply(agent, body, self._rk, self._oc)
                     except AccordMergeError as exc:
@@ -428,6 +459,6 @@ class AccordRunner:
             return fail(f"ACCORD did not finish within {self.overall_timeout:.0f}s")
         finally:
             spans.close()                                 # the open phase span, however the run ends
-            for entry in deferred:                        # under accord.task, after the run
-                trace["prior"] = record_turn(entry, trace["prior"], trace["index"])
+            for entry, prior, replies_to in deferred:     # under accord.task, after the run
+                record_turn(entry, prior, trace["index"], replies_to=replies_to)
                 trace["index"] += 1

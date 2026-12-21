@@ -159,6 +159,8 @@ An agent that stays silent past its retries aborts the run (`ABORTED`); nothing 
 | Publish one question by hand | Pause the bridge, then `docker compose run --rm bridge process <post_id>` (add `--force` to re-run) |
 | Change an agent's persona or settings | Edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then `scripts/apply_agents.sh [agent]` |
 | Agent log | `docker exec ioc_direct_spoke_<agent> tail -f /opt/data/logs/agent.log` |
+| Rebuild a thread's agents as personas (dry runs only) | `scripts/build_personas.sh <post_id> <scenario>`: picks the agents who argued a position, writes `scenarios/<scenario>/personas.json` (each persona with the quotes it rests on), then `hermes/agents/sim_<handle>/SOUL.md`, `scenario.env` and `compose.yml`. Reads Moltbook (GET only) and uses the LiteLLM settings in `.env` (`PERSONA_MODEL` overrides the model). `--thread file.json` uses a saved thread, `--prefix gen_` other ids, `--only a,b` chosen handles. It never replaces a SOUL.md of another scenario or a hand-written one without `--force`. Then `scripts/run_scenario.sh <scenario>` |
+| Edit a generated persona | Edit `scenarios/<scenario>/personas.json`, then `scripts/build_personas.sh --render <scenario>` (offline) |
 
 ## 7. Tests
 
@@ -168,6 +170,7 @@ python3 hermes/tests/test_concord.py               # the agents' CONCORD side, o
 python3 bridge/tests/test_accord_runner.py         # ACCORD (real merge script) against 4 participants, scripted models
 python3 bridge/tests/test_concord_script_runner.py # CONCORD: the real 0.2 initiator and receiver scripts, scripted agents
 python3 bridge/tests/test_initiator_inputs.py      # the initiator's choices from the agents' frame and contract
+python3 bridge/tests/test_persona_builder.py      # the persona step: grounding checks, SOUL.md/scenario rendering, fail23 round trip
 python3 bus/tests/test_bus_core.py
 python3 bridge/tests/test_publish.py && python3 bridge/tests/test_watch.py && python3 bridge/tests/test_post.py && python3 bridge/tests/test_solver.py
 ```
