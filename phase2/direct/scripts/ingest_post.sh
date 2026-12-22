@@ -68,6 +68,20 @@ if [ "$AWAIT" = 1 ] && [ "$DRY" = 0 ]; then
   [ -n "$PY" ] || { echo "--await needs Python 3.8+ on the host (python or python3)" >&2; exit 1; }
 fi
 
+# SCOPE's gateway (UI + API): SCOPE_API_URL if set, else the SCOPE_PORT in SCOPE's own .env (SCOPE_DIR in .env),
+# else 8080. Same value parsing as scripts/up.sh: inline comment and quotes removed.
+setting() {
+  grep -E "^$1=" "$2" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' \
+    | sed -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+SCOPE_URL="${SCOPE_API_URL:-}"
+if [ -z "$SCOPE_URL" ]; then
+  scope_dir=$(setting SCOPE_DIR .env)
+  scope_port=""
+  [ -n "$scope_dir" ] && scope_port=$(setting SCOPE_PORT "$scope_dir/deploy/docker-compose/.env")
+  SCOPE_URL="http://localhost:${scope_port:-8080}"
+fi
+
 SRC_FLAG=--id
 if [ "$CORPUS" = 1 ]; then SRC_FLAG=--corpus; fi
 status=0
@@ -89,12 +103,12 @@ for id in "${IDS[@]}"; do
       echo "!! $id: no SCOPE session id in the output, nothing to wait for" >&2; status=1; continue
     fi
     set +e
-    "$PY" bridge/scope_trigger.py --session "$sid" --app "$APP" --post "$id"
+    "$PY" bridge/scope_trigger.py --session "$sid" --app "$APP" --post "$id" --api "$SCOPE_URL"
     trc=$?
     set -e
     # 0: triggered, 3: no multi-agent failure (both fine); anything else is a failure of the wait
     [ "$trc" -eq 0 ] || [ "$trc" -eq 3 ] || status=1
   fi
 done
-[ "$DRY" = 1 ] || echo "Open http://localhost:8080 > Applications > $APP > Inspect"
+[ "$DRY" = 1 ] || echo "Open $SCOPE_URL > Applications > $APP > Inspect"
 exit $status

@@ -5,7 +5,10 @@ SCOPE only reads OpenTelemetry spans made by the AGNTCY Observe SDK, so this mod
 `observability.py`: one SCOPE session per post, with one `<author>.agent` span for the post and one per comment, all
 under one graph span. Each reply's handoff source is the comment it answers (SCOPE's reply link). A comment's input
 is Amlan's context for it (track_a.py: the thread's topic, the comment it answers, its branch and the latest turns)
-and its output its own text, both plain. Spans keep the gaps between the real `created_at` times, moved forward so the post lands at ingest time
+and its output its own text, both plain. Inside each turn's agent span, one `moltbook-replay.chat` span carries
+the same input and output as an LLM call (see `observability.emit_chat`): SCOPE's symbolic extractor reads claims only from LLM
+calls, so without it a thread yields tasks but no claims, and every claim-based failure rule (CE-1, CC-3, DC-3, ...)
+stays silent. SCOPE_INGEST_LLM_SPANS=0 leaves it out. Spans keep the gaps between the real `created_at` times, moved forward so the post lands at ingest time
 (SCOPE_INGEST_ORIGINAL_TIMES=1 keeps the real dates). Moltbook ids go on the spans as
 `moltbook.*` attributes, and the post id also as `gen_ai.conversation.id`.
 
@@ -133,6 +136,9 @@ def _pin_time(span, start_ns: int, end_ns: int) -> None:
         pass
 
 
+REPLAY_MODEL = obs.REPLAY_MODEL   # the LLM SCOPE shows for the replayed turns (obs.emit_chat); no model is called
+
+
 def _turn(text: str, prior: str, attrs: Dict[str, Any], start_ns: int,
           replies_to: Optional[tuple], ids: Dict[str, tuple], key: str):
     """An agent body for one post or comment: it records the real text, not a model call.
@@ -155,6 +161,7 @@ def _turn(text: str, prior: str, attrs: Dict[str, Any], start_ns: int,
                 span.set_attribute(HANDOFF_SPANS, (replies_to[0],))
                 span.set_attribute(HANDOFF_TRACES, (replies_to[1],))
             _pin_time(span, start_ns, start_ns + TURN_SPAN_NS)
+            obs.emit_chat(span, prior, text, start_ns, TURN_SPAN_NS)
         obs._plain_output(text)
         return text
 

@@ -21,7 +21,8 @@ import time
 from contextlib import ExitStack
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from observability import INITIATOR, last_turn_ids, note_requests, record_turn, task_span, traced
+from observability import (INITIATOR, bridge_records_agent_turns, last_turn_ids, note_requests, record_turn,
+                           task_span, traced)
 from protocol_context import ProtocolLog
 from skill_calls import run_skill_script
 import turn_text
@@ -310,7 +311,8 @@ class AccordRunner:
         pending: Dict[Tuple[str, str], Dict[str, Any]] = {}   # (phase, agent) -> {text, sent, attempt, refusals}
         spans = ExitStack()                               # the open ACCORD phase span (SCOPE)
         trace = {"group": None, "phase": None, "index": 0, "live": True}
-        deferred: List[Tuple[Dict[str, Any], str, Any]] = []   # turns left to record after the run (SCOPE was too slow)
+        deferred: List[Tuple[Dict[str, Any], str, Any, bool]] = []   # turns left to record after the run (SCOPE was slow)
+        agent_turns = bridge_records_agent_turns()        # each reply recorded here as the agent's turn, model call too
         log = ProtocolLog("ACCORD", task, INITIATOR)      # what each request's SCOPE input says (protocol_context.py)
         asked: Dict[str, Tuple[Any, str]] = {}            # agent -> (span ids, text) of the request it is answering
 
@@ -332,7 +334,8 @@ class AccordRunner:
             transcript.append(entry)
             scope_turn(entry if scope is None else scope)
 
-        def scope_turn(entry: Dict[str, Any], prior: Optional[str] = None, replies_to: Any = None) -> Any:
+        def scope_turn(entry: Dict[str, Any], prior: Optional[str] = None, replies_to: Any = None,
+                       chat: bool = False) -> Any:
             """Record `entry` in SCOPE with input `prior` (default: the context of a request in its phase) and reply
             link `replies_to`. Returns the new span's (span id, trace id), or None (not recorded, or deferred)."""
             if not entry:
@@ -340,10 +343,10 @@ class AccordRunner:
             if prior is None:
                 prior = log.context(entry.get("phase", ""), (entry.get("to") or "").split(","))
             if not trace["live"]:
-                deferred.append((entry, prior, replies_to))
+                deferred.append((entry, prior, replies_to, chat))
                 return None
             began = time.monotonic()
-            record_turn(entry, prior, trace["index"], replies_to=replies_to)
+            record_turn(entry, prior, trace["index"], replies_to=replies_to, chat=chat)
             trace["index"] += 1
             if time.monotonic() - began > LIVE_TURN_BUDGET:
                 trace["live"] = False
@@ -420,9 +423,10 @@ class AccordRunner:
                         continue                              # stale, duplicate or unexpected reply
                     reply = {"from": agent, "phase": phase, "reply": body}
                     transcript.append(reply)
-                    if BRIDGE_RECORDS_REPLIES:                # the agent's own span links to its request the same way
+                    if BRIDGE_RECORDS_REPLIES or agent_turns:  # the agent's own span links to its request the same way
                         ids, request = asked.get(agent, (None, ""))
-                        scope_turn({**reply, "display": turn_text.reply_text(body)}, prior=request, replies_to=ids)
+                        scope_turn({**reply, "display": turn_text.reply_text(body)}, prior=request, replies_to=ids,
+                                   chat=agent_turns)
                     log.add_reply(agent, phase, turn_text.reply_text(body))
                     try:
                         out = self._record_reply(agent, body, self._rk, self._oc)
@@ -459,6 +463,6 @@ class AccordRunner:
             return fail(f"ACCORD did not finish within {self.overall_timeout:.0f}s")
         finally:
             spans.close()                                 # the open phase span, however the run ends
-            for entry, prior, replies_to in deferred:     # under accord.task, after the run
-                record_turn(entry, prior, trace["index"], replies_to=replies_to)
+            for entry, prior, replies_to, chat in deferred:   # under accord.task, after the run
+                record_turn(entry, prior, trace["index"], replies_to=replies_to, chat=chat)
                 trace["index"] += 1

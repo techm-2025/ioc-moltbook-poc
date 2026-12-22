@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from accord_runner import LIVE_TURN_BUDGET
-from observability import INITIATOR, last_turn_ids, note_requests, record_turn, task_span, traced
+from observability import (INITIATOR, bridge_records_agent_turns, last_turn_ids, note_requests, record_turn,
+                           task_span, traced)
 from protocol_context import ProtocolLog, concord_reply_text
 from skill_calls import ScriptRun, concord02_path, run_skill_script
 import turn_text
@@ -225,6 +226,21 @@ _PHASE_TAGS = (
 )
 
 
+# The request kinds an agent's reply answers, newest first wins: a candidate reply answers a seed or a repair request.
+_REPLY_ANSWERS = {"concord-anchor-reply": ("anchor",), "concord-candidate-reply": ("repair", "seed"),
+                  "concord-score-reply": ("score", "repair")}
+
+
+_SHOWN_KIND_RE = re.compile(r"^CONCORD (anchor|seed|score|repair)\b", re.M)
+
+
+def _block_kind(shown: str) -> Optional[str]:
+    """The kind of request (anchor/seed/score/repair) in a block's SCOPE text (turn_text.concord_block_text), or
+    None: a relay of other agents' replies ("Forwarded: ...") asks nothing."""
+    m = _SHOWN_KIND_RE.search(shown or "")
+    return m.group(1) if m else None
+
+
 def _phase_from_blocks(blocks: Sequence[Tuple[List[str], str]]) -> Optional[str]:
     for _, text in blocks:
         if "<instructions>" not in text:
@@ -335,7 +351,9 @@ class ConcordScriptRunner:
         report: Optional[Dict[str, Any]] = None
         failure: Optional[str] = None
 
-        said: Dict[str, Any] = {"live": True, "later": [], "phase": None}   # the bridge's own SCOPE turns
+        said: Dict[str, Any] = {"live": True, "later": [], "phase": None, "order": 0}   # the bridge's SCOPE turns
+        agent_turns = bridge_records_agent_turns()        # each reply recorded here as the agent's turn, model call too
+        asked: Dict[Tuple[str, Optional[str]], Tuple[int, Any, str]] = {}   # (agent, kind) -> (order, span ids, text)
         log = ProtocolLog("CONCORD", topic or context, INITIATOR)   # each turn's SCOPE input (protocol_context.py)
 
         def say(display: str, recipients: Sequence[str] = ()) -> Optional[Tuple[str, str]]:
@@ -351,7 +369,7 @@ class ConcordScriptRunner:
             prior = log.context(phase, recipients)
             log.add_request(phase, display)
             if not said["live"]:
-                said["later"].append((display, prior))
+                said["later"].append(({"request": display, "display": display}, prior, None, False))
                 return None
             began = time.monotonic()
             record_turn({"request": display, "display": display}, prior)
@@ -359,10 +377,38 @@ class ConcordScriptRunner:
                 said["live"] = False
             return last_turn_ids()
 
+        def agent_said(agent: str, text: str) -> None:
+            """SCOPE_AGENT_TURNS=bridge: one turn for `agent`'s reply (input: the block it answers; output: its reply,
+            in plain text), linked to that block's turn, with a model-call span, so SCOPE reads its claims."""
+            doc = _REPLY_DOC_RE.search(text)
+            if not agent or not doc:                       # an ack or relay is plumbing, not something said
+                return
+            # The request it answers: the newest of its kinds sent to this agent (a later block to the same agent
+            # can go out before this reply is read), else the newest block of any kind.
+            kinds = _REPLY_ANSWERS.get(doc.group(1), ())
+            mine = [(v, k) for (a, k), v in asked.items() if a == agent]
+            pick = max((p for p in mine if p[1] in kinds), default=None, key=lambda p: p[0][0]) \
+                or max(mine, default=((0, None, ""), None), key=lambda p: p[0][0])
+            (_, ids, request), kind = pick
+            entry = {"from": agent, "phase": kind or (kinds[0] if kinds else phases.current or ""), "reply": text,
+                     "display": concord_reply_text(text)}
+            if not said["live"]:
+                said["later"].append((entry, request, ids, True))
+                return
+            began = time.monotonic()
+            record_turn(entry, request, replies_to=ids, chat=True)
+            if time.monotonic() - began > LIVE_TURN_BUDGET:
+                said["live"] = False
+
         def post_blocks(blocks: List[Tuple[List[str], str]]) -> None:
             for recipients, text in blocks:
                 shown = turn_text.concord_block_text(recipients, text)   # None: a relay of other agents' replies
                 ids = say(shown, recipients) if shown else None
+                if shown:
+                    kind = _block_kind(shown)
+                    for r in recipients:
+                        said["order"] += 1
+                        asked[(r, kind)] = (said["order"], ids, shown)
                 if ids:                                   # before the block, so its recipients link their answers
                     note_requests({r: ids for r in recipients})
                     if self.announce:
@@ -450,6 +496,8 @@ class ConcordScriptRunner:
                 else:
                     awaited.discard(m.get("from"))
                     log.add_reply(m.get("from") or "", phases.current or "", concord_reply_text(text))
+                    if agent_turns:
+                        agent_said(m.get("from") or "", text)
                     run, err = self._call(["handle", "--state", state_path], stdin=text)
                     if err is not None:
                         failure = f"handle failed: {err}"
@@ -468,8 +516,8 @@ class ConcordScriptRunner:
         if report is not None:
             say(turn_text.concord_result_text(report, tau))
         phases.close()
-        for display, prior in said["later"]:           # under concord.task, after the run
-            record_turn({"request": display, "display": display}, prior)
+        for entry, prior, replies_to, chat in said["later"]:   # under concord.task, after the run
+            record_turn(entry, prior, replies_to=replies_to, chat=chat)
 
         if failure is not None:
             return self._failed(topic, context, agents, state_id, failure)

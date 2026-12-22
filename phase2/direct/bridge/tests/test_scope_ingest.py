@@ -10,7 +10,10 @@ A post with three comments: c1 and c2 answer the post, c3 answers c1 (and is wri
 * there is no stand-in reader agent or fetch tool;
 * each span sits at the comment's real `created_at` moved by one delta so the post lands at ingest time (OTel start
   time and SCOPE's `ioa_start_time`), or at the real date with SCOPE_INGEST_ORIGINAL_TIMES=1;
-* every span carries the post id.
+* every span carries the post id;
+* each turn has one `moltbook-replay.chat` span (an LLM call to SCOPE, the only place its symbolic extractor reads
+  claims from): a child of the turn's agent span, linked by `ioa_observe.agent.span_id`, starting after it, with
+  the turn's input and text; none with SCOPE_INGEST_LLM_SPANS=0.
 
 Uses the real Observe SDK with an unreachable collector; spans are read from an in-memory exporter.
 
@@ -131,6 +134,54 @@ def main() -> int:
     checks.append(("session.end stays at ingest time (SCOPE's trigger only sees new ones)",
                    all(t0 <= s.start_time <= t1 for s in spans if s.name == "session.end")))
 
+    # One LLM call per turn, for SCOPE's claim extractor.
+    chats = [s for s in spans if s.name == f"{scope_ingest.REPLAY_MODEL}.chat"]
+    agent_of = {s.context.span_id: k for k, s in by_comment.items()}
+    chat_by = {agent_of.get(s.parent.span_id if s.parent else None): s for s in chats}
+    checks.append(("one chat span per turn", len(chats) == 4 and sorted(k for k in chat_by if k) == sorted(by_comment)))
+    if sorted(k for k in chat_by if k) == sorted(by_comment):
+        for key in ("post", "c3"):
+            c, a = chat_by[key], by_comment[key]
+            checks += [
+                (f"{key} chat links its agent span", c.attributes.get("ioa_observe.agent.span_id") == hx(a)),
+                (f"{key} chat starts after its agent span", a.start_time < c.start_time),
+                (f"{key} chat ends within its agent span", c.end_time <= a.end_time),
+                (f"{key} chat output is the turn's text",
+                 c.attributes.get("gen_ai.output.messages") == a.attributes.get("ioa_observe.entity.output")),
+                (f"{key} chat input is the turn's input",
+                 c.attributes.get("gen_ai.input.messages") == a.attributes.get("ioa_observe.entity.input")),
+                (f"{key} chat is in the agent's session",
+                 c.attributes.get("session.id") and c.attributes.get("session.id") == a.attributes.get("session.id")),
+                (f"{key} chat carries the agent id", c.attributes.get("agent_id") == a.attributes.get("agent_id")),
+                (f"{key} chat is marked replayed", c.attributes.get("moltbook.replayed") is True),
+                (f"{key} chat names its model", c.attributes.get("gen_ai.request.model") == scope_ingest.REPLAY_MODEL),
+            ]
+
+    # A live protocol turn (accord_runner / concord_script_runner with SCOPE_AGENT_TURNS=bridge): record_turn(chat=True).
+    exporter.clear()
+    obs.record_turn({"from": "alice", "phase": "frame", "reply": "x", "display": "FRAME: we must cut cost."},
+                    prior="Request to alice: frame the problem.", chat=True)
+    obs.record_turn({"to": "alice", "phase": "frame", "request": "y", "display": "Bridge asks."}, prior="ctx")
+    live = exporter.get_finished_spans()
+    l_agent = next((s for s in live if s.name == "alice.agent"), None)
+    l_chats = [s for s in live if s.name.endswith(".chat")]
+    checks.append(("record_turn(chat=True): one chat span, under the agent's turn",
+                   l_agent is not None and len(l_chats) == 1 and l_chats[0].parent.span_id == l_agent.context.span_id))
+    if l_agent is not None and l_chats:
+        checks.append(("record_turn(chat=True): chat input is the request, output the reply",
+                       l_chats[0].attributes.get("gen_ai.input.messages") == "Request to alice: frame the problem."
+                       and l_chats[0].attributes.get("gen_ai.output.messages") == "FRAME: we must cut cost."))
+        checks.append(("record_turn(chat=True): chat starts after its agent span", l_agent.start_time < l_chats[0].start_time))
+
+    exporter.clear()
+    os.environ["SCOPE_INGEST_LLM_SPANS"] = "0"
+    try:
+        ingest(json.loads(json.dumps(POST)))
+    finally:
+        os.environ.pop("SCOPE_INGEST_LLM_SPANS", None)
+    checks.append(("SCOPE_INGEST_LLM_SPANS=0: no chat spans",
+                   not any(s.name.endswith(".chat") for s in exporter.get_finished_spans())))
+
     # SCOPE_INGEST_ORIGINAL_TIMES=1 keeps the real dates.
     exporter.clear()
     os.environ["SCOPE_INGEST_ORIGINAL_TIMES"] = "1"
@@ -164,6 +215,11 @@ def main() -> int:
     ingest(untimed)
     u_agents = [s for s in exporter.get_finished_spans() if s.name.endswith(".agent")]
     checks.append(("missing created_at: spans keep ingest time", all(s.start_time > ns(times["c3"]) for s in u_agents)))
+    u_chats = {s.parent.span_id: s for s in exporter.get_finished_spans() if s.name.endswith(".chat") and s.parent}
+    checks.append(("missing created_at: each chat still starts after its agent span",
+                   len(u_chats) == len(u_agents)
+                   and all(a.context.span_id in u_chats and a.start_time < u_chats[a.context.span_id].start_time
+                           for a in u_agents)))
     return report(checks)
 
 

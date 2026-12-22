@@ -181,7 +181,63 @@ def _record_calls(test_case):
     return calls
 
 
+def _capture_turns(test_case, module, agent_turns):
+    """Replaces `module.record_turn` with a recorder for the run, SCOPE_AGENT_TURNS set to `agent_turns`."""
+    calls = []
+    real, old = module.record_turn, os.environ.get("SCOPE_AGENT_TURNS")
+
+    def recording(entry, prior="", index=0, replies_to=None, chat=False):
+        calls.append({"entry": dict(entry), "prior": prior, "chat": chat})
+        return prior
+
+    module.record_turn = recording
+    os.environ["SCOPE_AGENT_TURNS"] = agent_turns
+
+    def restore():
+        module.record_turn = real
+        if old is None:
+            os.environ.pop("SCOPE_AGENT_TURNS", None)
+        else:
+            os.environ["SCOPE_AGENT_TURNS"] = old
+
+    test_case.addCleanup(restore)
+    return calls
+
+
 class RunnerIntegrationTests(unittest.TestCase):
+    def _run_scored(self, mode):
+        agents = ["a", "b", "c", "d"]
+        bus = MemBus()
+        state_path, state_dir = self._state_path()
+        for agent in agents:
+            ScriptedParticipant(agent, bus, state_dir, score_for={"seed-a": 80, "seed-b": 40, "seed-c": 40, "seed-d": 40})
+        calls = _capture_turns(self, concord_script_runner, mode)
+        runner = ConcordScriptRunner(bus, agents, me="bridge", state_path=state_path, poll_seconds=0.01,
+                                     overall_timeout=30.0)
+        payload = runner.run({"topic": "t"}, "pick a plan", "worst plan", "best plan")
+        self.assertEqual(payload["status"], "session_complete")
+        return agents, calls
+
+    def test_bridge_records_each_agent_reply_as_that_agents_turn(self):
+        agents, calls = self._run_scored("bridge")
+        replies = [c for c in calls if c["entry"].get("from") in agents]
+        self.assertEqual({c["entry"]["from"] for c in replies}, set(agents))
+        for c in replies:
+            self.assertTrue(c["chat"], "an agent turn carries its model-call span")
+            self.assertTrue(c["prior"], "an agent turn's input is the block it answers")
+            self.assertTrue(c["entry"]["display"])
+            self.assertNotIn("<concord-", c["entry"]["display"])          # plain text, not the wire XML
+        phases = [(c["entry"]["from"], c["entry"]["phase"], c["prior"][:40]) for c in replies]
+        self.assertTrue({"anchor", "seed", "score"} <= {p for _, p, _ in phases}, phases)
+        for c in replies:                                 # each reply's input is the request of its own kind
+            if c["entry"]["phase"] in ("seed", "score"):
+                self.assertIn(f"CONCORD {c['entry']['phase']}", c["prior"], c["prior"][:80])
+        self.assertFalse(any(c["chat"] for c in calls if "from" not in c["entry"]))
+
+    def test_agents_mode_leaves_the_replies_to_the_agents(self):
+        agents, calls = self._run_scored("agents")
+        self.assertFalse([c for c in calls if c["entry"].get("from") in agents])
+
     def _state_path(self):
         tmp = tempfile.mkdtemp(prefix="concord-script-runner-test-")
         self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))

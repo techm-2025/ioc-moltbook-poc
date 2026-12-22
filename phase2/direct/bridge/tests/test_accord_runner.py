@@ -146,7 +146,53 @@ def run_accord(models, **kw):
     return result, bus
 
 
+def _capture_turns(test_case, module, agent_turns):
+    """Replaces `module.record_turn` with a recorder for the run, SCOPE_AGENT_TURNS set to `agent_turns`."""
+    calls = []
+    real, old = module.record_turn, os.environ.get("SCOPE_AGENT_TURNS")
+
+    def recording(entry, prior="", index=0, replies_to=None, chat=False):
+        calls.append({"entry": dict(entry), "prior": prior, "chat": chat})
+        return prior
+
+    module.record_turn = recording
+    os.environ["SCOPE_AGENT_TURNS"] = agent_turns
+
+    def restore():
+        module.record_turn = real
+        if old is None:
+            os.environ.pop("SCOPE_AGENT_TURNS", None)
+        else:
+            os.environ["SCOPE_AGENT_TURNS"] = old
+
+    test_case.addCleanup(restore)
+    return calls
+
+
 class AccordTests(unittest.TestCase):
+    def test_bridge_records_each_agent_reply_as_that_agents_turn(self):
+        calls = _capture_turns(self, accord_runner, "bridge")
+        result, _ = run_accord(accord_models())
+        self.assertEqual(result["status"], "locked", result.get("error"))
+        replies = [c for c in calls if c["entry"].get("from") in NAMES]
+        self.assertEqual({c["entry"]["from"] for c in replies}, set(NAMES))
+        for c in replies:
+            self.assertTrue(c["chat"], "an agent turn carries its model-call span")
+            self.assertTrue(c["prior"], "an agent turn's input is the request it answers")
+            self.assertIn(c["entry"]["from"], c["prior"].splitlines()[0])   # the request named that agent
+            self.assertTrue(c["entry"]["display"])
+        phases = {c["entry"]["phase"] for c in replies}
+        self.assertTrue({"convene", "ground", "verify"} <= phases and any(p.startswith("frame") for p in phases), phases)
+        self.assertFalse(any(c["chat"] for c in calls if "from" not in c["entry"]), "bridge turns have no model call")
+
+    def test_agents_mode_leaves_the_replies_to_the_agents(self):
+        calls = _capture_turns(self, accord_runner, "agents")
+        result, _ = run_accord(accord_models())
+        self.assertEqual(result["status"], "locked", result.get("error"))
+        if not accord_runner.BRIDGE_RECORDS_REPLIES:
+            self.assertFalse([c for c in calls if c["entry"].get("from") in NAMES])
+        self.assertFalse(any(c["chat"] for c in calls))
+
     def test_envelope_helpers(self):
         text = wrap_request("careermax", "convene:careermax:0", "<accord-delivery state=\"s\" check=\"c\"></accord-delivery>\n\nCONVENE_REQUEST")
         self.assertIn('to="careermax"', text)

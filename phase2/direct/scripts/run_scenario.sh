@@ -18,6 +18,8 @@ DIR="scenarios/$NAME"
 [ -f "$DIR/scenario.env" ] && [ -f "$DIR/compose.yml" ] || { echo "missing $DIR/scenario.env or $DIR/compose.yml" >&2; exit 1; }
 [ -f .env ] || { echo "no .env in $(pwd)" >&2; exit 1; }
 
+. scripts/use_dotenv.sh   # .env wins over variables exported in your shell (scenario.env, below, wins over both)
+
 # scenario.env values contain spaces and '|', so read it line by line rather than sourcing it.
 while IFS= read -r line || [ -n "$line" ]; do
   line="${line%$'\r'}"
@@ -25,6 +27,16 @@ while IFS= read -r line || [ -n "$line" ]; do
   export "${line%%=*}=${line#*=}"
 done < "$DIR/scenario.env"
 : "${AGENT_HANDLES:?$DIR/scenario.env must set AGENT_HANDLES}" "${POST_ID:?$DIR/scenario.env must set POST_ID}"
+# SCOPE sees each persona agent as a black box: the bridge records every ACCORD/CONCORD reply as that agent's turn
+# (input: the request it answers, output: the reply), as scope_ingest.py records a Moltbook comment, so the before
+# and after sessions have the same shape. The agents' own tracing is off. SCOPE_AGENT_TURNS=agents brings back
+# their own model-call and tool spans (from the shell, scenario.env or .env).
+if [ -z "${SCOPE_AGENT_TURNS:-}" ]; then
+  SCOPE_AGENT_TURNS=$(sed -n 's/^SCOPE_AGENT_TURNS=//p' .env | tail -1 | tr -d '"'"'"'\r')
+fi
+export SCOPE_AGENT_TURNS="${SCOPE_AGENT_TURNS:-bridge}"
+if [ "$SCOPE_AGENT_TURNS" = "bridge" ]; then export AGENT_OBSERVE_ENABLED=false; fi
+echo "SCOPE agent turns: recorded by the ${SCOPE_AGENT_TURNS}"
 IFS=, read -r -a AGENTS <<< "$AGENT_HANDLES"
 for a in "${AGENTS[@]}"; do
   [ -f "hermes/agents/$a/SOUL.md" ] || { echo "missing persona hermes/agents/$a/SOUL.md" >&2; exit 1; }

@@ -45,7 +45,8 @@ x-spoke-env: &spoke-env
   # SCOPE tracing of the agent's own LLM calls and tool use (scope_observe plugin; off unless OTLP_HTTP_ENDPOINT
   # is set). The app name must match the bridge's: SCOPE files the agents' spans under the bridge's session.
   OTLP_HTTP_ENDPOINT: "${OTLP_HTTP_ENDPOINT:-}"
-  OBSERVE_ENABLED: "${OBSERVE_ENABLED:-}"
+  # AGENT_OBSERVE_ENABLED=false keeps the agents out of SCOPE while the bridge still sends (SCOPE_AGENT_TURNS=bridge).
+  OBSERVE_ENABLED: "${AGENT_OBSERVE_ENABLED:-${OBSERVE_ENABLED:-}}"
   OBSERVE_APP_NAME: "${OBSERVE_APP_NAME:-moltbook-direct-poc}"
   OBSERVE_TRACE_CONTENT: "${OBSERVE_TRACE_CONTENT:-true}"
   OBSERVE_REALTIME_OBSERVABILITY_ENABLED: "false"
@@ -217,6 +218,9 @@ services:
       # SCOPE tracing (off unless OTLP_HTTP_ENDPOINT is set): an OTLP/HTTP collector, e.g. http://host.docker.internal:4318
       - OTLP_HTTP_ENDPOINT=${OTLP_HTTP_ENDPOINT:-}
       - OBSERVE_ENABLED=${OBSERVE_ENABLED:-}
+      # "bridge": the bridge records each agent reply as that agent's turn (input: the request it answers, output:
+      # the reply, one model-call span), each agent a black box; "agents": the agents trace their own model calls.
+      - SCOPE_AGENT_TURNS=${SCOPE_AGENT_TURNS:-agents}
       - OBSERVE_APP_NAME=${OBSERVE_APP_NAME:-moltbook-direct-poc}
       - OBSERVE_TRACE_CONTENT=${OBSERVE_TRACE_CONTENT:-true}
       # replayable copy of every span sent to SCOPE: ./traces/<session>/bridge.jsonl (span_recorder.py, scripts/replay_to_scope.py)

@@ -355,10 +355,64 @@ def annotate(**attributes: Any) -> None:
         pass
 
 
-def _replay_turn(content: str, replies_to: Optional[Tuple[str, str]] = None) -> Callable[..., str]:
+def bridge_records_agent_turns() -> bool:
+    """SCOPE_AGENT_TURNS=bridge: the bridge records every agent reply of ACCORD and CONCORD as one turn (input: the
+    request it answers; output: the reply; one model-call span with both), and the agents send SCOPE nothing of
+    their own (scripts/run_scenario.sh turns their tracing off). Each agent is then a black box, in the same shape
+    as a replayed Moltbook comment (scope_ingest.py). Default `agents`: the agents trace their own model calls and
+    tool use. SCOPE_BRIDGE_RECORDS_REPLIES (older switch) still records ACCORD's replies, without the model call."""
+    return (os.getenv("SCOPE_AGENT_TURNS") or "agents").strip().lower() == "bridge"
+
+
+REPLAY_MODEL = "moltbook-replay"   # the LLM SCOPE shows for a replayed turn's model call; no model is called
+_CHAT_OFFSET_NS = 100_000          # 0.1 ms: SCOPE links a *.chat span to its agent only if the agent span started first
+_CHAT_COPIED_KEYS = ("session.id", "application.id", "agent_id", "moltbook.post.id", "gen_ai.conversation.id",
+                     "moltbook.kind", "moltbook.comment.id", "moltbook.message.phase")
+
+
+def emit_chat(agent_span: Any, prior: str, text: str, start_ns: int = 0, length_ns: int = 1_000_000) -> None:
+    """One `moltbook-replay.chat` span under `agent_span`, shaped like the live Hermes agents' model calls
+    (hermes/agents/common/plugins/scope_observe): input `prior`, output `text`. SCOPE turns it into an LLMCall of the
+    agent call, and its symbolic extractor reads claims only from LLM calls: without it a replayed turn yields tasks
+    but no claims. Nothing is sent to a model (`moltbook.replayed`). `start_ns` is the agent span's start (0: now);
+    the span fits inside [start_ns, start_ns + length_ns]. Skipped with content tracing off, or with
+    SCOPE_INGEST_LLM_SPANS=0. Best effort: a failure here leaves the agent span as it was."""
+    if agent_span is None or not text or not _content_on():
+        return
+    if (os.getenv("SCOPE_INGEST_LLM_SPANS") or "1").strip().lower() in ("0", "false", "no"):
+        return
+    try:
+        from opentelemetry import trace
+
+        attrs = dict(getattr(agent_span, "attributes", None) or {})
+        start = (start_ns or time.time_ns()) + _CHAT_OFFSET_NS
+        ctx = trace.set_span_in_context(agent_span)
+        chat = trace.get_tracer("ioa.observe.tracer").start_span(f"{REPLAY_MODEL}.chat", context=ctx, start_time=start)
+        for key in _CHAT_COPIED_KEYS:
+            if attrs.get(key) not in (None, ""):
+                chat.set_attribute(key, attrs[key])
+        span_id = format(agent_span.get_span_context().span_id, "016x")
+        for key, value in {
+            "gen_ai.provider.name": "moltbook",
+            "gen_ai.request.model": REPLAY_MODEL,
+            "gen_ai.input.messages": prior or "",
+            "gen_ai.output.messages": text,
+            "ioa_observe.agent.span_id": span_id,
+            "moltbook.replayed": True,   # the text is real, the model call is not
+        }.items():
+            if value not in (None, ""):
+                chat.set_attribute(key, value)
+        chat.end(end_time=start + max(length_ns - 2 * _CHAT_OFFSET_NS, 1))
+    except Exception:  # telemetry only
+        pass
+
+
+def _replay_turn(content: str, replies_to: Optional[Tuple[str, str]] = None,
+                 chat: bool = False) -> Callable[..., str]:
     """Build the replay callable for one message: input = `prior` (the previous message, or the turn's context),
     output = `content`. `replies_to` ((span id, trace id)) is the turn it answers: SCOPE's reply link, in place of
-    the SDK's default (the agent span that ran just before)."""
+    the SDK's default (the agent span that ran just before). `chat` adds one model-call span with the same input
+    and output (`emit_chat`), so SCOPE reads the turn's claims."""
 
     def turn(prior: str, created_at: str = "", index: int = 0, phase: str = "") -> str:
         annotate(
@@ -372,6 +426,15 @@ def _replay_turn(content: str, replies_to: Optional[Tuple[str, str]] = None) -> 
             }
         )
         _link_and_remember(replies_to)
+        if chat:
+            try:
+                from opentelemetry import trace
+
+                span = trace.get_current_span()
+                if span.is_recording():
+                    emit_chat(span, prior, content)
+            except Exception:
+                pass
         _plain_output(content)
         return content
 
@@ -514,17 +577,18 @@ def task_span(name: str, **inputs: Any) -> Iterator[None]:
 
 
 def record_turn(msg: Dict[str, Any], prior: str = "", index: int = 0,
-                replies_to: Optional[Tuple[str, str]] = None) -> str:
+                replies_to: Optional[Tuple[str, str]] = None, chat: bool = False) -> str:
     """Record one message (any shape `_turn_fields` reads) as a `*.agent` span under the active span, as it happens,
     so its time is the real one. `prior` is its input (the previous message, or a context: protocol_context.py);
-    `replies_to` the (span id, trace id) of the turn it answers. Returns its text, the next turn's `prior` (or
+    `replies_to` the (span id, trace id) of the turn it answers; `chat` adds its model-call span (`emit_chat`).
+    Returns its text, the next turn's `prior` (or
     `prior` when nothing was recorded); `last_turn_ids()` then gives the new span's ids."""
     _last_turn["ids"] = None
     turn = _turn_fields(msg) if _ensure() else None
     if not turn:
         return prior
     try:
-        call_agent(turn["agent"], _replay_turn(turn["content"], replies_to), prior=prior,
+        call_agent(turn["agent"], _replay_turn(turn["content"], replies_to, chat), prior=prior,
                    created_at=turn["created_at"], index=index, phase=turn["phase"])
     except Exception as exc:  # telemetry must never break the pipeline
         print(f"WARN: SCOPE turn not recorded: {exc}")

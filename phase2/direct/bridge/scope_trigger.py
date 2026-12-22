@@ -3,9 +3,16 @@
 Wait for SCOPE's cognitive-failure analysis of one session, then decide whether the persona step should run.
 
 SCOPE sends no signal when its analysis is done, and when it finds nothing it writes nothing, so "still working"
-and "found nothing" look the same through its API. Its cognitive-failure worker does log one line per session
-when it has finished ("Session <id>: N failure(s) detected, ..."), so this waits for that line in the worker's
-container log, then reads the failures from SCOPE's API (whose cache can lag the worker by up to a minute).
+and "found nothing" look the same through its API. Its failure worker does log one line per session when it has
+finished, so this waits for that line in the worker's container log, then reads the failures from SCOPE's API
+(whose cache can lag the worker by a few minutes). Two SCOPE versions are understood:
+
+* the pinned one (SCOPE_REF): the symbolic extractor (in the `ingestion` service) turns the session into goals,
+  tasks, claims and facts, then the rule-based `failure-detection` worker logs
+  "Session <id>: N finding(s), M report(s) written";
+* older ones: the LLM-judge `cognitive-failure` worker logs "Session <id>: N failure(s) detected, ...".
+
+A session the extractor failed on, or got nothing out of, is an error, not "no failure": SCOPE never judged it.
 
 The trigger fires when SCOPE found at least one multi-agent failure (a dyadic D* or collective C* code): those
 are in scope for the test plan; individual failures (I*) are recorded but never trigger. The verdict is written
@@ -83,20 +90,30 @@ def bare_session_id(session_id: str, app: Optional[str] = None) -> str:
 
 
 def worker_verdict(log_text: str, session_id: str) -> Optional[Tuple[str, Any]]:
-    """What the cognitive-failure worker's log says about a session: ("done", n_failures), ("error", reason),
-    or None while it has not finished it."""
+    """What SCOPE's worker logs say about a session: ("done", n_failures written), ("error", reason),
+    or None while it has not finished it. Reads the lines of both SCOPE versions (see the module docstring)."""
     sid = re.escape(session_id)
     text = _ANSI.sub("", log_text or "")
     found = None
     for line in text.splitlines():
-        m = re.search(rf"Session {sid}: (\d+) failure\(s\) detected", line)
+        m = (re.search(rf"Session {sid}: \d+ finding\(s\), (\d+) report\(s\) written", line)   # failure-detection
+             or re.search(rf"Session {sid}: (\d+) failure\(s\) detected", line))               # cognitive-failure
         if m:
             found = ("done", int(m.group(1)))
         elif re.search(rf"Session {sid} has no trajectory steps", line):
             found = ("error", "SCOPE has no trajectory for this session: nothing to analyse")
-        elif re.search(rf"detection failed for session {sid}: (.*)", line):
-            found = ("error", "SCOPE's failure detection failed: "
-                     + re.search(rf"detection failed for session {sid}: (.*)", line).group(1).strip())
+        elif re.search(rf"Session {sid} has no symbolic state in the KG", line):
+            found = ("error", "SCOPE's symbolic extractor wrote nothing for this session: nothing to analyse")
+        elif re.search(rf"Session {sid} has no claim, fact, goal or task", line):
+            found = ("error", "SCOPE extracted no claim, fact, goal or task from this session: nothing to analyse")
+        elif re.search(rf"Extraction failed for session_id={sid}", line):
+            found = ("error", "SCOPE's symbolic extraction failed (see the ingestion container's log)")
+        elif re.search(rf"Failure detection failed for session_id={sid}", line):
+            found = ("error", "SCOPE's failure detection failed (see the failure-detection container's log)")
+        else:
+            m = re.search(rf"detection failed for session {sid}: (.*)", line)
+            if m:
+                found = ("error", "SCOPE's failure detection failed: " + m.group(1).strip())
     return found   # the last line wins: a re-run of the session overwrites its detections
 
 
@@ -136,7 +153,9 @@ def await_verdict(session_id: str, read_log: Callable[[], str], fetch: Callable[
             return "error", verdict[1]
         if verdict:
             session = fetch()
-            if session is not None and len(session.get("cognitiveFailures") or []) >= verdict[1]:
+            # SCOPE's API lists one failure per code (several reports of one code are merged), so it can show
+            # fewer failures than the worker wrote: wait only until it shows some when the worker wrote some.
+            if session is not None and len(session.get("cognitiveFailures") or []) >= min(verdict[1], 1):
                 return "done", session
         if now() >= deadline:
             return "timeout", session
@@ -145,20 +164,38 @@ def await_verdict(session_id: str, read_log: Callable[[], str], fetch: Callable[
 
 # --- talking to docker and SCOPE ---
 
-def find_worker_container() -> str:
-    """The running container of SCOPE's cognitive-failure worker (compose service `cognitive-failure`)."""
-    out = subprocess.run(["docker", "ps", "--filter", "label=com.docker.compose.service=cognitive-failure",
-                          "--format", "{{.Names}}"], capture_output=True, text=True, check=True).stdout.split()
-    if not out:
-        raise RuntimeError("SCOPE's cognitive-failure worker is not running (docker ps shows no such container)")
-    return out[0]
+# The compose services whose logs say when a session is done: the failure worker of either SCOPE version, and
+# `ingestion`, where the pinned SCOPE's symbolic extractor logs a failed extraction.
+FAILURE_SERVICES = ("failure-detection", "cognitive-failure")
+EXTRACTOR_SERVICE = "ingestion"
 
 
-def docker_log_reader(container: str, since: Optional[str] = None) -> Callable[[], str]:
+def _containers(service: str) -> list:
+    return subprocess.run(["docker", "ps", "--filter", f"label=com.docker.compose.service={service}",
+                           "--format", "{{.Names}}"], capture_output=True, text=True, check=True).stdout.split()
+
+
+def find_worker_containers() -> list:
+    """The running containers whose logs the trigger reads: SCOPE's failure worker (`failure-detection` in the
+    pinned SCOPE, `cognitive-failure` in older ones) and, when there is one, the `ingestion` service."""
+    workers = [c for svc in FAILURE_SERVICES for c in _containers(svc)[:1]]
+    if not workers:
+        raise RuntimeError("SCOPE's failure worker is not running: docker ps shows no "
+                           + " or ".join(FAILURE_SERVICES) + " container")
+    return workers + _containers(EXTRACTOR_SERVICE)[:1]
+
+
+def docker_log_reader(containers, since: Optional[str] = None) -> Callable[[], str]:
+    if isinstance(containers, str):
+        containers = [containers]
+
     def read() -> str:
-        cmd = ["docker", "logs", container] + (["--since", since] if since else [])
-        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        return (res.stdout or "") + (res.stderr or "")   # the worker logs to stderr
+        out = []
+        for container in containers:
+            cmd = ["docker", "logs", container] + (["--since", since] if since else [])
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            out.append((res.stdout or "") + (res.stderr or ""))   # the workers log to stderr
+        return "\n".join(out)
     return read
 
 
@@ -194,10 +231,10 @@ def _main(argv) -> int:
     args = ap.parse_args(argv)
 
     args.session = bare_session_id(args.session, args.app)
-    container = find_worker_container()
-    print(f"Waiting for SCOPE's failure analysis of session {args.session} (worker {container}, "
+    containers = find_worker_containers()
+    print(f"Waiting for SCOPE's failure analysis of session {args.session} (logs of {', '.join(containers)}, "
           f"up to {int(args.timeout)} s)...")
-    status, result = await_verdict(args.session, docker_log_reader(container),
+    status, result = await_verdict(args.session, docker_log_reader(containers),
                                    api_fetcher(args.api, args.app, args.session),
                                    timeout=args.timeout, interval=args.interval)
     if status == "error":

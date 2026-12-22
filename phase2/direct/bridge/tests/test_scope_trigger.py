@@ -51,6 +51,83 @@ check("no trajectory is final", st.worker_verdict(EMPTY, SID)[0] == "error", st.
 BROKEN = f"ERROR - Cognitive failure detection failed for session {SID}: timeout\n"
 check("detection error is final", st.worker_verdict(BROKEN, SID)[0] == "error", st.worker_verdict(BROKEN, SID))
 
+# --- the pinned SCOPE: symbolic extractor (ingestion) then the rule-based failure-detection worker ---
+# Lines as SCOPE a116325 logs them (session ad88b0d2 of the ta_fail_012 run, ids swapped).
+PINNED = (
+    f"\x1b[90m2026-12-21 17:16:14,833 - symbolic_extractor_worker.worker - INFO - SymbolicExtractorWorker: "
+    f"extracting session {SID}\n"
+    f"2026-12-21 17:17:13,791 - symbolic_extractor_worker.worker - INFO - Session {SID}: 21 nodes (Goal 1, Task 20); "
+    "159 edges; 21 links outside the ontology left out\n"
+    f"2026-12-21 17:17:13,802 - failure_detection_worker.worker - INFO - FailureDetectionWorker: checking session {SID}\n"
+)
+check("pinned: extracting and checking is not done", st.worker_verdict(PINNED, SID) is None, st.worker_verdict(PINNED, SID))
+DONE7 = PINNED + (f"2026-12-21 17:17:16,802 - failure_detection_worker.worker - INFO - Session {SID}: "
+                  "7 finding(s), 7 report(s) written\n")
+check("pinned: done counts the reports written", st.worker_verdict(DONE7, SID) == ("done", 7), st.worker_verdict(DONE7, SID))
+FILTERED = f"INFO - Session {SID}: 5 finding(s), 2 report(s) written\n"
+check("pinned: reports, not findings", st.worker_verdict(FILTERED, SID) == ("done", 2), st.worker_verdict(FILTERED, SID))
+for name, line in [
+    ("no symbolic state", f"WARNING - Session {SID} has no symbolic state in the KG\n"),
+    ("nothing extracted", f"WARNING - Session {SID} has no claim, fact, goal or task\n"),
+    ("extraction failed", f"ERROR - Extraction failed for session_id={SID}\n"),
+    ("detection crashed", f"ERROR - Failure detection failed for session_id={SID}\n"),
+]:
+    v = st.worker_verdict(PINNED + line, SID)
+    check(f"pinned: {name} is an error, not 'no failure'", v is not None and v[0] == "error", v)
+check("pinned: another session's error is not ours",
+      st.worker_verdict(f"ERROR - Extraction failed for session_id={OTHER}\n", SID) is None)
+
+# --- the API merges the reports of one code: 7 reports written, 2 failures listed ---
+_api = {"sessionId": SID, "agents": ["gohort", "dynamo"],
+        "cognitiveFailures": [{"name": "DC-4", "confidence": "low"}, {"name": "CC-1", "confidence": "low"}]}
+status, got = st.await_verdict(SID, lambda: DONE7, lambda: _api, timeout=0, interval=0, sleep=lambda _: None)
+check("7 reports, 2 codes in the API: done", status == "done" and got is _api, status)
+status, _ = st.await_verdict(SID, lambda: DONE7, lambda: dict(_api, cognitiveFailures=[]),
+                             timeout=0, interval=0, sleep=lambda _: None)
+check("reports written but the API cache still empty: keep waiting", status == "timeout", status)
+
+# --- reading the logs of several containers ---
+_real_run = st.subprocess.run
+
+
+class _Res:
+    def __init__(self, out="", err=""):
+        self.stdout, self.stderr = out, err
+
+
+def _fake_run(names_by_service, logs):
+    def run(cmd, **kw):
+        if cmd[:2] == ["docker", "ps"]:
+            svc = cmd[cmd.index("--filter") + 1].split("=")[-1]
+            return _Res("\n".join(names_by_service.get(svc, [])))
+        if cmd[:2] == ["docker", "logs"]:
+            return _Res("", logs.get(cmd[2], ""))
+        raise AssertionError(cmd)
+    return run
+
+
+try:
+    st.subprocess.run = _fake_run({"failure-detection": ["scope-compose-failure-detection-1"],
+                                   "ingestion": ["scope-compose-ingestion-1"]}, {})
+    got = st.find_worker_containers()
+    check("pinned SCOPE: failure-detection, then ingestion",
+          got == ["scope-compose-failure-detection-1", "scope-compose-ingestion-1"], got)
+    st.subprocess.run = _fake_run({"cognitive-failure": ["scope-compose-cognitive-failure-1"]}, {})
+    got = st.find_worker_containers()
+    check("older SCOPE: cognitive-failure alone", got == ["scope-compose-cognitive-failure-1"], got)
+    st.subprocess.run = _fake_run({"ingestion": ["scope-compose-ingestion-1"]}, {})
+    try:
+        st.find_worker_containers()
+        check("no failure worker is an error", False, "no exception")
+    except RuntimeError as exc:
+        check("no failure worker is an error", "failure-detection" in str(exc), exc)
+    st.subprocess.run = _fake_run({}, {"ing": f"ERROR - Extraction failed for session_id={SID}\n", "fd": ""})
+    text = st.docker_log_reader(["fd", "ing"])()
+    check("an extraction error in the ingestion log is seen",
+          (st.worker_verdict(text, SID) or ("",))[0] == "error", text)
+finally:
+    st.subprocess.run = _real_run
+
 # --- the decision ---
 SESSION = {
     "sessionId": OTHER,

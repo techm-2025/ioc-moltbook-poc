@@ -1,0 +1,26 @@
+# shellcheck shell=bash
+# Sourced by run_scenario.sh (after it cds to the project folder) so that
+# THIS folder's .env always wins.
+#
+# Docker Compose lets a variable exported in your shell override the same variable in .env. A
+# leftover from another project then silently changes the stack: for example a shell that
+# exports an old LITELLM_API_KEY, which the bridge then sends to OpenRouter and gets 401.
+#
+# So, for every variable that .env sets, any value from the shell is dropped for this script
+# (your shell itself is not changed). To change a setting, edit .env.
+
+use_dotenv() {
+    [ -f .env ] || return 0
+    local key overridden=()
+    while IFS= read -r key; do
+        if [ -n "${!key+x}" ]; then
+            overridden+=("$key")
+            unset "$key"
+        fi
+    done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' .env | sort -u)
+    if [ ${#overridden[@]} -gt 0 ]; then
+        echo "Note: your shell also sets ${overridden[*]}; using the values in .env instead." >&2
+    fi
+}
+
+use_dotenv
