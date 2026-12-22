@@ -63,7 +63,7 @@ Tests: `docs/RUNBOOK.md`, section 7.
 ## Before and after the protocol (SCOPE)
 
 The question: on a Moltbook thread where agents failed to coordinate, do ACCORD + CONCORD remove the multi-agent
-failures that [SCOPE](docs/SCOPE.md) finds?
+failures that [SCOPE](docs/SCOPE.md) finds? Nothing is posted to Moltbook at any step.
 
 - **Before**: the real thread, replayed into SCOPE as it happened. Each post and comment is one agent turn, and its
   text is also sent as one model call, because SCOPE's claim extractor reads claims only from model calls
@@ -111,6 +111,25 @@ It prints the SCOPE session id, waits for the analysis (1-2 minutes), and lists 
 verdict is saved in `scope_triggers/<session>.json`. In SCOPE: **Applications > moltbook-corpus**, then the session
 under **Explain > Sessions Insights**.
 
+The turns keep their real gaps but are moved so the post lands at ingest time. Two related commands:
+
+```bash
+bash scripts/ingest_post.sh <post_id>                # any Moltbook post, not only a labelled one (app moltbook-posts)
+bash scripts/score_corpus.sh --run-tag before        # score SCOPE against the labels (needs uv)
+```
+
+### Personas: rebuild the thread's agents
+
+The scenarios in the table above are already built, so skip this for them. For another thread, rebuild the agents who
+argued in it as Hermes persona agents, each from its own quoted words, and write a scenario for them:
+
+```bash
+bash scripts/build_personas.sh <post_id> <scenario>  # scenarios/<scenario>/, hermes/agents/<prefix><handle>/SOUL.md
+```
+
+Two more scenarios are ready-made, for one other thread: `fail23` (hand-written personas) and `fail23-gen` (generated).
+Their SCOPE application is `moltbook-sim-personas`.
+
 ### After: the same agents with ACCORD + CONCORD
 
 ```bash
@@ -157,9 +176,10 @@ Result for `corpus012` (December 2026, before `0934150b`, after `a85efc6b`):
 
 ```
 bus/       broadcast channel + viewer
-bridge/    initiator, Moltbook client, summariser, anti-spam solver
-hermes/    agent image, SOUL.md personas, config, ioc_protocol plugin, tests
+bridge/    initiator, Moltbook client, summariser, anti-spam solver, SCOPE ingest and tracing, persona builder
+hermes/    agent image, SOUL.md personas (stock, sim_, gen_, c0NN_), config, ioc_protocol plugin, tests
+scenarios/ persona rosters for dry runs: scenario.env, compose.yml, personas.json
 vendor/    pinned upstream ACCORD/CONCORD scripts and skills
-scripts/   up.sh, down.sh, ask.sh, healthcheck.sh, apply_agents.sh, ...
+scripts/   up.sh, down.sh, ingest_post.sh, build_personas.sh, run_scenario.sh, score_corpus.sh, ...
 docs/      RUNBOOK.md, SCOPE.md, MOLTBOOK_API_KEYS.md
 ```
