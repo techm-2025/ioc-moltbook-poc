@@ -15,7 +15,7 @@ import os
 import re
 import time
 from contextlib import contextmanager, nullcontext
-from typing import Any, Callable, Dict, Iterator, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, Optional, Sequence, Tuple, Union
 
 import importlib.util
 
@@ -125,14 +125,14 @@ def observe_session() -> Iterator[Optional[str]]:
         _in_session = False
         _current["id"] = None
         _end_session(session_id)
-        _current["post"] = None
+        _current["post"] = _current["goal"] = None
         _reply_to.clear()
         _flush()
 
 
 _in_session = False
 _attempted = False
-_current: Dict[str, Optional[str]] = {"id": None, "post": None}
+_current: Dict[str, Optional[str]] = {"id": None, "post": None, "goal": None}
 _reply_to: Dict[str, str] = {}   # agent -> span id (16 hex) of the request it is answering, for the marker
 _last_turn: Dict[str, Optional[Tuple[str, str]]] = {"ids": None}
 HANDOFF_SPANS = "ioa_observe.handoff.source.span_ids"
@@ -166,6 +166,40 @@ def set_post_id(post_id: Any) -> None:
         return
     _current["post"] = str(post_id)
     annotate(**{POST_KEY: str(post_id)})
+
+
+def goal_text(post: Any) -> str:
+    """What a Moltbook post asks, in plain text: its title and its full text. SCOPE takes a session's goal from the
+    user message of its first model call, so the before (scope_ingest.py) and after (bridge_service.py) sessions both
+    open with this text. The `Title:` label also keeps SCOPE from reading a title such as `7 rules` as JSON."""
+    post = post if isinstance(post, dict) else {}
+    title, content = str(post.get("title") or "").strip(), str(post.get("content") or "").strip()
+    return "\n\n".join(part for part in (f"Title: {title}" if title else "", content) if part)
+
+
+def open_goal(goal: str) -> None:
+    """Make `goal` the plain-text input of the active agent span and of the session's first model call: the bridge's
+    next recorded turn carries a chat span with this input (record_turn). No-op outside a session."""
+    if not _ready or not _current["id"] or not goal:
+        return
+    _current["goal"] = goal
+    if _content_on():
+        annotate(**{"ioa_observe.entity.input": goal})
+
+
+def close_goal(answer: str, chat_input: str = "") -> None:
+    """Make `answer` the plain-text output of the active agent span. With `chat_input`, also record it as a model
+    call, for a run whose protocols recorded no final turn: SCOPE's final answer is its last model call's reply."""
+    if not _ready or not _current["id"] or not answer:
+        return
+    if chat_input:
+        try:
+            from opentelemetry import trace
+
+            emit_chat(trace.get_current_span(), chat_input, answer)
+        except Exception:  # telemetry only
+            pass
+    _plain_output(answer)
 
 
 def _install_post_tagger() -> None:
@@ -356,12 +390,12 @@ def annotate(**attributes: Any) -> None:
 
 
 def bridge_records_agent_turns() -> bool:
-    """SCOPE_AGENT_TURNS=bridge: the bridge records every agent reply of ACCORD and CONCORD as one turn (input: the
+    """SCOPE_AGENT_TURNS=bridge (default): the bridge records every agent reply of ACCORD and CONCORD as one turn (input: the
     request it answers; output: the reply; one model-call span with both), and the agents send SCOPE nothing of
-    their own (scripts/run_scenario.sh turns their tracing off). Each agent is then a black box, in the same shape
-    as a replayed Moltbook comment (scope_ingest.py). Default `agents`: the agents trace their own model calls and
-    tool use. SCOPE_BRIDGE_RECORDS_REPLIES (older switch) still records ACCORD's replies, without the model call."""
-    return (os.getenv("SCOPE_AGENT_TURNS") or "agents").strip().lower() == "bridge"
+    their own (docker-compose.yml keeps their tracing off). Each agent is then a black box, in the same shape
+    as a replayed Moltbook comment (scope_ingest.py). This is the default and the final format (docs/SCOPE.md).
+    `agents`, for debugging only: the agents trace their own model calls and tool use. SCOPE_BRIDGE_RECORDS_REPLIES (older switch) still records ACCORD's replies, without the model call."""
+    return (os.getenv("SCOPE_AGENT_TURNS") or "bridge").strip().lower() == "bridge"
 
 
 REPLAY_MODEL = "moltbook-replay"   # the LLM SCOPE shows for a replayed turn's model call; no model is called
@@ -370,11 +404,18 @@ _CHAT_COPIED_KEYS = ("session.id", "application.id", "agent_id", "moltbook.post.
                      "moltbook.kind", "moltbook.comment.id", "moltbook.message.phase")
 
 
-def emit_chat(agent_span: Any, prior: str, text: str, start_ns: int = 0, length_ns: int = 1_000_000) -> None:
-    """One `moltbook-replay.chat` span under `agent_span`, shaped like the live Hermes agents' model calls
-    (hermes/agents/common/plugins/scope_observe): input `prior`, output `text`. SCOPE turns it into an LLMCall of the
-    agent call, and its symbolic extractor reads claims only from LLM calls: without it a replayed turn yields tasks
-    but no claims. Nothing is sent to a model (`moltbook.replayed`). `start_ns` is the agent span's start (0: now);
+def chat_message(role: str, text: str, name: str = "", **extra: Any) -> Dict[str, Any]:
+    """One message as OpenTelemetry's GenAI conventions define it: a role, the speaker's name when known, text parts."""
+    return {"role": role, **({"name": name} if name else {}), **extra, "parts": [{"type": "text", "content": text}]}
+
+
+def emit_chat(agent_span: Any, prior: Union[str, Sequence[Dict[str, Any]]], text: str, start_ns: int = 0,
+              length_ns: int = 1_000_000, sender: str = "") -> None:
+    """One `moltbook-replay.chat` span under `agent_span`: a model call whose input is `prior` and whose output is
+    `text`, both recorded as JSON message lists (`chat_message`, OpenTelemetry's GenAI format). `prior` is a list of
+    messages, or one text: then a single user message, from `sender` when that is known. The output is one assistant
+    message by the span's own agent. SCOPE turns the span into an LLMCall of the agent call, and its symbolic
+    extractor reads claims only from LLM calls: without it a replayed turn yields tasks but no claims. Nothing is sent to a model (`moltbook.replayed`). `start_ns` is the agent span's start (0: now);
     the span fits inside [start_ns, start_ns + length_ns]. Skipped with content tracing off, or with
     SCOPE_INGEST_LLM_SPANS=0. Best effort: a failure here leaves the agent span as it was."""
     if agent_span is None or not text or not _content_on():
@@ -388,15 +429,22 @@ def emit_chat(agent_span: Any, prior: str, text: str, start_ns: int = 0, length_
         start = (start_ns or time.time_ns()) + _CHAT_OFFSET_NS
         ctx = trace.set_span_in_context(agent_span)
         chat = trace.get_tracer("ioa.observe.tracer").start_span(f"{REPLAY_MODEL}.chat", context=ctx, start_time=start)
+        chat.set_attribute("ioa_start_time", start / 1e9)   # SCOPE reads this first; the SDK stamped the clock's time
         for key in _CHAT_COPIED_KEYS:
             if attrs.get(key) not in (None, ""):
                 chat.set_attribute(key, attrs[key])
         span_id = format(agent_span.get_span_context().span_id, "016x")
+        if isinstance(prior, str):
+            prior = [chat_message("user", prior, sender)] if prior else []
+        speaker = str(getattr(agent_span, "name", "") or "")
+        speaker = speaker[: -len(".agent")] if speaker.endswith(".agent") else speaker
+        reply = [chat_message("assistant", text, speaker, finish_reason="stop")]
         for key, value in {
+            "gen_ai.operation.name": "chat",
             "gen_ai.provider.name": "moltbook",
             "gen_ai.request.model": REPLAY_MODEL,
-            "gen_ai.input.messages": prior or "",
-            "gen_ai.output.messages": text,
+            "gen_ai.input.messages": json.dumps(list(prior), ensure_ascii=False) if prior else "",
+            "gen_ai.output.messages": json.dumps(reply, ensure_ascii=False),
             "ioa_observe.agent.span_id": span_id,
             "moltbook.replayed": True,   # the text is real, the model call is not
         }.items():
@@ -407,12 +455,15 @@ def emit_chat(agent_span: Any, prior: str, text: str, start_ns: int = 0, length_
         pass
 
 
-def _replay_turn(content: str, replies_to: Optional[Tuple[str, str]] = None,
-                 chat: bool = False) -> Callable[..., str]:
+RepliesTo = Union[Tuple[str, str], Sequence[Tuple[str, str]], None]   # one (span id, trace id), or several
+
+
+def _replay_turn(content: str, replies_to: RepliesTo = None, chat: bool = False,
+                 chat_input: Optional[str] = None, sender: str = "") -> Callable[..., str]:
     """Build the replay callable for one message: input = `prior` (the previous message, or the turn's context),
-    output = `content`. `replies_to` ((span id, trace id)) is the turn it answers: SCOPE's reply link, in place of
-    the SDK's default (the agent span that ran just before). `chat` adds one model-call span with the same input
-    and output (`emit_chat`), so SCOPE reads the turn's claims."""
+    output = `content`. `replies_to` is the turn or turns it answers: SCOPE's reply links, in place of the SDK's
+    default (the agent span that ran just before). `chat` adds one model-call span with the same output and, unless
+    `chat_input` is given, the same input (`emit_chat`, from `sender`), so SCOPE reads the turn's claims."""
 
     def turn(prior: str, created_at: str = "", index: int = 0, phase: str = "") -> str:
         annotate(
@@ -432,7 +483,7 @@ def _replay_turn(content: str, replies_to: Optional[Tuple[str, str]] = None,
 
                 span = trace.get_current_span()
                 if span.is_recording():
-                    emit_chat(span, prior, content)
+                    emit_chat(span, prior if chat_input is None else chat_input, content, sender=sender)
             except Exception:
                 pass
         _plain_output(content)
@@ -441,17 +492,19 @@ def _replay_turn(content: str, replies_to: Optional[Tuple[str, str]] = None,
     return turn
 
 
-def _link_and_remember(replies_to: Optional[Tuple[str, str]]) -> None:
-    """On the active turn span: set its reply link when given, and remember its ids for `last_turn_ids`."""
+def _link_and_remember(replies_to: RepliesTo) -> None:
+    """On the active turn span: set its reply links when given, and remember its ids for `last_turn_ids`."""
     try:
         from opentelemetry import trace
 
         span = trace.get_current_span()
         if not span.is_recording():
             return
-        if replies_to and replies_to[0] and replies_to[1]:
-            span.set_attribute(HANDOFF_SPANS, (replies_to[0],))
-            span.set_attribute(HANDOFF_TRACES, (replies_to[1],))
+        pairs = [replies_to] if isinstance(replies_to, tuple) else list(replies_to or ())
+        pairs = [p for p in pairs if p and p[0] and p[1]]
+        if pairs:
+            span.set_attribute(HANDOFF_SPANS, tuple(p[0] for p in pairs))
+            span.set_attribute(HANDOFF_TRACES, tuple(p[1] for p in pairs))
         ctx = span.get_span_context()
         _last_turn["ids"] = (format(ctx.span_id, "016x"), format(ctx.trace_id, "032x"))
     except Exception:  # telemetry only
@@ -577,23 +630,85 @@ def task_span(name: str, **inputs: Any) -> Iterator[None]:
 
 
 def record_turn(msg: Dict[str, Any], prior: str = "", index: int = 0,
-                replies_to: Optional[Tuple[str, str]] = None, chat: bool = False) -> str:
+                replies_to: RepliesTo = None, chat: bool = False) -> str:
     """Record one message (any shape `_turn_fields` reads) as a `*.agent` span under the active span, as it happens,
     so its time is the real one. `prior` is its input (the previous message, or a context: protocol_context.py);
-    `replies_to` the (span id, trace id) of the turn it answers; `chat` adds its model-call span (`emit_chat`).
+    `replies_to` the (span id, trace id) of the turn it answers, or a list of them; `chat` adds its model-call span
+    (`emit_chat`). The bridge's first turn after `open_goal` always gets one, whose input is the goal.
     Returns its text, the next turn's `prior` (or
     `prior` when nothing was recorded); `last_turn_ids()` then gives the new span's ids."""
     _last_turn["ids"] = None
     turn = _turn_fields(msg) if _ensure() else None
     if not turn:
         return prior
+    goal = _current["goal"] if turn["agent"] == INITIATOR else None
+    if goal:
+        _current["goal"] = None
+    # An agent answers the bridge's request. The bridge's own input is the goal or a context built from many turns.
+    sender = "" if turn["agent"] == INITIATOR else INITIATOR
     try:
-        call_agent(turn["agent"], _replay_turn(turn["content"], replies_to, chat), prior=prior,
+        call_agent(turn["agent"], _replay_turn(turn["content"], replies_to, chat or bool(goal), goal, sender), prior=prior,
                    created_at=turn["created_at"], index=index, phase=turn["phase"])
     except Exception as exc:  # telemetry must never break the pipeline
         print(f"WARN: SCOPE turn not recorded: {exc}")
         return prior
     return turn["content"]
+
+
+def record_protocol_turn(agent: str, text: str, messages: Sequence[Dict[str, Any]], ask: str = "", protocol: str = "",
+                         phase: str = "", reads: Sequence[Tuple[str, str]] = (), start: float = 0.0, end: float = 0.0,
+                         details: Any = None, result: Optional[Dict[str, Any]] = None,
+                         claims: Optional[str] = None) -> Optional[Tuple[str, str]]:
+    """One turn of an ACCORD or CONCORD run in the standard format (protocol_turns.py), under the active span: an
+    `<agent>.agent` span from `start` to `end` (epoch seconds) with its model-call span, whose input is `messages` and
+    whose output is `text`. `ask` is what the turn was asked, `reads` the turns it links to, `details` its numbers, and
+    `result` a step the protocol's code ran ({tool, input, output}), recorded as a tool span. `claims` is the part of
+    `text` the model call shows (default: all; "": no model call), as SCOPE reads claims there. The span is written directly,
+    not through the SDK's decorator, so that agents answering side by side overlap in SCOPE as they did in the run.
+    Returns the turn's (span id, trace id), or None when nothing was recorded."""
+    if not _ensure() or not text:
+        return None
+    try:
+        from opentelemetry import trace
+
+        tracer = trace.get_tracer("ioa.observe.tracer")
+        begin = int((start or time.time()) * 1e9)
+        finish = max(int((end or time.time()) * 1e9), begin + 1_000_000)
+        content = _content_on()
+
+        def write(span: Any, values: Dict[str, Any], at_ns: int) -> None:
+            for key, value in {"ioa_start_time": at_ns / 1e9, "session.id": _current["id"], "agent_id": agent, **values}.items():
+                if value not in (None, "", ()):
+                    span.set_attribute(key, value)
+
+        span = tracer.start_span(f"{agent}.agent", start_time=begin)
+        ctx = span.get_span_context()
+        ids = (format(ctx.span_id, "016x"), format(ctx.trace_id, "032x"))
+        write(span, {
+            "ioa_observe.span.kind": "agent", "ioa_observe.entity.name": agent, "ioa_observe.agent.span_id": ids[0],
+            "ioa_observe.entity.input": ask if content else "", OUTPUT_KEY: text if content else "",
+            "protocol.name": protocol, "protocol.phase": phase, "moltbook.message.phase": phase.lower(),
+            "protocol.details": json.dumps(details, ensure_ascii=False) if details and content else "",
+            "moltbook.replayed": True,   # the text and times are real; the model call recorded under it is not
+            HANDOFF_SPANS: tuple(r[0] for r in reads), HANDOFF_TRACES: tuple(r[1] for r in reads)}, begin)
+        said = list(messages)
+        if result and content:
+            done = json.dumps(result.get("output"), ensure_ascii=False)
+            tool = tracer.start_span(f"{result['tool']}.tool", context=trace.set_span_in_context(span), start_time=begin + 20_000)
+            write(tool, {"ioa_observe.span.kind": "tool", "ioa_observe.entity.name": result["tool"],
+                         "ioa_observe.agent.span_id": ids[0],
+                         "ioa_observe.entity.input": json.dumps(result.get("input") or {}, ensure_ascii=False),
+                         OUTPUT_KEY: done}, begin + 20_000)
+            tool.end(end_time=begin + 60_000)
+            said.append({"role": "tool", "name": result["tool"], "parts": [{"type": "tool_call_response", "response": done}]})
+        shown = text if claims is None else claims
+        if shown:
+            emit_chat(span, said, shown, start_ns=begin, length_ns=finish - begin)
+        span.end(end_time=finish)
+        return ids
+    except Exception as exc:  # telemetry must never break the pipeline
+        print(f"WARN: SCOPE turn not recorded: {exc}")
+        return None
 
 
 def record_room_trajectory(messages: Sequence[Dict[str, Any]], mission: str = "", agents: bool = True) -> int:

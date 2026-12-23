@@ -17,6 +17,7 @@ under an agent only through the `ioa_observe.agent.span_id` the SDK stamps on sp
 
     docker run --rm -v <bridge dir>:/w -w /w --entrypoint python ioc-direct-bridge:latest tests/test_span_tree.py
 """
+import json
 import os
 import sys
 
@@ -89,6 +90,15 @@ def main() -> int:
         checks.append((f"{label}: no extra negotiation group", "accord_concord_negotiation.task" not in t))
         checks.append((f"{label}: moltbook_publish.task " + ("under the graph" if publish else "absent"),
                        (t.get("moltbook_publish.task") == graph) if publish else "moltbook_publish.task" not in t))
+        bridge_span = next(s for s in spans if s.name == agent)
+        chats = [s for s in spans if s.name.endswith(".chat")]
+        checks.append((f"{label}: the bridge's input is the post in plain text",
+                       bridge_span.attributes.get("ioa_observe.entity.input") == "Title: t\n\nthe full post"))
+        checks.append((f"{label}: its output is the outcome in plain text, as the last model call too",
+                       bridge_span.attributes.get("ioa_observe.entity.output") == "The agents reached no recommendation."
+                       and json.loads(chats[-1].attributes["gen_ai.output.messages"])[0]["parts"]
+                       == [{"type": "text", "content": "The agents reached no recommendation."}]
+                       and chats[-1].parent.span_id == bridge_span.context.span_id))
         agent_ids = {format(s.context.span_id, "016x") for s in spans if s.name == agent}
         tools = [s for s in spans if s.name == "run_skill_script.tool"]
         checks.append((f"{label}: run_skill_script names its owning agent span (SCOPE files it under the agent)",

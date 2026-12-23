@@ -177,7 +177,7 @@ ioc-moltbook-poc/
 │   └── prep_hermes_environment.sh                                  # WSL environment cleanup, patch & boot script
 │
 ├── Phase 2: ACCORD + CONCORD (self-contained Docker stack, replaces Mycelium)
-│   └── phase2/direct/                                              # own README.md and docs/RUNBOOK.md; run its commands from this folder
+│   └── phase2/direct/                                              # own README.md; run its commands from this folder
 │
 ├── Experiments & Operational Benchmarks
 │   ├── token_usage_calc_test.py                                    # LiteLLM token auditor test

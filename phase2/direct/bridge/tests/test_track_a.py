@@ -6,8 +6,8 @@ Checks that
 * his loader is used: a changed thread fails its checksum, an unknown id is refused;
 * a corpus thread becomes our post and comments with the real reply links, his context on every comment span and
   nothing of the labels anywhere;
-* a live Moltbook thread gets his context too, by default: replies, deep branches and replies whose parent is
-  missing;
+* his context can be built for a live thread too: replies, deep branches and replies whose parent is missing;
+* the ingest's own input (`scope_ingest.comment_inputs`) is the default, and passes his leak guard on a corpus thread;
 * the receipt is valid in his own format, with one receipt turn per agent span (his scorer's span check).
 
 Needs the Observe SDK and his code, so run it in the bridge image with phase2/scope_integration/poc mounted:
@@ -162,12 +162,21 @@ check("live: a reply names the comment it answers", "Replying To (@carol" in liv
 check("live: a deep reply carries its branch", "Branch Ancestor Context" in live["c4"] and "@alice" in live["c4"],
       live["c4"])
 check("live: a reply to a missing comment answers the post", "Root Post" in live["c5"], live["c5"])
+LONG = json.loads(json.dumps(LIVE))
+LONG["content"] = "x" * 3000 + " END"
+check("live: the post being answered is quoted in full", LONG["content"] in track_a.comment_inputs(
+    scope_ingest.normalise_post(LONG), scope_ingest.normalise_comments(LONG["comments"]))["c1"])
 exporter.clear()
 scope_ingest.ingest_moltbook_post(json.loads(json.dumps(LIVE)), app_name="moltbook-live-test")
 live_spans = {s.attributes.get("moltbook.comment.id"): s for s in exporter.get_finished_spans()
               if s.name.endswith(".agent")}
-check("live: his context is the default input", all(
-    live_spans[cid].attributes.get("ioa_observe.entity.input") == text for cid, text in live.items()))
+own = scope_ingest.comment_inputs(scope_ingest.normalise_post(LIVE), scope_ingest.normalise_comments(LIVE["comments"]))
+check("live: the ingest's own input is the default", set(own) == set(live) and all(
+    live_spans[cid].attributes.get("ioa_observe.entity.input") == text for cid, text in own.items()))
+_, _, corpus_own = track_a.corpus_thread(loaded, scope_ingest._corpus_inputs)
+check("corpus: the ingest's own input for every comment, no label in it", set(corpus_own) == set(inputs)
+      and all(v.startswith("Original Post (@") for v in corpus_own.values())
+      and not any(b and b in v for b in label_bits for v in corpus_own.values()))
 
 print()
 if FAILS:

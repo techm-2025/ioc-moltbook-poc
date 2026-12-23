@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import protocol_turns  # noqa: E402
 import concord_script_runner
 from concord_script_runner import ConcordScriptRunner, parse_output
 from skill_calls import concord02_path
@@ -204,6 +205,29 @@ def _capture_turns(test_case, module, agent_turns):
     return calls
 
 
+def _capture_protocol_turns(test_case):
+    """Records every turn the standard format would send (protocol_turns.py), with SCOPE_AGENT_TURNS=bridge."""
+    calls = []
+    real, old = protocol_turns.record_protocol_turn, os.environ.get("SCOPE_AGENT_TURNS")
+
+    def recording(agent, text, messages, **kw):
+        calls.append({"agent": agent, "text": text, "messages": messages, "id": f"span-{len(calls)}", **kw})
+        return calls[-1]["id"], "trace"
+
+    protocol_turns.record_protocol_turn = recording
+    os.environ["SCOPE_AGENT_TURNS"] = "bridge"
+
+    def restore():
+        protocol_turns.record_protocol_turn = real
+        if old is None:
+            os.environ.pop("SCOPE_AGENT_TURNS", None)
+        else:
+            os.environ["SCOPE_AGENT_TURNS"] = old
+
+    test_case.addCleanup(restore)
+    return calls
+
+
 class RunnerIntegrationTests(unittest.TestCase):
     def _run_scored(self, mode):
         agents = ["a", "b", "c", "d"]
@@ -219,20 +243,31 @@ class RunnerIntegrationTests(unittest.TestCase):
         return agents, calls
 
     def test_bridge_records_each_agent_reply_as_that_agents_turn(self):
-        agents, calls = self._run_scored("bridge")
-        replies = [c for c in calls if c["entry"].get("from") in agents]
-        self.assertEqual({c["entry"]["from"] for c in replies}, set(agents))
+        calls = _capture_protocol_turns(self)
+        agents, plain = self._run_scored("bridge")
+        self.assertEqual(plain, [], "bridge mode records the standard format only")
+        by_id = {c["id"]: c for c in calls}
+        replies = [c for c in calls if c["agent"] in agents]
+        self.assertEqual({(c["agent"], c["phase"]) for c in replies},
+                         {(a, p) for a in agents for p in ("ANCHOR", "SEED", "SCORE")})
+        self.assertEqual(len(replies), 3 * len(agents), "each reply is recorded once")
         for c in replies:
-            self.assertTrue(c["chat"], "an agent turn carries its model-call span")
-            self.assertTrue(c["prior"], "an agent turn's input is the block it answers")
-            self.assertTrue(c["entry"]["display"])
-            self.assertNotIn("<concord-", c["entry"]["display"])          # plain text, not the wire XML
-        phases = [(c["entry"]["from"], c["entry"]["phase"], c["prior"][:40]) for c in replies]
-        self.assertTrue({"anchor", "seed", "score"} <= {p for _, p, _ in phases}, phases)
-        for c in replies:                                 # each reply's input is the request of its own kind
-            if c["entry"]["phase"] in ("seed", "score"):
-                self.assertIn(f"CONCORD {c['entry']['phase']}", c["prior"], c["prior"][:80])
-        self.assertFalse(any(c["chat"] for c in calls if "from" not in c["entry"]))
+            request = by_id[c["reads"][0][0]]
+            self.assertEqual(len(c["reads"]), 1, "a reply links to the one request it answers")
+            self.assertEqual((request["agent"], request["phase"]), ("concord_protocol", c["phase"]))
+            self.assertNotIn("<concord-", c["text"])                      # plain text, not the wire XML
+            self.assertLess(c["start"], c["end"])
+        proposals = [c["text"] for c in replies if c["phase"] == "SEED"]
+        for c in replies:
+            if c["phase"] == "SCORE":                                     # an agent rates what it was shown, reasons too
+                self.assertTrue(all(p in str([m["parts"][0]["content"] for m in c["messages"]])
+                                    or any(p == m["parts"][0]["content"] for m in c["messages"]) for p in proposals))
+                self.assertIn(_MIN_REASON_PAD.strip(", "), c["text"])
+        result = calls[-1]
+        self.assertEqual((result["agent"], result["phase"]), ("concord_protocol", "RESULT"))
+        self.assertTrue(result["text"].startswith("CONCORD outcome: SUCCESS"), result["text"])
+        self.assertEqual(result["result"]["output"]["winning_proposal"], "seed-a")
+        self.assertEqual({by_id[r[0]]["phase"] for r in result["reads"]}, {"SCORE"})
 
     def test_agents_mode_leaves_the_replies_to_the_agents(self):
         agents, calls = self._run_scored("agents")

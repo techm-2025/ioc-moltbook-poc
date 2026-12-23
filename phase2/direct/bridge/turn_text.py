@@ -245,19 +245,33 @@ def _num(value: str) -> str:
         return value.strip()
 
 
+def _tag_line(xml: str, tag: str) -> str:
+    """The text of the first `<tag>` in `xml`, on one line ("" when absent)."""
+    m = re.search(rf"<{tag}>(.*?)</{tag}>", xml, re.S)
+    return " ".join(clean(m.group(1)).split()) if m else ""
+
+
 def concord_relay_text(recipients: Sequence[str], block: str) -> Optional[str]:
     """A block that forwards other agents' replies, in plain text. In CONCORD 0.2 this is also how the bridge asks
-    for ratings: an agent that receives new candidates rates them (its own turn shows the ratings). One line per
-    forwarded reply, without the reasoning; None for a block with nothing to show."""
+    for ratings: an agent that receives new candidates rates them (its own turn shows the ratings). Each forwarded
+    reply is one line, then its rationale or reasoning, indented: SCOPE finds contradictions and evidence only in what
+    a turn says. None for a block with nothing to show."""
     lines: List[str] = []
-    candidates = re.findall(r'<concord-candidate-reply\s+id="([^"]+)"\s+agent="([^"]+)"[^>]*>\s*<candidate>(.*?)</candidate>', block, re.S)
+    candidates = re.findall(r'<concord-candidate-reply\s+id="([^"]+)"\s+agent="([^"]+)"[^>]*>\s*<candidate>(.*?)</candidate>'
+                            r'(.*?)</concord-candidate-reply>', block, re.S)
     if candidates:
         lines.append(f"CONCORD score: {CONCORD_ASKS['score']}.")
-        lines += [f"- {cid} (by {agent}): {clean(text)}" for cid, agent, text in candidates]
+    for cid, agent, text, rest in candidates:
+        lines.append(f"- {cid} (by {agent}): {clean(text)}")
+        why = _tag_line(rest, "rationale")
+        if why:
+            lines.append(f"  Why: {why}")
     for agent, body in re.findall(r'<concord-score-reply\s+agent="([^"]+)"[^>]*>(.*?)</concord-score-reply>', block, re.S):
-        scores = re.findall(r'<score\s+candidate_id="([^"]+)"[^>]*>\s*<raw>([^<]*)</raw>', body)
-        if scores:
-            lines.append(f"Forwarded: {agent} rated " + ", ".join(f"{cid} {_num(raw)}/100" for cid, raw in scores))
+        scores = re.findall(r'<score\s+candidate_id="([^"]+)"[^>]*>\s*<raw>([^<]*)</raw>(.*?)</score>', body, re.S)
+        if scores:                                     # every rating first, so a cut excerpt still has them all
+            lines.append(f"Forwarded: {agent} rated " + ", ".join(f"{cid} {_num(raw)}/100" for cid, raw, _ in scores))
+            reasons = [(cid, _tag_line(rest, "reasoning")) for cid, _, rest in scores]
+            lines += [f"  {cid}: {why}" for cid, why in reasons if why]
     for agent, body in re.findall(r'<concord-anchor-reply\s+agent="([^"]+)"[^>]*>(.*?)</concord-anchor-reply>', block, re.S):
         bad, ideal = re.search(r"<raw_reject>([^<]*)<", body), re.search(r"<raw_ideal>([^<]*)<", body)
         if bad and ideal:

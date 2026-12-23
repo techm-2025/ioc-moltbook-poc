@@ -19,7 +19,10 @@ from initiator_inputs import Initiator, litellm_ask
 from bus_client import HttpBus
 from concord_script_runner import ConcordScriptRunner
 from accord_runner import AccordRunner, render_contract, roster_agents
-from observability import DEFAULT_APP_NAME, INITIATOR, annotate, current_session_id, scope_marker, set_post_id, traced
+from observability import (DEFAULT_APP_NAME, INITIATOR, annotate, close_goal, current_session_id, goal_text, open_goal,
+                           bridge_records_agent_turns, scope_marker, set_post_id, traced)
+import turn_text
+from protocol_turns import ACCORD, CONCORD, ProtocolTurns
 
 try:
     # solver.py: LLM decoding of Moltbook's obfuscated math challenges + rule-based cross-check.
@@ -497,17 +500,29 @@ def sanitize_public_text(text: str, max_chars: int = 2500) -> str:
     return clean
 
 
+def author_name(topic: Dict[str, Any]) -> str:
+    """The post's author as Moltbook gives it: a name, or an object holding one."""
+    author = topic.get("author") or topic.get("author_name") or ""
+    return str((author.get("name") if isinstance(author, dict) else author) or "")
+
+
+def brief_text(cfg: BridgeConfig) -> str:
+    """What the agents are told besides the post itself."""
+    facts = cfg.scenario_facts.strip()
+    return "\n".join(([f"Fixed facts: {facts}"] if facts else []) + [RUN_BRIEF])
+
+
+RUN_BRIEF = ("Reach one practical recommendation. The options and figures in the scenario are the only facts that exist; "
+             "there is no outside party to ask.")
+
+
 def build_concord_context(topic: Dict[str, Any], cfg: BridgeConfig) -> str:
     """The problem statement of the run (`context` of <concord-init>). Each agent's lens comes from its own SOUL.md;
     CONCORD supplies no criteria, so this carries only the topic and the fixed facts every agent must work from."""
     title = topic.get("title") or topic.get("name") or "Moltbook topic"
     body = topic.get("content") or topic.get("body") or topic.get("text") or ""
-    facts = cfg.scenario_facts.strip()
     parts = [f"Moltbook topic: {title}", f"Scenario: {body}".strip()]
-    if facts:
-        parts.append(f"Fixed facts: {facts}")
-    parts.append("Reach one practical recommendation. The options and figures in the scenario are the only facts that exist; "
-                 "there is no outside party to ask.")
+    parts.append(brief_text(cfg))
     return "\n".join(p for p in parts if p)
 
 
@@ -601,15 +616,34 @@ class MoltbookConcordBridge:
 
         With SCOPE tracing on, the run's SCOPE session is announced on the bus and closed after the protocols
         end. It runs as the bridge's own agent span (`moltbook_bridge`): the SDK stamps `ioa_observe.agent.span_id`
-        only on spans inside an `@agent` span, which is how SCOPE links the protocol scripts' tool calls to it."""
+        only on spans inside an `@agent` span, which is how SCOPE links the protocol scripts' tool calls to it.
+        Like the moderator of SCOPE's trip-planner example, it takes the question and gives the answer in plain text:
+        the span's input is the post, its output the outcome, not the call's arguments and payload as JSON."""
         sid = current_session_id()
         if sid:
             self._announce_scope()
+        goal = goal_text(topic)
+        open_goal(goal)
         try:
-            return self._negotiate(topic, on_started)
+            payload = self._negotiate(topic, on_started)
+            has_result = bool((payload.get("plan") or {}).get("winning_candidate"))
+            # A CONCORD result is already the run's last model call (the runner's closing turn); a failure is not.
+            close_goal(self.outcome_text(payload), "" if has_result else goal)
+            return payload
         finally:
             if sid:
                 self._post_scope_line(f"[scope-session-end: {sid}]")
+
+    def outcome_text(self, payload: Dict[str, Any]) -> str:
+        """How the negotiation ended, in plain text: CONCORD's result with the winning recommendation, or why there
+        is none."""
+        plan = payload.get("plan") or {}
+        if plan.get("winning_candidate"):
+            return turn_text.concord_result_text(plan, self.cfg.concord_satisfaction_threshold)
+        reason = (payload.get("session") or {}).get("reason")
+        if isinstance(reason, dict):
+            reason = reason.get("reason")
+        return "The agents reached no recommendation" + (f": {reason}" if reason else ".")
 
     def _announce_scope(self) -> None:
         """Post the SCOPE marker of the active span (no-op when tracing is off)."""
@@ -626,9 +660,16 @@ class MoltbookConcordBridge:
         roles = {
             INITIATOR: "The Moltbook bridge: ACCORD and CONCORD initiator; runs the broadcast bus the agents talk on",
         }
+        if bridge_records_agent_turns():   # the protocols' own steps are turns of their own (protocol_turns.py)
+            roles.update({ACCORD: "ACCORD's own steps: merges what the agents say and locks the shared intent",
+                          CONCORD: "CONCORD's own steps: collects proposals and ratings and states the result"})
         roles.update({h: f"Hermes specialist agent {h} (ioc_protocol participant)" for h in agents})
         nodes = {n: {"id": n, "name": n, "data": d, "metadata": None} for n, d in roles.items()}
         edges = []
+        if bridge_records_agent_turns():
+            pairs = [(INITIATOR, ACCORD), (ACCORD, CONCORD)] + [e for h in agents for p in (ACCORD, CONCORD) for e in ((p, h), (h, p))]
+            edges = [{"source": a, "target": b, "conditional": False, "data": "requests and replies of the protocol"} for a, b in pairs]
+            return {"nodes": nodes, "edges": edges}
         for h in agents:
             edges.append({"source": INITIATOR, "target": h, "conditional": False,
                           "data": "ACCORD phase requests; CONCORD init (broadcast bus)"})
@@ -654,7 +695,13 @@ class MoltbookConcordBridge:
         initiator = Initiator(cfg, self.initiator_ask)       # its choices come from what the agents say
         accord_info: Optional[Dict[str, Any]] = None
         callback = on_started
+        # The run's turns in SCOPE when the bridge records them (SCOPE_AGENT_TURNS=bridge): one record for both protocols,
+        # so CONCORD's turns hold what ACCORD locked. It opens with the post, then what else the agents are told.
+        goal = goal_text(topic)
+        turns = ProtocolTurns(goal or context, author_name(topic), brief_text(cfg) if goal else "")
+        self.concord.turns = turns
         if self.accord is not None:
+            self.accord.turns = turns
             if on_started:
                 on_started(f"accord-{int(time.time())}")      # kickoff comment goes up before the (long) ACCORD phase
                 callback = None

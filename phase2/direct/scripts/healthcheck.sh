@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Health check for the whole stack: containers, the CONCORD bus, the 4 Hermes agents (gateway,
-# ioc-protocol platform, dashboard login), the LLM proxy and the 5 Moltbook API keys. Ends with the list of
-# UIs / dashboards / APIs you can open.
+# Health check for the whole stack: containers, the CONCORD bus, the Hermes agents (gateway,
+# ioc-protocol platform, dashboard login), the LLM proxy and the Moltbook API keys. Ends with the list of
+# UIs / dashboards / APIs you can open. The agents are the 4 stock ones, or those of a scenario (--scenario).
 #
 # On the host:
 #   scripts/healthcheck.sh             # check once
 #   scripts/healthcheck.sh --wait      # retry until everything passes (default timeout 180 s)
 #   scripts/healthcheck.sh --wait 300  # custom timeout in seconds
+#   scripts/healthcheck.sh --scenario corpus015   # the persona agents of scenarios/corpus015 instead (also with --wait)
 #
 # Inside Docker (the `stack-health` service in docker-compose.yml runs this automatically):
 #   healthcheck.sh --watch             # re-check every HC_INTERVAL s (default 10 s), mark the container
@@ -17,13 +18,18 @@
 # (Linux, macOS, WSL or Git Bash). Secrets are never printed.
 set -uo pipefail
 
-MODE=once; TIMEOUT=180
-case "${1:-}" in
-  --wait)  MODE=wait;  [ -n "${2:-}" ] && TIMEOUT="$2" ;;
-  --watch) MODE=watch ;;
-  "") ;;
-  *) echo "usage: $0 [--wait [seconds] | --watch]" >&2; exit 2 ;;
-esac
+MODE=once; TIMEOUT=180; SCENARIO=
+usage() { echo "usage: $0 [--scenario NAME] [--wait [seconds]] | --watch" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --wait)     MODE=wait; case "${2:-}" in ''|*[!0-9]*) ;; *) TIMEOUT="$2"; shift ;; esac ;;
+    --watch)    MODE=watch ;;
+    --scenario) [ -n "${2:-}" ] || usage; SCENARIO="$2"; shift ;;
+    *) usage ;;
+  esac
+  shift
+done
+[ "$MODE" = watch ] && [ -n "$SCENARIO" ] && usage   # the stack-health container watches the stock stack only
 
 if [ "$MODE" = watch ]; then
   # Container mode: settings come from the compose environment; services are reached by name.
@@ -37,14 +43,22 @@ else
 fi
 
 BUS_PORT="${BUS_PORT:-8090}"
+START="docker compose up -d"; APPLY="scripts/apply_agents.sh"
+[ -n "$SCENARIO" ] && START="scripts/run_scenario.sh $SCENARIO --up-only" && APPLY="scripts/run_scenario.sh $SCENARIO --down, then --up-only"
 DASH_USER="${HERMES_DASHBOARD_USER:-admin}"
 AGENTS=(financeguard careermax studentlife riskanalyst)
+if [ -n "$SCENARIO" ]; then
+  AGENTS=()
+  IFS=, read -r -a AGENTS <<<"$(sed -n 's/^AGENT_HANDLES=//p' "scenarios/$SCENARIO/scenario.env" 2>/dev/null | tail -1 | tr -d '[:space:]')"
+  [ ${#AGENTS[@]} -gt 0 ] || { echo "no AGENT_HANDLES in scenarios/$SCENARIO/scenario.env" >&2; exit 2; }
+fi
 agent_port() {  # host port of an agent's dashboard
   case "$1" in
     financeguard) echo "${FINANCEGUARD_PORT:-8641}" ;;
     careermax)    echo "${CAREERMAX_PORT:-8645}" ;;
     studentlife)  echo "${STUDENTLIFE_PORT:-8643}" ;;
     riskanalyst)  echo "${RISKANALYST_PORT:-8644}" ;;
+    *)            docker port "ioc_direct_spoke_$1" 9119 2>/dev/null | head -1 | sed 's/.*://' ;;   # a persona agent
   esac
 }
 
@@ -80,15 +94,15 @@ run_checks() {
 
   if [ $IN_DOCKER = 0 ]; then
     hdr "1. Containers"
-    for c in ioc_direct_bus ioc_direct_spoke_financeguard ioc_direct_spoke_careermax ioc_direct_spoke_studentlife ioc_direct_spoke_riskanalyst \
-             ioc_direct_bridge; do
+    # A scenario run has no bridge container of its own: run_scenario.sh starts one for the run and removes it.
+    for c in ioc_direct_bus "${AGENTS[@]/#/ioc_direct_spoke_}" $([ -n "$SCENARIO" ] || echo ioc_direct_bridge); do
       st=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}} {{.RestartCount}}' "$c" 2>/dev/null)
-      if [ -z "$st" ]; then bad "$c" "container not found; run: docker compose up -d"; continue; fi
+      if [ -z "$st" ]; then bad "$c" "container not found; run: $START"; continue; fi
       read -r state health restarts <<<"$st"
       if [ "$state" = running ] && { [ "$health" = healthy ] || [ "$health" = - ]; }; then
         ok "$(printf '%-30s running%s' "$c" "$([ "$health" = - ] || echo ", $health")$([ "$restarts" = 0 ] || echo ", restarts=$restarts")")"
       else
-        bad "$c is $state/$health" "docker compose logs --tail 50 ${c#ioc_direct_spoke_}"
+        bad "$c is $state/$health" "docker logs --tail 50 $c"
       fi
     done
   fi
@@ -104,14 +118,14 @@ run_checks() {
   body="{\"provider\":\"basic\",\"username\":\"$(json_escape "$DASH_USER")\",\"password\":\"$(json_escape "${HERMES_DASHBOARD_PASSWORD:-}")\"}"
   for a in "${AGENTS[@]}"; do
     u=$(agent_url "$a"); s=$(get "$u/api/status")
-    if [ -z "$s" ]; then bad "$(where "$a"): dashboard not reachable" "docker compose logs --tail 50 $a"; continue; fi
+    if [ -z "$s" ]; then bad "$(where "$a"): dashboard not reachable" "docker logs --tail 50 ioc_direct_spoke_$a"; continue; fi
     printf '%s' "$s" | grep -q '"overall":"ok"' && ok "$(where "$a") overall ok, gateway running" \
-      || bad "$(where "$a") status not ok" "curl -s localhost:$(agent_port "$a")/api/status ; docker compose logs --tail 50 $a"
+      || bad "$(where "$a") status not ok" "curl -s localhost:$(agent_port "$a")/api/status ; docker logs --tail 50 ioc_direct_spoke_$a"
     printf '%s' "$s" | grep -q '"ioc-protocol":{"state":"connected"' && ok "  $a: ioc-protocol platform connected" \
-      || bad "  $a: ioc-protocol platform not connected" "bus down, or the plugin failed to load; then scripts/apply_agents.sh $a"
+      || bad "  $a: ioc-protocol platform not connected" "bus down, or the plugin failed to load; then $APPLY"
     lc=$(code -H 'Content-Type: application/json' --data "$body" "$u/auth/password-login")
     [ "$lc" = 200 ] && ok "  $a dashboard login works (user '$DASH_USER')" \
-      || bad "  $a dashboard login failed (HTTP $lc)" "check HERMES_DASHBOARD_USER/PASSWORD in .env, then docker compose up -d"
+      || bad "  $a dashboard login failed (HTTP $lc)" "check HERMES_DASHBOARD_USER/PASSWORD in .env, then $START"
   done
 
   remote_section
@@ -136,7 +150,7 @@ remote_section() {
 
 remote_checks() {
   hdr "4. LLM proxy (from inside Docker)"
-  la=$(llm_probe ioc_direct_spoke_financeguard AGENT_LLM_BASE_URL CUSTOM_API_KEY)
+  la=$(llm_probe "ioc_direct_spoke_${AGENTS[0]}" AGENT_LLM_BASE_URL CUSTOM_API_KEY)
   [ "$la" = 200 ] && ok "AGENT_LLM_BASE_URL reachable with CUSTOM_API_KEY (agents)" \
     || bad "AGENT_LLM_BASE_URL not usable from Docker (HTTP ${la:-none})" "check AGENT_LLM_BASE_URL / CUSTOM_API_KEY in .env"
 
@@ -144,8 +158,10 @@ remote_checks() {
   # Keys go only to Moltbook, are never printed, and must be present AND claimed.
   hdr "5. Moltbook API keys"
   MB_URL="${MOLTBOOK_BASE_URL:-https://www.moltbook.com/api/v1}"
-  for pair in bridge:MOLTBOOK_API_KEY financeguard:MOLTBOOK_API_KEY_FINANCEGUARD careermax:MOLTBOOK_API_KEY_CAREERMAX \
-              studentlife:MOLTBOOK_API_KEY_STUDENTLIFE riskanalyst:MOLTBOOK_API_KEY_RISKANALYST; do
+  pairs=(bridge:MOLTBOOK_API_KEY)                   # a scenario only reads Moltbook: its agents have no keys
+  [ -n "$SCENARIO" ] || pairs+=(financeguard:MOLTBOOK_API_KEY_FINANCEGUARD careermax:MOLTBOOK_API_KEY_CAREERMAX
+                                studentlife:MOLTBOOK_API_KEY_STUDENTLIFE riskanalyst:MOLTBOOK_API_KEY_RISKANALYST)
+  for pair in "${pairs[@]}"; do
     name=${pair%%:*}; var=${pair#*:}; key="${!var:-}"
     if [ -z "$key" ]; then bad "Moltbook $name: $var is not set" "run scripts/register_moltbook_accounts.py, or add the key to .env"; continue; fi
     resp=$(curl -s -m 8 -w '\n%{http_code}' "$MB_URL/agents/status" -H "Authorization: Bearer $key" 2>/dev/null)
@@ -201,4 +217,4 @@ fi
 run_checks
 print_links
 if [ $FAILS = 0 ]; then printf '\n%sAll checks passed.%s\n' "$G" "$N"; exit 0; fi
-printf '\n%s%d check(s) failed.%s See docs/RUNBOOK.md (Troubleshooting).\n' "$R" "$FAILS" "$N"; exit 1
+printf '\n%s%d check(s) failed.%s See README.md (Troubleshooting).\n' "$R" "$FAILS" "$N"; exit 1

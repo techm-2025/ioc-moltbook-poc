@@ -61,7 +61,7 @@ def main() -> int:
         ("nothing but phase spans directly under accord.task", all(n.endswith(".task") for n in names)),
         ("every turn sits under the span of its own phase", bool(turns) and phase_ok),
         ("the lock record is under lock.task",
-         any(dict(s.attributes).get("moltbook.message.phase") == "locked" and
+         any(dict(s.attributes).get("protocol.phase") == "LOCK" and
              turn_group.get(s.context.span_id) == "lock.task" for s in turns)),
         ("phase spans follow each other without overlap",
          all(a.end_time <= b.start_time for a, b in zip(groups, groups[1:]))),

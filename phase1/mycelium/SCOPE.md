@@ -10,5 +10,6 @@ The replayed spans have synthetic durations (`moltbook.replayed=true`); the real
 `moltbook.message.created_at`.
 
 The full description, the limits and the version pins are in
-[`../../phase2/direct/docs/SCOPE.md`](../../phase2/direct/docs/SCOPE.md). `bridge/observability.py` is a copy of the
-module in the two phase 2 bridges; keep the copies identical.
+[`../../phase2/direct/docs/SCOPE.md`](../../phase2/direct/docs/SCOPE.md). `bridge/observability.py` shares a
+common core with the module in the two phase 2 bridges, but each copy is specific to its stack. When you fix code that
+all three share, make the fix in all three.

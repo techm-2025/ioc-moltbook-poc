@@ -63,7 +63,40 @@ class ContextTests(unittest.TestCase):
         msg = ('<concord-candidate-reply id="c1" agent="a" round="0"><candidate>Pick ASU</candidate>'
                '<rationale>cheaper</rationale></concord-candidate-reply>')
         self.assertIn("c1 (by a): Pick ASU", concord_reply_text(msg))
+        self.assertIn("Why: cheaper", concord_reply_text(msg))
         self.assertNotIn("<", concord_reply_text(msg))
+        msg = ('<concord-score-reply agent="a"><score candidate_id="c1"><raw>80</raw><reasoning>Low\ndebt.</reasoning>'
+               '</score><score candidate_id="c2"><raw>20</raw></score></concord-score-reply>')
+        self.assertEqual(concord_reply_text(msg), "rated c1 80/100, c2 20/100\n  c1: Low debt.")
+
+    def who(self, turns):
+        return [t.who for t in turns]
+
+    def test_requests_sent_together_follow_the_same_replies(self):
+        log = self.log()
+        self.assertEqual(self.who(log.followed()), ["financeguard", "careermax"])
+        log.add_request("frame", "To financeguard: ...")
+        self.assertEqual(self.who(log.followed()), ["financeguard", "careermax"])
+        self.assertIn("Replies this request follows:\n- [@financeguard", log.context("frame", ["careermax"]))
+
+    def test_a_relay_or_repeated_request_does_not_hide_earlier_replies(self):
+        log = ProtocolLog("CONCORD", "t")
+        log.add_request("score", "Rate them.")
+        log.add_reply("a", "score", "80")
+        log.add_request("score", "Forwarded: a rated 80", minor=True)
+        log.add_reply("b", "score", "70")
+        self.assertEqual(self.who(log.followed()), ["a", "b"])
+        self.assertEqual(self.who(log.followed(minor=True)), ["b"])
+
+    def test_sources_and_naming(self):
+        log = ProtocolLog("CONCORD", "t")
+        first = log.add_reply("a", "seed", "- seed-a (by a): x")
+        log.add_reply("ab", "seed", "- seed-ab (by ab): y")
+        rating = log.add_reply("b", "score", "rated seed-a 80/100, seed-ab 10/100")
+        self.assertEqual(log.naming("seed-a"), [first, rating])
+        self.assertIsNone(log.sources(log.turns))
+        first.ids = ("1" * 16, "2" * 32)
+        self.assertEqual(log.sources(log.turns), [first.ids])
 
 
 if __name__ == "__main__":

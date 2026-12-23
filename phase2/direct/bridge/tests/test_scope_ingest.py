@@ -5,15 +5,17 @@ A post with three comments: c1 and c2 answer the post, c3 answers c1 (and is wri
 
 * each reply's handoff source (`ioa_observe.handoff.source.span_ids`, the only reply link SCOPE reads) is the
   span of the comment it answers, not the one written just before it;
-* inputs and outputs are plain text: the post's input is its title, a comment's the input it is given (its Track A
-  context; stand-ins here, so this test does not need Amlan's code; tests/test_track_a.py covers the real one);
+* inputs and outputs are plain text: the post's input is its title and text (SCOPE's goal), a comment's the input it is given (stand-ins
+  here; the real one is checked on its own);
 * there is no stand-in reader agent or fetch tool;
 * each span sits at the comment's real `created_at` moved by one delta so the post lands at ingest time (OTel start
   time and SCOPE's `ioa_start_time`), or at the real date with SCOPE_INGEST_ORIGINAL_TIMES=1;
 * every span carries the post id;
 * each turn has one `moltbook-replay.chat` span (an LLM call to SCOPE, the only place its symbolic extractor reads
   claims from): a child of the turn's agent span, linked by `ioa_observe.agent.span_id`, starting after it, with
-  the turn's input and text; none with SCOPE_INGEST_LLM_SPANS=0.
+  the post, the comment's trail and the latest replies on its level as its input messages and the turn's text as its
+  output message (OpenTelemetry's GenAI format); none with SCOPE_INGEST_LLM_SPANS=0;
+* which comments are in that input, as messages and as text, on a thread five levels deep (`nested_checks`).
 
 Uses the real Observe SDK with an unreachable collector; spans are read from an in-memory exporter.
 
@@ -57,6 +59,67 @@ def ingest(post):
     return scope_ingest.ingest_moltbook_post(post, inputs={c["id"]: f"context of {c['id']}" for c in comments})
 
 
+def said(span, which):
+    """[(role, name, text)] of a chat span's `input` or `output` messages."""
+    return [(m["role"], m.get("name"), "".join(p["content"] for p in m["parts"] if p["type"] == "text"))
+            for m in json.loads(span.attributes.get(f"gen_ai.{which}.messages") or "[]")]
+
+
+# (id, the comment it answers, author, text), five levels deep; ids are the order of posting, the post is 0.
+NESTED = [(1, 0, "A", "ASU. The scholarship covers most of the cost."), (2, 1, "B", "But NYU is close to Wall Street."),
+          (3, 1, "C", "Compare the total cost."), (4, 1, "D", "Cost matters less if NYU leads to a better job."),
+          (5, 0, "E", "Which city do you prefer?"), (6, 4, "A", "The debt is certain. " + "x" * 3000),
+          (7, 4, "B", "NYU's network makes a job more likely. " + "y" * 3000), (8, 7, "C", "Only if you use it."),
+          (9, 7, "D", "Alumni referrals open doors."), (10, 9, "A", "ASU has alumni too."),
+          (11, 9, "C", "Referrals get interviews, not offers."), (12, 9, "E", "How many students get one?"),
+          (13, 9, "A", "Then compare hiring numbers."), (14, 9, "B", "Fair. Check hiring numbers."),
+          (15, 9, "C", "Written after 14."), (16, 0, "F", "Third top-level comment."), (17, 0, "G", "Fourth."),
+          (18, 0, "H", "Fifth."), (19, 99, "I", "Its parent is missing.")]
+
+
+def nested_checks() -> list:
+    post = {"id": "p", "author": "Asker", "title": "NYU or ASU?", "content": "For a finance master's."}
+    thread = [{"id": f"n{i}", "parent_id": f"n{to}" if to else "p", "author": who, "content": text}
+              for i, to, who, text in NESTED]
+    by_text = {text: i for i, _to, _who, text in NESTED}
+    inputs = scope_ingest.comment_inputs(post, thread)
+
+    def turns(n):
+        """The turn numbers in comment n's messages, after the post."""
+        messages = scope_ingest._messages(post, thread, n - 1)
+        return [by_text[m["parts"][0]["content"]] for m in messages[1:]]
+
+    def same_in_text(n):
+        return all((c["content"] in inputs[f"n{n}"]) == (i in turns(n)) for i, c in enumerate(thread, start=1))
+
+    everyone = range(1, len(thread) + 1)
+    text = inputs["n14"]
+    order = ["Original Post (@Asker):\nNYU or ASU?\n\nFor a finance master's.", "Thread Trail:\n- [Level 1, Turn 1, @A]",
+             "- [Level 2, Turn 4, @D]", "- [Level 3, Turn 7, @B]", "Replying To (Level 4, Turn 9, @D):\nAlumni",
+             "Earlier Replies on the Same Level (Level 5):\n- [Turn 11, @C]", "- [Turn 12, @E]", "- [Turn 13, @A]"]
+    at = [text.find(part) for part in order]
+    return [
+        ("nested: the whole trail, then the latest 3 earlier replies on the same level", turns(14) == [1, 4, 7, 9, 11, 12, 13]),
+        ("nested: a later reply on the same level is left out", 15 not in turns(14)),
+        ("nested: fewer than 3 earlier replies are all in", turns(12) == [1, 4, 7, 9, 10, 11] and turns(9) == [1, 4, 7, 8]),
+        ("nested: the first reply to a comment has the trail only", turns(8) == [1, 4, 7] and turns(2) == [1]),
+        ("nested: a top-level comment has up to 3 earlier top-level ones", turns(1) == [] and turns(18) == [5, 16, 17]),
+        ("nested: a reply to a missing comment answers the post", turns(19) == [16, 17, 18]),
+        ("nested: the post comes first in every input", all(
+            scope_ingest._messages(post, thread, n - 1)[0]["parts"][0]["content"] == "NYU or ASU?\n\nFor a finance master's."
+            for n in everyone)),
+        ("nested: only the author's own comments are assistant messages",
+         [(m["role"], m["name"]) for m in scope_ingest._messages(post, thread, 13)]
+         == [("user", n) for n in ("Asker", "A", "D")] + [("assistant", "B")] + [("user", n) for n in "DCEA"]),
+        ("nested: the text holds the same comments, uncut, for every comment", all(map(same_in_text, everyone))),
+        ("nested: the text labels its parts in order", -1 not in at and at == sorted(at)),
+        ("nested: a reply to the post says so", "Replying To: the original post (@Asker)" in inputs["n5"]
+         and "Thread Trail" not in inputs["n5"]),
+        ("nested: comments without ids answer the post", scope_ingest._parents(post, [
+            {"id": "", "parent_id": ""}, {"id": "", "parent_id": ""}]) == [-1, -1]),
+    ]
+
+
 def main() -> int:
     if not obs._ensure():
         print("FAIL  Observe SDK did not initialise")
@@ -85,7 +148,7 @@ def main() -> int:
     def attr(key, name):
         return by_comment[key].attributes.get(name)
 
-    checks = [("graph span exists", graph is not None),
+    checks = nested_checks() + [("graph span exists", graph is not None),
               ("one agent span for the post and one per comment", sorted(by_comment) == ["c1", "c2", "c3", "post"]),
               ("no stand-in reader agent", not any(s.name == f"{obs.INITIATOR}.agent" for s in spans)),
               ("no stand-in fetch tool", not any(s.name.endswith(".tool") for s in spans))]
@@ -105,7 +168,8 @@ def main() -> int:
         ("c3 handoff trace id is c1's", tuple(attr("c3", "ioa_observe.handoff.source.trace_ids") or ())
          == (format(by_comment["c1"].context.trace_id, "032x"),)),
         ("post output is its plain text", attr("post", "ioa_observe.entity.output") == POST["content"]),
-        ("post input is its plain title", attr("post", "ioa_observe.entity.input") == POST["title"]),
+        ("post input is its title and text", attr("post", "ioa_observe.entity.input")
+         == "Title: NYU or ASU?\n\nWhich university should I choose?"),
         ("c3 output is its plain text", attr("c3", "ioa_observe.entity.output") == "Agree with alice, debt is the risk."),
         ("c3 input is the input it was given", attr("c3", "ioa_observe.entity.input") == "context of c3"),
         ("c2 input is the input it was given", attr("c2", "ioa_observe.entity.input") == "context of c2"),
@@ -146,16 +210,37 @@ def main() -> int:
                 (f"{key} chat links its agent span", c.attributes.get("ioa_observe.agent.span_id") == hx(a)),
                 (f"{key} chat starts after its agent span", a.start_time < c.start_time),
                 (f"{key} chat ends within its agent span", c.end_time <= a.end_time),
-                (f"{key} chat output is the turn's text",
-                 c.attributes.get("gen_ai.output.messages") == a.attributes.get("ioa_observe.entity.output")),
-                (f"{key} chat input is the turn's input",
-                 c.attributes.get("gen_ai.input.messages") == a.attributes.get("ioa_observe.entity.input")),
+                (f"{key} chat ioa_start_time (what SCOPE reads) is its own start, not the clock's",
+                 abs(float(c.attributes.get("ioa_start_time")) - c.start_time / 1e9) < 1e-5),
+                (f"{key} chat output is one assistant message, the turn's text",
+                 said(c, "output") == [("assistant", a.name[:-len(".agent")], a.attributes.get("ioa_observe.entity.output"))]
+                 and json.loads(c.attributes["gen_ai.output.messages"])[0].get("finish_reason") == "stop"),
+                (f"{key} chat is a chat operation", c.attributes.get("gen_ai.operation.name") == "chat"),
                 (f"{key} chat is in the agent's session",
                  c.attributes.get("session.id") and c.attributes.get("session.id") == a.attributes.get("session.id")),
                 (f"{key} chat carries the agent id", c.attributes.get("agent_id") == a.attributes.get("agent_id")),
                 (f"{key} chat is marked replayed", c.attributes.get("moltbook.replayed") is True),
                 (f"{key} chat names its model", c.attributes.get("gen_ai.request.model") == scope_ingest.REPLAY_MODEL),
             ]
+
+        post_said = ("user", "asker", "NYU or ASU?\n\nWhich university should I choose?")
+        texts = {k: by_comment[k].attributes.get("ioa_observe.entity.output") for k in ("c1", "c2")}
+        checks += [
+            ("post chat input is the post", said(chat_by["post"], "input") == [post_said]),
+            ("c1 chat input is the post only", said(chat_by["c1"], "input") == [post_said]),
+            ("c2 chat input is the post and the earlier reply on its level",
+             said(chat_by["c2"], "input") == [post_said, ("user", "alice", texts["c1"])]),
+            ("c3 chat input is the post and the comment it answers, not c2 from another branch",
+             said(chat_by["c3"], "input") == [post_said, ("user", "alice", texts["c1"])]),
+        ]
+        long, own = "x" * 5000, scope_ingest._messages(
+            {"author": "asker", "title": "T", "content": "B"},
+            [{"id": "1", "parent_id": "", "author": "alice", "content": "x" * 5000},
+             {"id": "2", "parent_id": "1", "author": "asker", "content": "ok"},
+             {"id": "3", "parent_id": "2", "author": "alice", "content": "later"}], 2)
+        checks.append(("an author's own earlier comment is an assistant message, and nothing is cut",
+                       [(m["role"], m["name"], m["parts"][0]["content"]) for m in own]
+                       == [("user", "asker", "T\n\nB"), ("assistant", "alice", long), ("user", "asker", "ok")]))
 
     # A live protocol turn (accord_runner / concord_script_runner with SCOPE_AGENT_TURNS=bridge): record_turn(chat=True).
     exporter.clear()
@@ -168,9 +253,9 @@ def main() -> int:
     checks.append(("record_turn(chat=True): one chat span, under the agent's turn",
                    l_agent is not None and len(l_chats) == 1 and l_chats[0].parent.span_id == l_agent.context.span_id))
     if l_agent is not None and l_chats:
-        checks.append(("record_turn(chat=True): chat input is the request, output the reply",
-                       l_chats[0].attributes.get("gen_ai.input.messages") == "Request to alice: frame the problem."
-                       and l_chats[0].attributes.get("gen_ai.output.messages") == "FRAME: we must cut cost."))
+        checks.append(("record_turn(chat=True): chat input is the bridge's request, output the agent's reply",
+                       said(l_chats[0], "input") == [("user", obs.INITIATOR, "Request to alice: frame the problem.")]
+                       and said(l_chats[0], "output") == [("assistant", "alice", "FRAME: we must cut cost.")]))
         checks.append(("record_turn(chat=True): chat starts after its agent span", l_agent.start_time < l_chats[0].start_time))
 
     exporter.clear()

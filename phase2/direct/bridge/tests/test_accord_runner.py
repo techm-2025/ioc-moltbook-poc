@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(V3, "hermes", "agents", "common", "plugins", "io
 os.environ["ACCORD_EMBEDDING"] = "off"
 os.environ.setdefault("ACCORD_VENDOR_DIR", os.path.join(V3, "vendor", "accord"))
 
+import protocol_turns  # noqa: E402
 import accord_runner  # noqa: E402
 from accord_runner import AccordRunner, parse_reply, render_contract, wrap_request  # noqa: E402
 import accord as participant  # noqa: E402  (the plugin's ACCORD side: what each agent runs)
@@ -169,21 +170,61 @@ def _capture_turns(test_case, module, agent_turns):
     return calls
 
 
+def _capture_protocol_turns(test_case):
+    """Records every turn the standard format would send (protocol_turns.py), with SCOPE_AGENT_TURNS=bridge."""
+    calls = []
+    real, old = protocol_turns.record_protocol_turn, os.environ.get("SCOPE_AGENT_TURNS")
+
+    def recording(agent, text, messages, **kw):
+        calls.append({"agent": agent, "text": text, "messages": messages, "id": f"span-{len(calls)}", **kw})
+        return calls[-1]["id"], "trace"
+
+    protocol_turns.record_protocol_turn = recording
+    os.environ["SCOPE_AGENT_TURNS"] = "bridge"
+
+    def restore():
+        protocol_turns.record_protocol_turn = real
+        if old is None:
+            os.environ.pop("SCOPE_AGENT_TURNS", None)
+        else:
+            os.environ["SCOPE_AGENT_TURNS"] = old
+
+    test_case.addCleanup(restore)
+    return calls
+
+
 class AccordTests(unittest.TestCase):
     def test_bridge_records_each_agent_reply_as_that_agents_turn(self):
-        calls = _capture_turns(self, accord_runner, "bridge")
+        plain = _capture_turns(self, accord_runner, "bridge")
+        calls = _capture_protocol_turns(self)
         result, _ = run_accord(accord_models())
         self.assertEqual(result["status"], "locked", result.get("error"))
-        replies = [c for c in calls if c["entry"].get("from") in NAMES]
-        self.assertEqual({c["entry"]["from"] for c in replies}, set(NAMES))
+        self.assertEqual(plain, [], "bridge mode records the standard format only")
+        by_id = {c["id"]: c for c in calls}
+        replies = [c for c in calls if c["agent"] in NAMES]
+        self.assertEqual({c["agent"] for c in replies}, set(NAMES))
         for c in replies:
-            self.assertTrue(c["chat"], "an agent turn carries its model-call span")
-            self.assertTrue(c["prior"], "an agent turn's input is the request it answers")
-            self.assertIn(c["entry"]["from"], c["prior"].splitlines()[0])   # the request named that agent
-            self.assertTrue(c["entry"]["display"])
-        phases = {c["entry"]["phase"] for c in replies}
-        self.assertTrue({"convene", "ground", "verify"} <= phases and any(p.startswith("frame") for p in phases), phases)
-        self.assertFalse(any(c["chat"] for c in calls if "from" not in c["entry"]), "bridge turns have no model call")
+            request = by_id[c["reads"][0][0]]
+            self.assertEqual(len(c["reads"]), 1, "a reply links to the one request it answers")
+            self.assertEqual((request["agent"], request["phase"]), ("accord_protocol", c["phase"]))
+            heads = ["PROBLEM STATEMENT", "PROTOCOL", "INPUT FROM THE BRIDGE", "TASK"]
+            self.assertEqual([h for h in c["ask"].split("\n") if h in heads], heads)
+            self.assertIn(f"Phase: {c['phase']}\n", c["ask"])
+            self.assertTrue(any(request["text"] in m["parts"][0]["content"] for m in c["messages"]), "it holds that request")
+            self.assertNotIn("<accord-", c["text"])                       # plain text, not the wire envelope
+            self.assertLess(c["start"], c["end"])
+        phases = {c["phase"] for c in replies}
+        self.assertTrue({"CONVENE", "FRAME", "GROUND", "VERIFY"} <= phases, phases)
+        steps = [c for c in calls if c["agent"] == "accord_protocol"]
+        self.assertEqual(len(steps) + len(replies), len(calls))
+        for step in steps[1:]:
+            self.assertTrue(step["reads"], step["phase"])
+            self.assertTrue(all(by_id[r[0]]["agent"] in NAMES for r in step["reads"]), "a step links only to replies")
+        lock = calls[-1]
+        self.assertEqual(lock["phase"], "LOCK")
+        self.assertTrue(lock["text"].startswith("ACCORD outcome: intent locked with "), lock["text"])
+        self.assertEqual(lock["result"]["tool"], "accord_lock")
+        self.assertEqual(lock["result"]["output"]["status"], "INTENT-LOCKED")
 
     def test_agents_mode_leaves_the_replies_to_the_agents(self):
         calls = _capture_turns(self, accord_runner, "agents")
@@ -296,6 +337,13 @@ class AccordTests(unittest.TestCase):
         self.assertIn("Choose between NYU and Arizona State University", text)
         for term in KEY_TERMS:
             self.assertIn(term, text)
+
+    def test_the_concord_context_gets_every_point_and_each_meaning_of_an_open_term(self):
+        text = render_contract({"problem_frame": [{"text": f"Point {i}."} for i in range(20)], "glossary": [
+            {"term": "ledger", "status": "flagged", "variants": [{"agent": "a", "definition": "a log"},
+                                                                  {"agent": "b", "definition": "a queue"}]}]})
+        self.assertIn("Point 19.", text)
+        self.assertIn("- ledger: flagged\n  - a means: a log\n  - b means: a queue", text)
 
 
 def _record_calls(test_case):

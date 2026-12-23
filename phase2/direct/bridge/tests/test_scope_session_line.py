@@ -142,12 +142,15 @@ class Topology(unittest.TestCase):
     def test_nodes_are_recorded_agent_ids_and_edges_join_them(self):
         bridge, _ = make_bridge()
         graph = json.loads(json.dumps(bridge.topology()))
-        self.assertEqual(set(graph["nodes"]), {"moltbook_bridge", *AGENTS})
+        # The final format is the default: the protocols' own steps are nodes between the bridge and the agents.
+        self.assertTrue(observability.bridge_records_agent_turns())
+        self.assertEqual(set(graph["nodes"]), {"moltbook_bridge", "accord_protocol", "concord_protocol", *AGENTS})
         edges = {(e["source"], e["target"]) for e in graph["edges"]}
         for a in AGENTS:
-            self.assertIn(("moltbook_bridge", a), edges)
-            self.assertIn((a, "moltbook_bridge"), edges)
-            for b in AGENTS:                      # a star: no specialist-to-specialist edges
+            for p in ("accord_protocol", "concord_protocol"):
+                self.assertIn((p, a), edges)
+                self.assertIn((a, p), edges)
+            for b in AGENTS:                      # no specialist-to-specialist edges
                 self.assertNotIn((a, b), edges)
         self.assertNotIn("consensus_summarizer", graph["nodes"])   # a tool of the bridge, not an agent
         self.assertFalse(any(s == t for s, t in edges))

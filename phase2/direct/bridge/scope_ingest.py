@@ -1,13 +1,16 @@
 """
 Inject one Moltbook post (and its comment thread) into SCOPE as a session.
 
+FINAL FORMAT, 2026-12-23 (docs/SCOPE.md, "Final format"). A change here makes new sessions incomparable with earlier ones.
+
 SCOPE only reads OpenTelemetry spans made by the AGNTCY Observe SDK, so this module builds a span tree via
 `observability.py`: one SCOPE session per post, with one `<author>.agent` span for the post and one per comment, all
 under one graph span. Each reply's handoff source is the comment it answers (SCOPE's reply link). A comment's input
-is Amlan's context for it (track_a.py: the thread's topic, the comment it answers, its branch and the latest turns)
-and its output its own text, both plain. Inside each turn's agent span, one `moltbook-replay.chat` span carries
-the same input and output as an LLM call (see `observability.emit_chat`): SCOPE's symbolic extractor reads claims only from LLM
-calls, so without it a thread yields tasks but no claims, and every claim-based failure rule (CE-1, CC-3, DC-3, ...)
+is its trail (the post and every comment down to the one it answers) and the latest earlier replies to that same
+comment (`_context`), and its output its own text, both plain. Inside each turn's agent span, one `moltbook-replay.chat` span carries
+the turn as an LLM call (see `observability.emit_chat`), in OpenTelemetry's GenAI message format: its input is the
+same comments as messages (`_messages`), uncut, its output the comment. SCOPE's symbolic
+extractor reads claims only from LLM calls, so without it a thread yields tasks but no claims, and every claim-based failure rule (CE-1, CC-3, DC-3, ...)
 stays silent. SCOPE_INGEST_LLM_SPANS=0 leaves it out. Spans keep the gaps between the real `created_at` times, moved forward so the post lands at ingest time
 (SCOPE_INGEST_ORIGINAL_TIMES=1 keeps the real dates). Moltbook ids go on the spans as
 `moltbook.*` attributes, and the post id also as `gen_ai.conversation.id`.
@@ -31,7 +34,7 @@ import json
 import os
 import sys
 import time
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import observability as obs
 import track_a
@@ -139,12 +142,79 @@ def _pin_time(span, start_ns: int, end_ns: int) -> None:
 REPLAY_MODEL = obs.REPLAY_MODEL   # the LLM SCOPE shows for the replayed turns (obs.emit_chat); no model is called
 
 
+SAME_LEVEL = 3   # how many earlier replies to the same comment go into a comment's input, the latest ones
+
+
+def _parents(post: Dict[str, Any], thread: List[Dict[str, Any]]) -> List[int]:
+    """The index in `thread` of the comment each comment answers; -1 is the post, also when its parent is not in the
+    thread we have or comes later."""
+    index: Dict[str, int] = {}
+    out = []
+    for i, c in enumerate(thread):
+        out.append(index.get(c["parent_id"], -1))
+        if c["id"]:
+            index[c["id"]] = i
+    return out
+
+
+def _context(parents: List[int], index: int) -> Tuple[List[int], List[int]]:
+    """The comments in the input of `thread[index]`: its trail, from the top-level comment down to the one it answers
+    (empty when it answers the post), and the latest `SAME_LEVEL` earlier replies to that same comment."""
+    trail = []
+    at = parents[index]
+    while at >= 0:
+        trail.append(at)
+        at = parents[at]
+    return trail[::-1], [i for i in range(index) if parents[i] == parents[index]][-SAME_LEVEL:]
+
+
+def _post_text(post: Dict[str, Any]) -> str:
+    return "\n\n".join(part for part in (post["title"], post["content"]) if part)
+
+
+def _messages(post: Dict[str, Any], thread: List[Dict[str, Any]], index: int) -> List[Dict[str, Any]]:
+    """The input of `thread[index]` as messages: the post (title and text), its trail, then the earlier replies on its
+    level (`_context`). The author's own comments have the role `assistant`, everyone else's `user`. The post's own
+    turn is index -1: its input is the post."""
+    messages = [obs.chat_message("user", _post_text(post), post["author"])]
+    if index < 0:
+        return messages
+    who = thread[index]["author"]
+    trail, level = _context(_parents(post, thread), index)
+    return messages + [obs.chat_message("assistant" if thread[i]["author"] == who else "user",
+                                        thread[i]["content"], thread[i]["author"]) for i in trail + level]
+
+
+def comment_inputs(post: Dict[str, Any], thread: List[Dict[str, Any]]) -> Dict[str, str]:
+    """The same input as labelled plain text, by comment id. Turn n is `thread[n - 1]`; the post is turn 0."""
+    parents = _parents(post, thread)
+    out = {}
+    for index, comment in enumerate(thread):
+        trail, level = _context(parents, index)
+        sections = [f"Original Post (@{post['author']}):\n{_post_text(post)}"]
+        if trail[:-1]:
+            sections.append("Thread Trail:\n" + "\n".join(
+                f"- [Level {n}, Turn {i + 1}, @{thread[i]['author']}]: {thread[i]['content']}"
+                for n, i in enumerate(trail[:-1], start=1)))
+        if trail:
+            i = trail[-1]
+            sections.append(f"Replying To (Level {len(trail)}, Turn {i + 1}, @{thread[i]['author']}):\n"
+                            f"{thread[i]['content']}")
+        else:
+            sections.append(f"Replying To: the original post (@{post['author']})")
+        if level:
+            sections.append(f"Earlier Replies on the Same Level (Level {len(trail) + 1}):\n" + "\n".join(
+                f"- [Turn {i + 1}, @{thread[i]['author']}]: {thread[i]['content']}" for i in level))
+        out[comment["id"]] = "\n\n".join(sections)
+    return out
+
+
 def _turn(text: str, prior: str, attrs: Dict[str, Any], start_ns: int,
-          replies_to: Optional[tuple], ids: Dict[str, tuple], key: str):
+          replies_to: Optional[tuple], ids: Dict[str, tuple], key: str, messages: List[Dict[str, Any]]):
     """An agent body for one post or comment: it records the real text, not a model call.
 
-    Input is `prior` (the post's title, or a comment's context) and output its own text, both plain. `replies_to`
-    is the (span id, trace id) of the parent turn: it replaces the SDK's handoff source, which is the agent span
+    Input is `prior` (the post's title and text, or a comment's context) and output its own text, both plain;
+    `messages` is the input of its model call. `replies_to` is the (span id, trace id) of the parent turn: it replaces the SDK's handoff source, which is the agent span
     that ran just before (the previous comment in time), with the comment this one actually answers. Its own ids
     go into `ids[key]` for its replies."""
 
@@ -161,7 +231,7 @@ def _turn(text: str, prior: str, attrs: Dict[str, Any], start_ns: int,
                 span.set_attribute(HANDOFF_SPANS, (replies_to[0],))
                 span.set_attribute(HANDOFF_TRACES, (replies_to[1],))
             _pin_time(span, start_ns, start_ns + TURN_SPAN_NS)
-            obs.emit_chat(span, prior, text, start_ns, TURN_SPAN_NS)
+            obs.emit_chat(span, messages, text, start_ns, TURN_SPAN_NS)
         obs._plain_output(text)
         return text
 
@@ -176,7 +246,7 @@ def ingest_moltbook_post(
 ) -> Optional[str]:
     """Send one Moltbook post (and its comments) to SCOPE as one session.
 
-    `inputs` are the comments' inputs by comment id; by default each comment's Track A context.
+    `inputs` are the comments' inputs by comment id; by default `comment_inputs`.
     Returns the SCOPE session id, or None when tracing is off (then nothing is sent).
     """
     raw_comments = comments if comments is not None else (post.get("post", post).get("comments") or [])
@@ -185,7 +255,7 @@ def ingest_moltbook_post(
     if not p["id"] and not p["content"]:
         raise ValueError("post has neither an id nor any content")
     if inputs is None:
-        inputs = track_a.comment_inputs(p, thread)
+        inputs = comment_inputs(p, thread)
 
     if not obs.init_observability(app_name):
         print("SCOPE tracing is off (set OTLP_HTTP_ENDPOINT); nothing sent.")
@@ -226,13 +296,13 @@ def _run_graph(post_id: str, title: str, comments: int, post: Dict[str, Any],
     ids: Dict[str, tuple] = {}
     obs.call_agent(
         post["author"],
-        _turn(post["content"], post["title"],
+        _turn(post["content"], obs.goal_text(post),
               {**common, "moltbook.kind": "post", "moltbook.created_at": post["created_at"]},
-              times[0] if real_times else 0, None, ids, "post"),
+              times[0] if real_times else 0, None, ids, "post", _messages(post, thread, -1)),
         title=post["title"],
     )
 
-    for c, start_ns in zip(thread, times[1:]):
+    for index, (c, start_ns) in enumerate(zip(thread, times[1:])):
         parent = c["parent_id"] if c["parent_id"] and c["parent_id"] != post["id"] else "post"
         missing = parent not in ids  # its parent is not in the thread we have (or came later): answer the post
         if missing:
@@ -244,7 +314,7 @@ def _run_graph(post_id: str, title: str, comments: int, post: Dict[str, Any],
                    "moltbook.comment.parent_id": c["parent_id"] or post["id"],
                    "moltbook.comment.parent_missing": True if missing else None,
                    "moltbook.created_at": c["created_at"]},
-                  start_ns if real_times else 0, ids.get(parent), ids, c["id"]),
+                  start_ns if real_times else 0, ids.get(parent), ids, c["id"], _messages(post, thread, index)),
             post_id=post["id"],
             comment_id=c["id"],
         )
@@ -253,10 +323,67 @@ def _run_graph(post_id: str, title: str, comments: int, post: Dict[str, Any],
     return {"post_id": post["id"], "comments": len(thread), "real_times": real_times, "time_shift_s": shift_ns / 1e9}
 
 
-def fetch_moltbook_post(post_id: str, submolt: Optional[str] = None) -> Dict[str, Any]:
+def read_all_comments(client: Any, post_id: str) -> List[Dict[str, Any]]:
+    """Every comment on a post, as a flat list with parent ids and no repeats (GET requests only).
+
+    Moltbook pages the top-level comments (100 at most, then `next_cursor` while `has_more`); each brings its whole
+    reply tree. A page that can't be read raises, so a thread is never cut short without anyone noticing.
+    """
+    out: List[Dict[str, Any]] = []
+    seen = set()
+
+    def walk(items: Sequence[Dict[str, Any]], parent: str) -> None:
+        for c in items or []:
+            if not isinstance(c, dict):
+                continue
+            cid = str(c.get("id") or "")
+            replies = c.get("replies") or c.get("children") or []
+            if not cid or cid not in seen:
+                seen.add(cid)
+                flat = {k: v for k, v in c.items() if k not in ("replies", "children")}
+                out.append({**flat, "parent_id": str(c.get("parent_id") or parent or "")})
+            walk(replies, cid)
+
+    cursor, cursors, page = None, set(), 0
+    while True:
+        page += 1
+        params = {"limit": 100, **({"cursor": cursor} if cursor else {})}
+        try:
+            data = client._get(f"/posts/{post_id}/comments", params=params)
+        except Exception as e:
+            raise RuntimeError(f"could not read page {page} of the comments on post {post_id}, "
+                               f"so the thread is incomplete: {e}") from e
+        if not isinstance(data.get("comments"), list):
+            raise RuntimeError(f"page {page} of the comments on post {post_id} has no comment list")
+        before = len(out)
+        walk(data["comments"], "")
+        if not data.get("has_more"):
+            return out
+        cursors.add(cursor)
+        cursor = data.get("next_cursor")
+        if not cursor:
+            raise RuntimeError(f"Moltbook says post {post_id} has more comments after page {page} but gives no cursor")
+        if cursor in cursors or len(out) == before:
+            print(f"WARNING: comment paging on post {post_id} stopped at page {page}: it only repeats", file=sys.stderr)
+            return out
+
+
+def drop_deleted(comments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Leave out deleted comments (`is_deleted`) nobody answered. One with a real reply below it stays, so that the
+    reply links hold; one whose only replies are left out goes too."""
+    while True:
+        answered = {c["parent_id"] for c in comments}
+        kept = [c for c in comments if not (c.get("is_deleted") and c.get("id") and str(c["id"]) not in answered)]
+        if len(kept) == len(comments):
+            return kept
+        comments = kept
+
+
+def fetch_moltbook_post(post_id: str, submolt: Optional[str] = None, whole_thread: bool = False) -> Dict[str, Any]:
     """Read one post and its comments from Moltbook (GET requests only; nothing is posted).
 
-    Tries GET /posts/<id> first; falls back to scanning the submolt feed if that's refused.
+    Tries GET /posts/<id> first; falls back to scanning the submolt feed if that's refused. `whole_thread` (the ingest
+    path) reads every page of comments and leaves out unanswered deleted ones; otherwise only the first page is read.
     """
     from bridge_service import MoltbookClient, make_config_from_env  # the bridge image has its dependencies
 
@@ -274,7 +401,17 @@ def fetch_moltbook_post(post_id: str, submolt: Optional[str] = None) -> Dict[str
         post = next((p for p in feed.get("posts", []) if str(p.get("id")) == str(post_id)), {})
     if not post.get("id"):
         raise LookupError(f"Moltbook post {post_id} not found")
-    if not post.get("comments"):
+    if whole_thread:
+        comments = read_all_comments(client, post_id)
+        post["comments"] = drop_deleted(comments)
+        kept = sum(bool(c.get("is_deleted")) for c in post["comments"])
+        print(f"Comments on post {post_id}: read {len(comments)}, left out {len(comments) - len(post['comments'])} "
+              f"deleted without replies, kept {kept} deleted with replies", file=sys.stderr)
+        shown = post.get("comment_count")
+        if shown is not None and shown != len(comments):
+            print(f"WARNING: Moltbook shows {shown} comments on post {post_id}, but {len(comments)} could be read",
+                  file=sys.stderr)
+    elif not post.get("comments"):
         post["comments"] = client._get(f"/posts/{post_id}/comments", params={"limit": 100}).get("comments", [])
     return post
 
@@ -282,14 +419,18 @@ def fetch_moltbook_post(post_id: str, submolt: Optional[str] = None) -> Dict[str
 def ingest_moltbook_post_by_id(post_id: str, app_name: Optional[str] = None,
                                submolt: Optional[str] = None) -> Optional[str]:
     """Fetch a Moltbook post by id (with its comments) and send it to SCOPE. Returns the SCOPE session id."""
-    return ingest_moltbook_post(fetch_moltbook_post(post_id, submolt), app_name=app_name)
+    return ingest_moltbook_post(fetch_moltbook_post(post_id, submolt, whole_thread=True), app_name=app_name)
+
+
+def _corpus_inputs(post: Dict[str, Any], comments: List[Dict[str, Any]]) -> Dict[str, str]:
+    return comment_inputs(normalise_post(post), normalise_comments(comments))
 
 
 def ingest_corpus_thread(corpus_id: str, *, run_tag: str, receipts: str,
                          manifest: str = track_a.DEFAULT_MANIFEST) -> Optional[str]:
     """Send one of Amlan's labelled threads to SCOPE (its labels never leave his loader) and record a receipt in
     his format for his scorer. Returns the SCOPE session id."""
-    post, comments, inputs = track_a.corpus_thread(track_a.load_thread(corpus_id, manifest))
+    post, comments, inputs = track_a.corpus_thread(track_a.load_thread(corpus_id, manifest), _corpus_inputs)
     app = os.getenv("OBSERVE_APP_NAME", "moltbook-corpus")
     sid = ingest_moltbook_post(post, comments, app_name=app, inputs=inputs)
     if sid:
@@ -331,16 +472,17 @@ def _main(argv: List[str]) -> None:
     args = _parse(argv)
     if args.corpus_id:
         if args.dry_run:
-            post, comments, inputs = track_a.corpus_thread(track_a.load_thread(args.corpus_id, args.manifest))
+            post, comments, inputs = track_a.corpus_thread(track_a.load_thread(args.corpus_id, args.manifest),
+                                                           _corpus_inputs)
             _show(post, comments, inputs, f"{args.corpus_id} (checksum ok): ")
             return
         sid = ingest_corpus_thread(args.corpus_id, run_tag=args.run_tag, receipts=args.receipts,
                                    manifest=args.manifest)
     elif args.post_id:
         if args.dry_run:
-            raw = fetch_moltbook_post(args.post_id)
+            raw = fetch_moltbook_post(args.post_id, whole_thread=True)
             post, comments = normalise_post(raw), normalise_comments(raw.get("comments"))
-            _show(post, comments, track_a.comment_inputs(post, comments), "")
+            _show(post, comments, comment_inputs(post, comments), "")
             return
         sid = ingest_moltbook_post_by_id(args.post_id)
     else:

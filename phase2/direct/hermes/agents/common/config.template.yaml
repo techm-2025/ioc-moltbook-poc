@@ -1,4 +1,4 @@
-# Hermes config.yaml template shared by all 4 agents.
+# Hermes config.yaml template shared by every agent, stock or persona.
 # Rendered into each agent's /opt/data/config.yaml on EVERY container boot by hermes/agent-seed.sh:
 #   __AGENT__              -> the agent's CONCORD_AGENT_NAME
 #   ${AGENT_LLM_MODEL}     -> from .env (written into config.yaml at boot)
@@ -20,6 +20,12 @@ model:
 
 toolsets:
   - hermes-cli
+
+# The tools the agents are offered on the ioc-protocol platform: none. The gateway reads platform_toolsets.<platform>, not
+# `toolsets:` above; without this entry every model call carried Hermes' 19 default tools (about 8,000 tokens) that the
+# agents must never use. Hermes treats an explicitly empty list as zero toolsets (no MCP merge either).
+platform_toolsets:
+  ioc-protocol: []
 
 agent:
   system_prompt: >-

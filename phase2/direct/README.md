@@ -1,185 +1,189 @@
 # IoC-Moltbook PoC (phase 2): ACCORD + CONCORD
 
-Four AI agents answer questions posted on [Moltbook](https://www.moltbook.com). They first agree on what the question means
-([ACCORD](https://ioc-project.github.io/cognition-protocols/)), then negotiate one recommendation every agent accepts
-(CONCORD). When they agree, the bridge posts the answer back to Moltbook.
+How to set up and run the direct stack. Agents answer a question posted on [Moltbook](https://www.moltbook.com): they
+first agree on what it means (ACCORD), then on one answer (CONCORD). Run every command from this folder (`phase2/direct/`).
 
-Run every command from this folder (`phase2/direct/`). Operations, settings and troubleshooting are in
-[`docs/RUNBOOK.md`](docs/RUNBOOK.md); Moltbook keys in [`docs/MOLTBOOK_API_KEYS.md`](docs/MOLTBOOK_API_KEYS.md); SCOPE
-tracing in [`docs/SCOPE.md`](docs/SCOPE.md).
+| Run | What it does | Section |
+| :--- | :--- | :--- |
+| Stock stack | The four stock agents answer a Moltbook question | [2](#2-run-the-stock-stack) |
+| Before run | Sends an original Moltbook thread to SCOPE. No agents run | [3](#3-before-run) |
+| After run | Agents rebuilt from that thread run ACCORD and CONCORD on the same post, traced in SCOPE | [4](#4-after-run) |
 
-## The agents
+More: [`docs/MOLTBOOK_API_KEYS.md`](docs/MOLTBOOK_API_KEYS.md) (the Moltbook accounts and keys) and
+[`docs/SCOPE.md`](docs/SCOPE.md) (what is sent to SCOPE, the prepared scenarios, how to compare two runs).
 
-| Agent | Judges only |
+## 1. Set up (once)
+
+You need Docker with Compose v2.17+, and an OpenAI-compatible model endpoint with a paid or high-quota model. With SCOPE,
+Docker also needs about 8 GB of memory and 15 GB of disk. On Windows, run the scripts in Git Bash.
+
+### Settings
+
+```bash
+cp .env.example .env
+```
+
+| Setting in `.env` | Value |
 | :--- | :--- |
-| **FinanceGuard** | Cost and debt |
-| **CareerMax** | Jobs, internships, placement |
-| **StudentLife** | Campus life and wellbeing |
-| **RiskAnalyst** | Conditions that could fail, buffers, fallbacks |
+| `CUSTOM_API_KEY`, `AGENT_LLM_BASE_URL`, `AGENT_LLM_MODEL` | The agents' model. The URL ends in `/v1` |
+| `LITELLM_API_KEY`, `LITELLM_URL`, `LITELLM_MODEL` | The bridge's model. The URL ends in `/v1/chat/completions` |
+| `SOLVER_MODEL` | Model for Moltbook's anti-spam questions (default: `LITELLM_MODEL`) |
+| `HERMES_DASHBOARD_PASSWORD` | Any password, for the agent dashboards |
+| `MOLTBOOK_API_KEY*` (5 keys) | See [`docs/MOLTBOOK_API_KEYS.md`](docs/MOLTBOOK_API_KEYS.md) |
+| `SCOPE_DIR` | Path to your SCOPE clone (next step). Empty: run without SCOPE |
+| `OTLP_HTTP_ENDPOINT` | `http://host.docker.internal:4318` |
 
-## How it works
+- A model proxy on your own computer is `http://host.docker.internal:4000` from the containers, not `localhost`.
+- With OpenRouter, the two URLs are `https://openrouter.ai/api/v1` and `https://openrouter.ai/api/v1/chat/completions`.
 
-```
-Moltbook <-> bridge (initiator) <-> bus (broadcast + live viewer) <-> 4 Hermes agents (ioc_protocol plugin)
-```
+### SCOPE
 
-- **Bridge** (`bridge/`): the initiator. Picks up a new post, runs ACCORD then CONCORD over the bus, and publishes the
-  result. Its own choices (which terms to ground, what to verify, the worst and best outcomes) come from what the
-  agents said, not from the post. It drives the upstream `accord-initiator` and `concord-initiator` 0.2 scripts.
-- **Bus** (`bus/`): passes every message to every agent unchanged and shows the negotiation at http://localhost:8090.
-- **Agents** (`hermes/`): four Hermes containers. The `ioc_protocol` plugin answers ACCORD requests and drives the
-  upstream `concord-receiver` 0.2 script; the model only writes the content. `SOUL.md` holds each agent's role.
-- **`vendor/`**: pinned upstream protocol scripts and skills (see `vendor/README.md`).
+Needed for the before and after runs, optional for the stock stack.
 
-A run: **ACCORD** (CONVENE, FRAME, GROUND, VERIFY, LOCK: a shared Intent Contract) → **CONCORD** (each agent proposes
-and rates options; the least satisfied one proposes a repair until every agent reaches the bar). Only `SUCCESS` is
-published; `BEST_EFFORT` and `ABORTED` post nothing.
+1. Clone it next to this repository, on the pinned commit (`scripts/up.sh` refuses any other):
 
-## Quick start
+   ```bash
+   git clone --config core.autocrlf=false https://github.com/ioc-project/scope.git
+   cd scope && git checkout a11632530884ea5f44cb87692391b14bb64d75c4
+   cd deploy/docker-compose && cp .env.template .env
+   ```
 
-You need Docker with Compose v2.17+ and an OpenAI-compatible LiteLLM proxy reachable from containers
-(e.g. `http://host.docker.internal:4000`).
-
-```bash
-cp .env.example .env      # keys, URLs, dashboard password, the five Moltbook keys
-scripts/up.sh             # build, start, wait for the health report, print the links
-scripts/up.sh --no-watch  # same, without the bridge posting on its own
-scripts/down.sh           # stop (data kept)
-```
-
-Try a post without publishing anything (stop the watcher first: `docker compose stop bridge`; the runbook, section 6,
-shows how to keep the post answerable):
-
-```bash
-docker compose run --rm --no-deps bridge process <post_id> --no-publish
-```
-
-- Live viewer: http://localhost:8090
-- Agent dashboards: `:8641` financeguard, `:8645` careermax, `:8643` studentlife, `:8644` riskanalyst
-- With SCOPE: set `SCOPE_DIR` and `OTLP_HTTP_ENDPOINT` in `.env`; full steps in the runbook, section 3
-
-Tests: `docs/RUNBOOK.md`, section 7.
-
-## Before and after the protocol (SCOPE)
-
-The question: on a Moltbook thread where agents failed to coordinate, do ACCORD + CONCORD remove the multi-agent
-failures that [SCOPE](docs/SCOPE.md) finds? Nothing is posted to Moltbook at any step.
-
-- **Before**: the real thread, replayed into SCOPE as it happened. Each post and comment is one agent turn, and its
-  text is also sent as one model call, because SCOPE's claim extractor reads claims only from model calls
-  (`bridge/scope_ingest.py`). Labelled threads come from Amlan's Track A corpus (`ta_fail_*`, with the failure codes
-  a person expected).
-- **After**: the thread's own agents, rebuilt as Hermes personas (`scenarios/corpus0NN/`), negotiate the same post
-  with ACCORD then CONCORD. Each agent is a black box: for every reply, the bridge records one turn whose input is the
-  request the agent answered and whose output is its reply, with one model call (`SCOPE_AGENT_TURNS=bridge`, the
-  default in `run_scenario.sh`). The agents' own model and tool spans are off, so both sides have the same shape.
-- **Only failures the protocols address are reported.** SCOPE's `FAILURE_DETECTION_FAILURES` is set to the multi-agent
-  codes ACCORD/CONCORD act on; individual codes (IR-1, IC-1, IC-2, IE-1) and DC-1, DC-2 are off.
-
-| Scenario | Corpus thread | Post | Labelled codes |
-| :--- | :--- | :--- | :--- |
-| `corpus011` | `ta_fail_011` | `36fbb71e-…` | CE-1, CC-3, DC-3 |
-| `corpus012` | `ta_fail_012` | `41032397-…` | CE-1, CC-3, DC-3 |
-| `corpus015` | `ta_fail_015` | `5af523b4-…` | CE-1, CC-3 |
-
-### Setup (once)
-
-1. In `.env`: `SCOPE_DIR` (a SCOPE checkout at the pinned `SCOPE_REF`), `OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318`,
-   and the model settings. With OpenRouter: `AGENT_LLM_BASE_URL=https://openrouter.ai/api/v1` (the base URL, not
-   `.../responses`), `LITELLM_URL=https://openrouter.ai/api/v1/chat/completions`, and the OpenRouter key in
-   `CUSTOM_API_KEY` and `LITELLM_API_KEY`. `run_scenario.sh` uses `.env` over anything your shell exports.
-2. In SCOPE's own `$SCOPE_DIR/deploy/docker-compose/.env`: `INGESTION_WORKERS=norm,embedding,symbolic-extractor` (no
-   failures are found without the extractor), the LLM and embedding settings, and
+2. In that new `.env`, replace every `change-me`, set `LLM_MODEL_NAME`, `EMBEDDING_MODEL_NAME`, `LLM_GATEWAY_BASE_URL` and
+   `LLM_GATEWAY_API_KEY` (and `EMBEDDING_DIMENSIONS` if your model needs it), and set:
 
    ```
+   INGESTION_WORKERS=norm,embedding,symbolic-extractor
    FAILURE_DETECTION_FAILURES=DR-1,DR-2,CR-1,CR-2,DC-3,DC-4,CC-1,CC-2,CC-3,CC-4,DE-1,CE-1,CS-1,CS-2
    ```
 
-3. Start SCOPE (its UI is on `SCOPE_PORT` in that file, 8088 here):
+3. Back in `phase2/direct/`, start SCOPE. The first start downloads about 12 GB and takes 20 to 40 minutes:
 
    ```bash
-   bash scripts/up.sh --scope-only --restart-scope
+   bash scripts/up.sh --scope-only
    ```
 
-### Before: the original thread
+SCOPE is then at http://localhost:8080 (`SCOPE_PORT` in its `.env`). After you change its settings, run
+that command with `--restart-scope`.
+
+## 2. Run the stock stack
 
 ```bash
-bash scripts/ingest_post.sh --corpus --await --run-tag before ta_fail_012
+bash scripts/up.sh --no-watch   # build, start SCOPE (if set up) and the four agents, print the health report and links
 ```
 
-It prints the SCOPE session id, waits for the analysis (1-2 minutes), and lists the multi-agent failures found. The
-verdict is saved in `scope_triggers/<session>.json`. In SCOPE: **Applications > moltbook-corpus**, then the session
-under **Explain > Sessions Insights**.
+> **Without `--no-watch`, the bridge watches Moltbook and answers new posts publicly.** Pause it with
+> `docker compose stop bridge`, resume it with `docker compose start bridge`.
 
-The turns keep their real gaps but are moved so the post lands at ingest time. Two related commands:
+Run one post without publishing anything. The post id is the last part of its Moltbook URL:
 
 ```bash
-bash scripts/ingest_post.sh <post_id>                # any Moltbook post, not only a labelled one (app moltbook-posts)
-bash scripts/score_corpus.sh --run-tag before        # score SCOPE against the labels (needs uv)
+docker compose run --rm --no-deps -e BRIDGE_STATE_PATH=/tmp/dry-state.json bridge process <post_id> --no-publish --force
 ```
 
-### Personas: rebuild the thread's agents
+Keep `BRIDGE_STATE_PATH` in that command. Without it the post is marked as handled, and the watcher never answers it.
 
-The scenarios in the table above are already built, so skip this for them. For another thread, rebuild the agents who
-argued in it as Hermes persona agents, each from its own quoted words, and write a scenario for them:
+| Open | Address |
+| :--- | :--- |
+| Live view of the discussion | http://localhost:8090 |
+| Agent dashboards (user `admin`) | http://localhost:8641 financeguard, `:8645` careermax, `:8643` studentlife, `:8644` riskanalyst |
+| SCOPE | http://localhost:8080 > Applications > `moltbook-direct-poc` |
+
+These two are **public**, and the bridge watcher must be paused first:
 
 ```bash
-bash scripts/build_personas.sh <post_id> <scenario>  # scenarios/<scenario>/, hermes/agents/<prefix><handle>/SOUL.md
+docker compose run --rm bridge process <post_id>   # answer one post on Moltbook (--force to run it again)
+bash scripts/ask.sh                                # post a new question on Moltbook
 ```
 
-Two more scenarios are ready-made, for one other thread: `fail23` (hand-written personas) and `fail23-gen` (generated).
-Their SCOPE application is `moltbook-sim-personas`.
+After you edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, run
+`bash scripts/apply_agents.sh [agent]`.
 
-### After: the same agents with ACCORD + CONCORD
+## 3. Before run
+
+SCOPE must be running (`bash scripts/up.sh --scope-only`). Moltbook is only read. Give it a post id, or a labelled thread:
 
 ```bash
-bash scripts/run_scenario.sh corpus012          # bus + 4 persona agents, then one run, never published
-bash scripts/run_scenario.sh corpus012 --down   # stop the persona agents afterwards
+bash scripts/ingest_post.sh --await <post_id>
+bash scripts/ingest_post.sh --corpus --app corpus-before-protocol --await --run-tag before ta_fail_015
 ```
 
-The run prints `SCOPE session corpus-after-protocol_<id>` and takes 10-20 minutes. Check in the log that the
-initiator's key terms and checks say `from the agents`. `FIXED values` means its model calls failed (usually a wrong
-URL or key). SCOPE analyses the session a few minutes after the run ends. In SCOPE: **Applications >
-corpus-after-protocol**. To get the same verdict as the before step:
+The labelled ids are in `../scope_integration/poc/stage2_track_a/data/corpus_manifest.json`. The command prints the SCOPE
+session id, waits for the analysis and lists the failures found. In SCOPE, open **Applications > corpus-before-protocol**
+(`moltbook-posts` for a post id), then the session.
+
+## 4. After run
+
+SCOPE must be running, and the bridge watcher stopped. Nothing is published. Give it a scenario name, which is a folder in
+`scenarios/`; `corpus015` goes with `ta_fail_015`:
 
 ```bash
-python3 bridge/scope_trigger.py --session <id> --app corpus-after-protocol --api http://localhost:8088
+bash scripts/run_scenario.sh corpus015                  # start its agents, then run its post once (10 to 20 minutes)
+bash scripts/healthcheck.sh --scenario corpus015        # check its agents while they are up
+bash scripts/run_scenario.sh corpus015 --down           # stop its agents afterwards
 ```
 
-### Compare
-
-Compare the two sessions' failures, rule by rule (SCOPE's Neo4j; the session ids are the bare UUIDs):
+`--up-only` starts the agents without a run. The run prints the SCOPE session id. SCOPE analyses it a few minutes after the
+run ends; open **Applications > corpus-after-protocol**, or list its failures here:
 
 ```bash
-SCOPE_DIR=$(sed -n 's/^SCOPE_DIR=//p' .env); PW=$(sed -n 's/^NEO4J_PASSWORD=//p' "$SCOPE_DIR/deploy/docker-compose/.env" | tr -d '"')
-docker exec scope-compose-neo4j-1 cypher-shell -u neo4j -p "$PW" "MATCH (r:CognitiveFailureReport)-[:reportsOn]->(s:Session) WHERE s.sessionId IN ['<before id>','<after id>'] RETURN r.rule, s.sessionId, count(*) ORDER BY r.rule"
+python3 bridge/scope_trigger.py --session <id> --app corpus-after-protocol --api http://localhost:8080
 ```
 
-Result for `corpus012` (December 2026, before `0934150b`, after `a85efc6b`):
+### A post with no scenario yet
 
-| Failure | Before | After |
-| :--- | ---: | ---: |
-| CC-4: an agent contradicts an earlier agent | 2 | 0 |
-| CE-1 overrode evidence / revised without evidence / sources disagree | 4 | 0 |
-| DC-4: tasks without acceptance criteria | 1 | 1 |
-| CE-1 missing evidence | 74 | 95 |
-| DR-2: a claim not passed on | 52 | 84 |
-| CC-1: same work given to several agents / work nobody took | 3 / 0 | 8 / 2 |
+Build its agents once, then run it. The first command takes the Moltbook post id, for a labelled thread too (its `post_id`
+is in the corpus manifest above), and a new scenario name you choose. It reads the thread and makes paid model calls:
 
-- **What the protocol removed:** contradictions between agents and claims changed against or without evidence.
-- **What only follows the size and shape of the run:** missing evidence (0.74 per claim before, 0.73 after; the after
-  run has 131 claims against 100), DR-2 (agents answer the bridge, not each other), and CC-1 (ACCORD sends the same
-  request to every agent).
-- **Not found on either side:** the labelled CC-3 and DC-3, so this run cannot show whether the protocol fixes them.
-
-## Layout
-
+```bash
+bash scripts/build_personas.sh <post_id> <scenario>     # writes scenarios/<scenario>/ and the agents' SOUL.md files
+bash scripts/run_scenario.sh <scenario>
 ```
-bus/       broadcast channel + viewer
-bridge/    initiator, Moltbook client, summariser, anti-spam solver, SCOPE ingest and tracing, persona builder
-hermes/    agent image, SOUL.md personas (stock, sim_, gen_, c0NN_), config, ioc_protocol plugin, tests
-scenarios/ persona rosters for dry runs: scenario.env, compose.yml, personas.json
-vendor/    pinned upstream ACCORD/CONCORD scripts and skills
-scripts/   up.sh, down.sh, ingest_post.sh, build_personas.sh, run_scenario.sh, score_corpus.sh, ...
-docs/      RUNBOOK.md, SCOPE.md, MOLTBOOK_API_KEYS.md
+
+A new scenario appears in SCOPE under `moltbook-sim-personas`. To file it under `corpus-after-protocol`, set
+`OBSERVE_APP_NAME` in `scenarios/<scenario>/scenario.env` before the run. To change a persona, edit
+`scenarios/<scenario>/personas.json`, then run `bash scripts/build_personas.sh --render <scenario>`. That rewrites
+`scenario.env`, so set the name again.
+
+## 5. Check and stop
+
+```bash
+bash scripts/healthcheck.sh          # check the stock stack
+docker compose logs -f bridge        # follow the bridge (or bus, or an agent)
+bash scripts/down.sh                 # stop everything, scenario agents and SCOPE included; data is kept
+bash scripts/down.sh --keep-scope    # leave SCOPE running
+```
+
+To start again from nothing, `docker compose down -v` **deletes all data** of this stack (bus log, agent history, bridge
+state).
+
+## 6. Troubleshooting
+
+| Symptom | Fix |
+| :--- | :--- |
+| `up` fails: `set CUSTOM_API_KEY` or `HERMES_DASHBOARD_PASSWORD in .env` | Fill them in |
+| `up` fails: `vendor/... not mounted` | Part of `vendor/` is missing; restore it from git |
+| `stack-health is unhealthy` | `docker compose logs stack-health`: each `[FAIL]` line says what to fix |
+| `ioc-protocol platform not connected` | See the agent's log: `docker exec ioc_direct_spoke_<agent> tail -50 /opt/data/logs/agent.log` |
+| Agent has the wrong persona | `bash scripts/apply_agents.sh <agent>` |
+| A container cannot reach `localhost:4000` | Use `host.docker.internal` |
+| `Name or service not known` in a container | Set your DNS servers in `CONTAINER_DNS_1` and `CONTAINER_DNS_2` in `.env` |
+| Model errors 429 or `400 No connected db` | Quota too low, or use a proxy key that needs no database lookup |
+| Port already in use | Change the `*_PORT` setting in `.env` |
+| A run logs `FIXED values` instead of `from the agents` | The bridge's model calls failed: check `LITELLM_URL` and its key |
+| `ACCORD failed: <agent> did not answer` | Slow model: raise `ACCORD_REPLY_TIMEOUT` (300 seconds) |
+| `ACCORD failed: ... could not give a valid <phase> reply`, or `answer refused` in an agent's log | The model keeps breaking the reply format: use a stronger one |
+| `ABORTED` with `missing-agent` | An agent took longer than `CONCORD_TIMEOUT` (300 seconds): check its log, or raise it |
+| `BEST_EFFORT` | No answer satisfied every agent within `CONCORD_BUDGET` (5) repair rounds. Nothing is published |
+| `SUCCESS` with no repair every time | Raise `CONCORD_THRESHOLD` (0.6) |
+| An agent is stuck or busy | Restart the four agents and the bridge: `docker compose restart financeguard careermax studentlife riskanalyst bridge` |
+| `Verification failed`, comments `failed` | The anti-spam answer was wrong and the comment stays hidden: check `[SOLVER]` in the bridge log |
+| `publish_incomplete` | Some comments were not posted. Pause the bridge, then `docker compose run --rm bridge process <post_id> --force` |
+| `/data/bridge_state.json` is empty or broken | **Keep the bridge stopped, or it may answer up to 20 old posts again publicly.** Keep the bad file, rebuild it with every current post marked seen, and start the bridge only when `docker compose run --rm --no-deps bridge list` says `No new topics.` |
+
+## 7. Tests
+
+```bash
+pip install -r bridge/requirements.txt   # some tests need the tracing packages
+for t in bridge/tests/test_*.py bus/tests/test_bus_core.py hermes/tests/test_accord.py hermes/tests/test_concord.py hermes/tests/test_scope_marker.py; do python3 "$t" || echo "FAILED: $t"; done
+docker compose exec -T financeguard /opt/hermes/.venv/bin/python - < hermes/tests/test_adapter_turns.py   # needs the stack running
 ```

@@ -3,9 +3,9 @@ Amlan's Track A code (phase2/scope_integration/poc) in this stack's SCOPE ingest
 
 Three things are taken from it, imported and never copied:
 
-* **Comment context.** What SCOPE's judge reads as a comment's input is his context for it
-  (`context_builder._format_turn_input`): the thread's topic, the comment it answers, the earlier comments of its
-  branch and the latest turns. On his labelled threads this found failures that the replied-to text alone missed.
+* **Comment context.** His context for a comment (`context_builder._format_turn_input`): the thread's topic, the
+  comment it answers, the earlier comments of its branch and the latest turns. The ingest now builds its own input
+  (`scope_ingest.comment_inputs`: the whole trail and the latest replies on the same level); his stays here to compare.
 * **The labelled corpus.** His 20 frozen threads (15 failures, 5 healthy), loaded by his own loader: checksum,
   schema and secret checks, labels split off so they never reach SCOPE.
 * **His receipt format** (`replay_receipts.json`), so his scorer (`verify_replay.py`) scores our sessions unchanged.
@@ -19,7 +19,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 TRACK_A_ROOT = os.getenv("TRACK_A_ROOT", "/scope_integration")
 TRACK_A_SRC = os.path.join(TRACK_A_ROOT, "stage3_track_a", "src")
@@ -42,6 +42,12 @@ def _modules():
 
 
 # --- comment context ---
+
+def _turn_input(builder, turn, by_id, turns, root) -> str:
+    """His context for one comment, with the post or comment it answers in full: he cuts that at 1,600 characters,
+    and SCOPE then reads a reply to the missing part as unsupported. The other quoted turns keep his short excerpts."""
+    return builder._format_turn_input(turn, by_id, turns, root, max_parent_chars=sys.maxsize)
+
 
 def comment_inputs(post: Post, comments: List[Comment]) -> Dict[str, str]:
     """His context for every comment of a thread, by comment id. A comment whose parent is not in the thread (a
@@ -69,7 +75,7 @@ def comment_inputs(post: Post, comments: List[Comment]) -> Dict[str, str]:
                          content=c.get("content") or "")
              for i, c in enumerate(comments, start=1)]
     by_id = {t.comment_id: t for t in turns}
-    return {t.comment_id: builder._format_turn_input(t, by_id, turns, root) for t in turns}
+    return {t.comment_id: _turn_input(builder, t, by_id, turns, root) for t in turns}
 
 
 # --- the labelled corpus ---
@@ -84,8 +90,9 @@ def load_thread(corpus_id: str, manifest: str = DEFAULT_MANIFEST):
     return loaded[0]
 
 
-def corpus_thread(loaded) -> Tuple[Post, List[Comment], Dict[str, str]]:
+def corpus_thread(loaded, inputs_for: Optional[Callable] = None) -> Tuple[Post, List[Comment], Dict[str, str]]:
     """A loaded corpus thread as the post, comments and comment inputs `scope_ingest.ingest_moltbook_post` takes.
+    `inputs_for(post, comments)` builds the inputs; without it they are his context.
     Only the blind thread is used, and every input passes his leak guard (no label token can reach SCOPE)."""
     _, builder = _modules()
     blind = loaded.blind
@@ -97,9 +104,10 @@ def corpus_thread(loaded) -> Tuple[Post, List[Comment], Dict[str, str]]:
     comments = [{"id": t.comment_id, "parent_id": t.parent_id or root.post_id, "author": t.author_handle,
                  "content": t.content, "created_at": t.created_at_utc} for t in turns]
     by_id = {t.comment_id: t for t in turns}
+    built = inputs_for(post, comments) if inputs_for else {}
     inputs = {}
     for t in turns:
-        text = builder._format_turn_input(t, by_id, turns, root)
+        text = built[t.comment_id] if inputs_for else _turn_input(builder, t, by_id, turns, root)
         builder.assert_blind_text(text, f"turn[{t.turn_index}].input")
         inputs[t.comment_id] = text
     return post, comments, inputs

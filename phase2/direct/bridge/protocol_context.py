@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 import turn_text
 
@@ -67,6 +67,8 @@ class _Turn:
     phase: str
     text: str
     request: bool
+    minor: bool = False                      # a request that opens no new step: a relay, or a repeated request
+    ids: Optional[Tuple[str, str]] = None    # a reply's SCOPE turn (span id, trace id), once recorded
 
 
 class ProtocolLog:
@@ -83,14 +85,45 @@ class ProtocolLog:
         if phase and phase not in self.completed:
             self.completed.append(phase)
 
-    def add_request(self, phase: str, text: str) -> None:
-        self.turns.append(_Turn(self.initiator, phase, str(text or ""), True))
+    def add_request(self, phase: str, text: str, minor: bool = False) -> None:
+        self.turns.append(_Turn(self.initiator, phase, str(text or ""), True, minor))
 
-    def add_reply(self, agent: str, phase: str, text: str) -> None:
-        self.turns.append(_Turn(str(agent), phase, str(text or ""), False))
+    def add_reply(self, agent: str, phase: str, text: str) -> _Turn:
+        turn = _Turn(str(agent), phase, str(text or ""), False)
+        self.turns.append(turn)
+        return turn
 
-    def context(self, phase: str, recipients: Iterable[str] = (), phase_label: Optional[str] = None) -> str:
-        """The input for the request about to be sent in `phase` to `recipients`."""
+    def followed(self, minor: bool = False) -> List[_Turn]:
+        """The replies the next request answers to: all since the bridge last opened a step. Requests sent together
+        follow the same replies, and a `minor` request (see _Turn) neither ends that stretch nor, when it is the next
+        one, looks further back than the previous request."""
+        i, out = len(self.turns), []
+        while i > 0 and self.turns[i - 1].request:       # sent just now, in the same batch
+            i -= 1
+        while i > 0:
+            turn = self.turns[i - 1]
+            if turn.request and (minor or not turn.minor):
+                break
+            if not turn.request:
+                out.append(turn)
+            i -= 1
+        return out[::-1]
+
+    def naming(self, candidate_id: str) -> List[_Turn]:
+        """The replies that name a CONCORD candidate: its proposal and every rating of it."""
+        named = re.compile(rf"(?<![\w-]){re.escape(candidate_id)}(?![\w-])")
+        return [t for t in self.turns if not t.request and named.search(t.text)] if candidate_id else []
+
+    @staticmethod
+    def sources(turns: Sequence[_Turn]) -> Optional[List[Tuple[str, str]]]:
+        """The (span id, trace id) of each recorded turn, for `record_turn(replies_to=...)`. None when none was
+        recorded by the bridge (the agents trace themselves): the SDK's own link, the previous turn, then stays."""
+        return [t.ids for t in turns if t.ids] or None
+
+    def context(self, phase: str, recipients: Iterable[str] = (), phase_label: Optional[str] = None,
+                follows: Optional[Sequence[_Turn]] = None) -> str:
+        """The input for the request about to be sent in `phase` to `recipients`, answering to `follows`
+        (default: `followed()`)."""
         label = phase_label or (phase or "").upper()
         sections = []
         head = []
@@ -104,15 +137,12 @@ class ProtocolLog:
             head.append("Completed phases: " + ", ".join(p.upper() for p in self.completed))
         sections.append("\n".join(head))
 
-        # The replies since the bridge last asked something: what this request answers to.
-        cut = len(self.turns)
-        while cut > 0 and not self.turns[cut - 1].request:
-            cut -= 1
-        followed = self.turns[cut:][-MAX_FOLLOWED:]
+        followed = list(self.followed() if follows is None else follows)[-MAX_FOLLOWED:]
         if followed:
             sections.append("Replies this request follows:\n" + "\n".join(self._line(t) for t in followed))
 
-        recent = self.turns[:cut][-RECENT_TURNS:]
+        shown = {id(t) for t in followed}
+        recent = [t for t in self.turns if id(t) not in shown][-RECENT_TURNS:]
         if recent:
             sections.append("Recent turns:\n" + "\n".join(self._line(t) for t in recent))
         return "\n\n".join(sections)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Send Moltbook threads to SCOPE: each post and its comments become one SCOPE session (bridge/scope_ingest.py),
-# each comment's input built by Amlan's Track A context builder (bridge/track_a.py). Moltbook is only read.
+# each comment's input its trail from the post and the latest replies on its level. Moltbook is only read.
 #
 #   scripts/ingest_post.sh <post_id> [<post_id> ...]       # one SCOPE session per post
 #   scripts/ingest_post.sh --dry-run <post_id>             # read and show the thread, send nothing
@@ -45,6 +45,7 @@ TRACK_A="$(cd ../scope_integration/poc 2>/dev/null && (pwd -W 2>/dev/null || pwd
   || { echo "phase2/scope_integration/poc not found" >&2; exit 1; }
 MOUNTS=(-v "$HERE/bridge/scope_ingest.py:/app/scope_ingest.py:ro"
         -v "$HERE/bridge/track_a.py:/app/track_a.py:ro"
+        -v "$HERE/bridge/observability.py:/app/observability.py:ro"
         -v "$TRACK_A:/scope_integration:ro")
 EXTRA=()
 if [ "$CORPUS" = 1 ]; then

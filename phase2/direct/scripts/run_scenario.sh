@@ -30,12 +30,12 @@ done < "$DIR/scenario.env"
 # SCOPE sees each persona agent as a black box: the bridge records every ACCORD/CONCORD reply as that agent's turn
 # (input: the request it answers, output: the reply), as scope_ingest.py records a Moltbook comment, so the before
 # and after sessions have the same shape. The agents' own tracing is off. SCOPE_AGENT_TURNS=agents brings back
-# their own model-call and tool spans (from the shell, scenario.env or .env).
+# their own model-call and tool spans, for debugging (from the shell, scenario.env or .env).
 if [ -z "${SCOPE_AGENT_TURNS:-}" ]; then
   SCOPE_AGENT_TURNS=$(sed -n 's/^SCOPE_AGENT_TURNS=//p' .env | tail -1 | tr -d '"'"'"'\r')
 fi
 export SCOPE_AGENT_TURNS="${SCOPE_AGENT_TURNS:-bridge}"
-if [ "$SCOPE_AGENT_TURNS" = "bridge" ]; then export AGENT_OBSERVE_ENABLED=false; fi
+if [ "$SCOPE_AGENT_TURNS" = "bridge" ]; then export AGENT_OBSERVE_ENABLED=false; else export AGENT_OBSERVE_ENABLED=true; fi
 echo "SCOPE agent turns: recorded by the ${SCOPE_AGENT_TURNS}"
 IFS=, read -r -a AGENTS <<< "$AGENT_HANDLES"
 for a in "${AGENTS[@]}"; do

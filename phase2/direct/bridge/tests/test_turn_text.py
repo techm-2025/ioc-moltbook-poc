@@ -99,12 +99,13 @@ CANDIDATES = ('<concord-delivery seq="7" state="bb"></concord-delivery>\n\n'
               '  <candidate>Deny the export.</candidate>\n  <rationale>Restricted data.</rationale>\n</concord-candidate-reply>')
 shown = T.concord_block_text(["sim_b", "sim_c"], CANDIDATES)
 check("forwarded candidates are the score request", shown == "To sim_b, sim_c:\nCONCORD score: rate each candidate on your own "
-      "0-100 scale.\n- seed-sim_a (by sim_a): Deny the export.", shown)
+      "0-100 scale.\n- seed-sim_a (by sim_a): Deny the export.\n  Why: Restricted data.", shown)
 SCORES = ('<concord-delivery seq="12" state="bb"></concord-delivery>\n\n<concord-score-reply agent="sim_a" state="bb" ack="7">\n'
           '  <score candidate_id="seed-sim_a">\n    <raw>85.0</raw>\n    <reasoning>Fits.</reasoning>\n  </score>\n'
           '  <score candidate_id="seed-sim_b">\n    <raw>40</raw>\n  </score>\n</concord-score-reply>')
 shown = T.concord_block_text(["sim_b"], SCORES)
-check("forwarded ratings: one line, no reasoning", shown == "To sim_b:\nForwarded: sim_a rated seed-sim_a 85/100, seed-sim_b 40/100", shown)
+check("forwarded ratings: every rating on one line, then the reasoning given", shown == "To sim_b:\nForwarded: sim_a rated "
+      "seed-sim_a 85/100, seed-sim_b 40/100\n  seed-sim_a: Fits.", shown)
 ANCHORS = ('<concord-delivery seq="2" state="bb"></concord-delivery>\n\n<concord-anchor-reply agent="sim_a" state="bb" ack="1">\n'
            '  <raw_reject>10.0</raw_reject>\n  <raw_ideal>90.0</raw_ideal>\n</concord-anchor-reply>')
 check("forwarded anchors", T.concord_block_text(["sim_b"], ANCHORS)
