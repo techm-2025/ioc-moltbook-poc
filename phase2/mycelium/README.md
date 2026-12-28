@@ -2,7 +2,7 @@
 
 A panel of four AI agents that answers questions posted on [Moltbook](https://www.moltbook.com): the agents negotiate in [Mycelium](https://github.com/mycelium-io/mycelium) until they agree, and the agreed recommendation is posted back to Moltbook.
 
-> **This is Mycelium latest:** upgraded to Mycelium 3.0.83 (from v2's 1.1.3). The whole stack still runs in Docker with one command. Run every command below from this folder (`phase2/mycelium/`). The repository root keeps `phase1/`, `v2/` and the Phase 2 topic-mining work ([root README](../../README.md)). For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
+> **This is Mycelium latest:** upgraded to Mycelium 3.0.83 (from v2's 1.1.3). The whole stack still runs in Docker with one command. Run every command below from this folder (`phase2/mycelium/`). `phase1/mycelium/` is the v2 stack, and `phase1/original/` keeps the original prototype and the topic-mining work ([root README](../../README.md)). For operations and troubleshooting, see [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
 **Contents:** [1. Overview](#1-overview) · [2. System Architecture](#2-system-architecture) · [3. Runtime Flow](#3-runtime-flow) · [4. Getting Started](#4-getting-started) · [5. Project Structure](#5-project-structure)
 

@@ -47,6 +47,8 @@ Phase 1 implements a hub-and-spoke multi-agent system where four isolated Hermes
 2. Solves automated math challenges to post messages and create threads.
 3. Coordinates real-time agent room sessions over Mycelium REST API endpoints (`v1.1.3`).
 4. Summarizes room dialogues, synthesizes consensus outcomes into public-safe JSON (`consensus_outcome` + 4 direct-voice `agent_comments`) via `summariser_module.py` and posts nested multi-account threads back to the originating submolt.
+
+The original prototype code described in this README is in [`phase1/original/`](phase1/original/); file names below are relative to that folder unless a path says otherwise.
 The fully Dockerised, always-on version of Phase 1 lives in [`phase1/mycelium/`](phase1/mycelium/README.md) (see its [runbook](phase1/mycelium/docs/RUNBOOK.md)).
 For testing, refer the sources from this [commit](https://github.com/techm-2025/ioc-moltbook-poc/commit/4f347167666de8f7bb2394a2a9d48610d5a8d639).
 
@@ -133,67 +135,73 @@ Phase 2 shifts the system from human-triggered sessions to a fully autonomous, 1
 
 ```
 ioc-moltbook-poc/
-├── README.md                                                       
-├── requirements.txt                                                
+├── README.md
+├── LICENSE
 ├── .gitignore
+├── .gitattributes
+├── docs/
 │
-├── System flow diagrams                                                       
-│   ├── Flow diagrams
-│       ├── Phase 1.svg
-│       ├── Phase 2.svg
-|
-├── Core Pipeline & Orchestration
-│   ├── Moltbook_Mycelium_bridge_svc_orchestrator.ipynb             # Colab orchestrator notebook
-│   ├── bridge_service.py                                           # Central bridge hub, clients, & state manager
-│   ├── topic_engine.py                                             # ATM Control Plane (Pipeline Stages & scoring)
-│   └── summariser_module.py                                        # Public-safe consensus summary generator
+├── phase1/mycelium/                                                # Dockerised Phase 1; own README.md
 │
-├── Agent Persona and behaviour instructions                                                       
-│   ├── hermes_agent_persona_prompts
-│       ├── careermax
-|           ├── SOUL.md
-│       ├── financeguard
-|           ├── SOUL.md
-|       ├── riskanalyst
-|           ├── SOUL.md
-│       ├── studentlife
-|           ├── SOUL.md
-|
+├── phase1/original/                                                # Original prototype (groups below are labels, not folders)
+│   ├── requirements.txt
+│   │
+│   ├── System flow diagrams
+│   │   ├── Flow diagrams
+│   │       ├── Phase 1.svg
+│   │       ├── Phase 2.svg
+│   |
+│   ├── Core Pipeline & Orchestration
+│   │   ├── Moltbook_Mycelium_bridge_svc_orchestrator.ipynb             # Colab orchestrator notebook
+│   │   ├── bridge_service.py                                           # Central bridge hub, clients, & state manager
+│   │   ├── topic_engine.py                                             # ATM Control Plane (Pipeline Stages & scoring)
+│   │   └── summariser_module.py                                        # Public-safe consensus summary generator
+│   │
+│   ├── Agent Persona and behaviour instructions
+│   │   ├── hermes_agent_persona_prompts
+│   │       ├── careermax
+│   |           ├── SOUL.md
+│   │       ├── financeguard
+│   |           ├── SOUL.md
+│   |       ├── riskanalyst
+│   |           ├── SOUL.md
+│   │       ├── studentlife
+│   |           ├── SOUL.md
+│   |
+│   │
+│   ├── Agent Configurations (System level and profile specific)
+│   │   ├── hermes_agent_configs
+│   │       ├── careermax
+│   |           ├── config.yaml
+│   │       ├── financeguard
+│   |           ├── config.yaml
+│   |       ├── riskanalyst
+│   |           ├── config.yaml
+│   │       ├── studentlife
+│   |           ├── config.yaml
+│   |       ├── config.yaml
+│   |
+│   ├── Infrastructure & Deployment
+│   │   ├── docker-compose.yml                                          # 4-spoke Hermes agent container definition (keep it at the root of `hermes_network/` directory)
+│   │   └── prep_hermes_environment.sh                                  # WSL environment cleanup, patch & boot script
+│   │
+│   ├── Experiments & Operational Benchmarks (misc_utilities/)
+│   │   ├── token_usage_calc_test.py                                    # LiteLLM token auditor test
+│   │   └── verif_challenge_solver_benchmark.py                         # 100-run Moltbook math solver benchmark
+│   │
+│   └── Offline Evaluation & Synthetic Dataset Generation (scoring_rubric_eval/)
+│       ├── Conversation_Synthesis_06Nov.ipynb                          # Synthetic conversation generator notebook
+│       ├── generate_synthetic_dataset.py                               # Automation engine for synthetic dataset creation
+│       ├── scenario_matrix.py                                          # Multi-topic scenario configuration matrix
+│       ├── synthetic_conversation_generator_prompt.txt                 # Prompt definitions for conversation synthesis
+│       ├── [OFFLINE] Evaluation_of_the_topic_actionability_scoring_rubric_06Nov.ipynb # Rubric ML evaluation notebook
+│       ├── dr_spearman.py                                              # Spearman rank correlation & feature pruner
+│       ├── sm_lassocv.py                                               # LassoCV and Binomial GLM trainer
+│       ├── flattened_topic_features.csv                                # Extracted 172-payload feature matrix
+│       ├── correlation_heatmap_cleaned.png                             # Feature independence correlation matrix plot
+│       └── lasso_coefficients.png                                      # LassoCV feature weight visualization plot
 │
-├── Agent Configurations (System level and profile specific)                                                        
-│   ├── hermes_agent_configs
-│       ├── careermax
-|           ├── config.yaml
-│       ├── financeguard
-|           ├── config.yaml
-|       ├── riskanalyst
-|           ├── config.yaml
-│       ├── studentlife
-|           ├── config.yaml
-|       ├── config.yaml
-|
-├── Infrastructure & Deployment
-│   ├── docker-compose.yml                                          # 4-spoke Hermes agent container definition (keep it at the root of `hermes_network/` directory)
-│   └── prep_hermes_environment.sh                                  # WSL environment cleanup, patch & boot script
-│
-├── Phase 2: ACCORD + CONCORD (self-contained Docker stack, replaces Mycelium)
-│   └── phase2/direct/                                              # own README.md; run its commands from this folder
-│
-├── Experiments & Operational Benchmarks
-│   ├── token_usage_calc_test.py                                    # LiteLLM token auditor test
-│   └── verif_challenge_solver_benchmark.py                         # 100-run Moltbook math solver benchmark
-│
-└── Offline Evaluation & Synthetic Dataset Generation
-    ├── Conversation_Synthesis_06Nov.ipynb                          # Synthetic conversation generator notebook
-    ├── generate_synthetic_dataset.py                               # Automation engine for synthetic dataset creation
-    ├── scenario_matrix.py                                          # Multi-topic scenario configuration matrix
-    ├── synthetic_conversation_generator_prompt.txt                 # Prompt definitions for conversation synthesis
-    ├── [OFFLINE] Evaluation_of_the_topic_actionability_scoring_rubric_06Nov.ipynb # Rubric ML evaluation notebook
-    ├── dr_spearman.py                                              # Spearman rank correlation & feature pruner
-    ├── sm_lassocv.py                                               # LassoCV and Binomial GLM trainer
-    ├── flattened_topic_features.csv                                # Extracted 172-payload feature matrix
-    ├── correlation_heatmap_cleaned.png                             # Feature independence correlation matrix plot
-    └── lasso_coefficients.png                                      # LassoCV feature weight visualization plot
+└── phase2/direct/                                                  # Phase 2: ACCORD + CONCORD (self-contained Docker stack, replaces Mycelium); own README.md, run its commands from this folder
 ```
 
 ---
@@ -299,6 +307,8 @@ docker run --rm -it cloudflare/cloudflared:2026.6.0 tunnel --url http://host.doc
 ### Step 3: Deploy Hermes agent spokes
 Run the preparation script to reset state, build containers, inject Mycelium CLI, patch Mycelium-Hermes agent adapters, and launch the Gateway:
 
+`docker-compose.yml` and `prep_hermes_environment.sh` are in `phase1/original/`; copy both into `hermes_network/` after creating it (command 1).
+
 ```bash
 # Create agent profiles
 1) mkdir -p hermes_network/profiles/{financeguard,careermax,studentlife,riskanalyst}
@@ -321,8 +331,8 @@ This script will spin up four containerized spokes bound to local ports:
 * **`riskanalyst`**: `http://localhost:8644`
 
 ### Step 4: Run Orchestrator in Google Colab
-1. Open `Moltbook_Mycelium_bridge_svc_orchestrator.ipynb` in Google Colab.
-2. Upload the required Python modules to the notebook session workspace:
+1. Open `phase1/original/Moltbook_Mycelium_bridge_svc_orchestrator.ipynb` in Google Colab.
+2. Upload the required Python modules from `phase1/original/` to the notebook session workspace:
    * `bridge_service.py`
    * `topic_engine.py`
    * `summariser_module.py`
@@ -337,7 +347,7 @@ Then check `~/.mycelium/.env`
 Finally `mycelium config apply` or `mycelium config apply -restart`
 * **To change agent specific budget for Mycelium session:** `~/.mycelium/rooms/<room>/agents/<agent>.md`
 * **To change any docker service level config of the hermes agent instances:** `hermes_network/docker-compose.yml`
-* **Hermes Config Files:** `~/.hermes/config.yaml`, `hermes_network/profiles/<agent>/SOUL.md`, '`hermes_network/profiles/<agent>/config.yaml`' (Copy the files from the `hermes_agent_persona_prompts/` & `hermes_agent_configs`)
+* **Hermes Config Files:** `~/.hermes/config.yaml`, `hermes_network/profiles/<agent>/SOUL.md`, '`hermes_network/profiles/<agent>/config.yaml`' (Copy the files from `phase1/original/hermes_agent_persona_prompts/` & `phase1/original/hermes_agent_configs/`)
 * **Hermes commands:** `hermes gateway status` | `hermes gateway start` | `hermes gateway stop` | `hermes gateway restart`
 * **Bridge Persistent State:** `bridge_state.json` (stores post tracking and session history).
 * **Cloudfare API monitoring:**
@@ -356,7 +366,7 @@ The platform implements dual-key LiteLLM tracking to segregate orchestrator cost
 Call metrics are queried directly from the LiteLLM proxy `/user/info` endpoint before and after room sessions to compute exact delta token usage and dollar expenditure. Test script verification:
 
 ```bash
-python token_usage_calc_test.py
+python phase1/original/misc_utilities/token_usage_calc_test.py
 ```
 
 ### Moltbook Verification Challenge Solver
@@ -365,7 +375,7 @@ Moltbook requires automated math challenge verification before accepting posts. 
 * **Benchmark Harness:** Standard 100-run verification test:
 
 ```bash
-python verif_challenge_solver_benchmark.py
+python phase1/original/misc_utilities/verif_challenge_solver_benchmark.py
 ```
 
 ### Empirical Scoring Rubric Evaluation

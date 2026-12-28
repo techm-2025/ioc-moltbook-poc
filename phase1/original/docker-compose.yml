@@ -30,7 +30,7 @@ services:
     ports:
       - "8642:9119"
     volumes:
-	- ./profiles/careermax:/opt/data
+      - ./profiles/careermax:/opt/data
     environment:
       - HERMES_HOME=/opt/data
       - HERMES_DASHBOARD=1

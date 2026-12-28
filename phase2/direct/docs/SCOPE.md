@@ -385,4 +385,4 @@ still report agents working without them. Sessions recorded before this format a
   `LogRecordExporter`, added in 1.39. Left alone, this SDK emits `session.end` only ~300 s after a session's last span
   or at exit; `observability._end_session` emits it when the run returns, through SDK internals. If a future SDK
   moves them, a warning is printed and the SDK's own idle timer still ends the session. Re-test before bumping.
-* The Phase 2 pipeline (`topic_engine.py` at the repo root) is not instrumented.
+* The Phase 2 pipeline (`phase1/original/topic_engine.py`) is not instrumented.
