@@ -114,12 +114,12 @@ session id, waits for the analysis and lists the failures found. In SCOPE, open 
 ## 4. After run
 
 SCOPE must be running, and the bridge watcher stopped. Nothing is published. Give it a scenario name, which is a folder in
-`scenarios/`; `corpus015` goes with `ta_fail_015`:
+`scenarios/`. This repository has no scenario at the moment, so make one first (see "A post with no scenario yet" below):
 
 ```bash
-bash scripts/run_scenario.sh corpus015                  # start its agents, then run its post once (10 to 20 minutes)
-bash scripts/healthcheck.sh --scenario corpus015        # check its agents while they are up
-bash scripts/run_scenario.sh corpus015 --down           # stop its agents afterwards
+bash scripts/run_scenario.sh <scenario>                 # start its agents, then run its post once (10 to 20 minutes)
+bash scripts/healthcheck.sh --scenario <scenario>       # check its agents while they are up
+bash scripts/run_scenario.sh <scenario> --down          # stop its agents afterwards
 ```
 
 `--up-only` starts the agents without a run. The run prints the SCOPE session id. SCOPE analyses it a few minutes after the
@@ -160,8 +160,9 @@ bash scripts/create_agents.sh --split <folder>                  # from <handle>.
 | `skills/discussion-topic/SKILL.md` | What it knows and thinks about the thread's topic, and what it does not know |
 
 The `ioc_protocol` plugin gives the skill to Hermes at the start of every conversation, and an agent whose skill does not
-load refuses to start. The model is Opus 5.5 unless `PERSONA_SKILL_MODEL` is set. To run the agents, add a scenario
-folder like the ones in `scenarios/`.
+load refuses to start. The model is Opus 5.5 unless `PERSONA_SKILL_MODEL` is set. To run the agents, add a folder
+`scenarios/<scenario>/` with two files like the ones `scripts/build_personas.sh` writes: `scenario.env` (the post and the agent
+ids in `AGENT_HANDLES`) and `compose.yml` (one service per agent, extending `careermax`).
 
 ## 5. Check and stop
 

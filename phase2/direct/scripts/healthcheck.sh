@@ -7,7 +7,7 @@
 #   scripts/healthcheck.sh             # check once
 #   scripts/healthcheck.sh --wait      # retry until everything passes (default timeout 180 s)
 #   scripts/healthcheck.sh --wait 300  # custom timeout in seconds
-#   scripts/healthcheck.sh --scenario corpus015   # the persona agents of scenarios/corpus015 instead (also with --wait)
+#   scripts/healthcheck.sh --scenario <name>      # the persona agents of scenarios/<name> instead (also with --wait)
 #
 # Inside Docker (the `stack-health` service in docker-compose.yml runs this automatically):
 #   healthcheck.sh --watch             # re-check every HC_INTERVAL s (default 10 s), mark the container

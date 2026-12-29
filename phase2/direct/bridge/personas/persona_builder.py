@@ -11,8 +11,8 @@ Two stages, so the persona comes first and every file is rendered from it:
    persona (lens, starting position, red line, what is outside the lens, voice) from that agent's own words only.
    Every persona carries the exact quotes it rests on; a quote that is not in that agent's text is dropped, and a
    persona left with fewer than MIN_QUOTES quotes is refused. The result is scenarios/<name>/personas.json.
-2. render: personas.json -> hermes/agents/<id>/SOUL.md for each persona (the structure of the hand-written fail23
-   personas), scenarios/<name>/scenario.env and scenarios/<name>/compose.yml. No network, no LLM.
+2. render: personas.json -> hermes/agents/<id>/SOUL.md for each persona,
+   scenarios/<name>/scenario.env and scenarios/<name>/compose.yml. No network, no LLM.
 
 Nothing is ever written to Moltbook: only MoltbookClient._get is used, and scripts/build_personas.sh also sets
 AGENT_HANDLES, which makes the client refuse every write.

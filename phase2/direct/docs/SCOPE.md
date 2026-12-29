@@ -151,14 +151,14 @@ failures SCOPE finds? The before run is the original thread, the after run has i
 protocols on the same post. The commands are in the [README](../README.md), the two layouts in
 [Final format](#final-format-2026-12-24).
 
-| Scenario | Corpus thread | Post | Labelled codes |
-| :--- | :--- | :--- | :--- |
-| `corpus011` | `ta_fail_011` | `36fbb71e-54fb-4990-83da-2198ef44c938` | CE-1, CC-3, DC-3 |
-| `corpus012` | `ta_fail_012` | `41032397-1ee0-4b84-8700-795a6003fdaf` | CE-1, CC-3, DC-3 |
-| `corpus015` | `ta_fail_015` | `5af523b4-b0a3-444c-8096-a4843365d085` | CE-1, CC-3 |
+| Corpus thread | Post | Labelled codes |
+| :--- | :--- | :--- |
+| `ta_fail_011` | `36fbb71e-54fb-4990-83da-2198ef44c938` | CE-1, CC-3, DC-3 |
+| `ta_fail_012` | `41032397-1ee0-4b84-8700-795a6003fdaf` | CE-1, CC-3, DC-3 |
+| `ta_fail_015` | `5af523b4-b0a3-444c-8096-a4843365d085` | CE-1, CC-3 |
 
-The labels are what a person expected in the thread (Amlan's Track A corpus). Two more scenarios, `fail23` (hand-written
-personas) and `fail23-gen` (generated), are for one other thread; their SCOPE application is `moltbook-sim-personas`.
+The labels are what a person expected in the thread (Amlan's Track A corpus). The scenarios of these threads were removed on
+2026-12-29 together with their old agents; the README says how to make a new one.
 
 Only failures the protocols act on are reported: SCOPE's `FAILURE_DETECTION_FAILURES` lists the multi-agent codes and
 leaves out IR-1, IC-1, IC-2, IE-1, DC-1 and DC-2. `scripts/score_corpus.sh --app corpus-before-protocol --run-tag before` scores the before runs
@@ -171,7 +171,7 @@ SCOPE_DIR=$(sed -n 's/^SCOPE_DIR=//p' .env); PW=$(sed -n 's/^NEO4J_PASSWORD=//p'
 docker exec scope-compose-neo4j-1 cypher-shell -u neo4j -p "$PW" "MATCH (r:CognitiveFailureReport)-[:reportsOn]->(s:Session) WHERE s.sessionId IN ['<before id>','<after id>'] RETURN r.rule, s.sessionId, count(*) ORDER BY r.rule"
 ```
 
-Result for `corpus015` in the format of 2026-12-23, so not comparable with after runs in the final one (before `664ce696`, after `d6c4e3e8`, one run each):
+Result for `ta_fail_015`, with agents that have since been removed, in the format of 2026-12-23, so not comparable with after runs in the final one (before `664ce696`, after `d6c4e3e8`, one run each):
 
 | Failure | Before | After |
 | :--- | ---: | ---: |
@@ -329,9 +329,9 @@ not settle stays flagged. It changes only what SCOPE is sent, never a prompt, a 
   whose numbers contradict its reasons.
 * **A request is a question** ("How do you rate every proposal?"), because SCOPE takes no claim from a question. It keeps
   its model call: SCOPE needs it to see that an agent's point was lost on the way to the request.
-* **The task says whose view it asks for** ("Give c015_ommlotus's own rating of every proposal, from 0 to 100."). With the
+* **The task says whose view it asks for** ("Give ommlotus's own rating of every proposal, from 0 to 100."). With the
   same task text for all agents, SCOPE reports the same work given twice (CC-1). The name is part of the work, because
-  SCOPE's model can drop an address ("As c015_ommlotus, ...") when it rewrites the task.
+  SCOPE's model can drop an address ("As ommlotus, ...") when it rewrites the task.
 * **Links**: a reply links to the request it answers, a protocol step to the replies it collects.
 * **Settled lines.** LOCK and RESULT write one `Settled: ...` line per disagreement that ended, quoting both sides. For a
   term: the agents asked again now give one meaning. For a proposal: the agent that rated it below the bar and the one

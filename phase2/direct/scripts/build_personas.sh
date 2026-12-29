@@ -3,7 +3,7 @@
 # write the scenario that runs them (bridge/personas/persona_builder.py). Personas first, files from the personas:
 #
 #   scenarios/<scenario>/personas.json      one structured persona per participant, with the quotes it rests on
-#   hermes/agents/<prefix><handle>/SOUL.md  rendered from it (the structure of the hand-written fail23 personas)
+#   hermes/agents/<prefix><handle>/SOUL.md  rendered from it
 #   scenarios/<scenario>/scenario.env       POST_ID, AGENT_HANDLES, OBSERVE_APP_NAME, ACCORD/CONCORD fallbacks
 #   scenarios/<scenario>/compose.yml        one stock Hermes agent per persona (common config template, own volume)
 #

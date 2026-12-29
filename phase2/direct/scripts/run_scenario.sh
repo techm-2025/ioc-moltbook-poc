@@ -3,9 +3,9 @@
 # thread (scenarios/<name>/). Nothing is ever posted: the run uses --no-publish, and AGENT_HANDLES makes the bridge
 # refuse every Moltbook write anyway. The four stock agents and the bridge watcher are not started.
 #
-#   scripts/run_scenario.sh fail23            # start the bus + persona agents, then run the scenario's post once
-#   scripts/run_scenario.sh fail23 --up-only  # only start them (check the agents in the bus viewer first)
-#   scripts/run_scenario.sh fail23 --down     # stop and remove the persona agents (their data volumes are kept)
+#   scripts/run_scenario.sh <name>            # start the bus + persona agents, then run the scenario's post once
+#   scripts/run_scenario.sh <name> --up-only  # only start them (check the agents in the bus viewer first)
+#   scripts/run_scenario.sh <name> --down     # stop and remove the persona agents (their data volumes are kept)
 #
 # Needs .env (keys, LLM settings, OTLP_HTTP_ENDPOINT for SCOPE) and scenarios/<name>/{scenario.env,compose.yml}.
 set -euo pipefail

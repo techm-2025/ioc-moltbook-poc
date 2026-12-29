@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """Offline test of the persona step (bridge/personas/persona_builder.py): reading a saved thread, choosing participants and
 checking each persona's quotes against what that agent wrote (with a scripted model), rendering SOUL.md, scenario.env
-and compose.yml, the file layout, and that an existing scenario renders back to the same files. No LLM,
+and compose.yml, the file layout, and that a saved rendering still comes out the same. No LLM,
 bus or Moltbook call is made.
 
-    docker run --rm -v "$PWD:/direct" -w /direct/bridge -e DIRECT_ROOT=/direct --entrypoint python \
+    docker run --rm -v "$PWD:/direct" -w /direct/bridge --entrypoint python \
         ioc-direct-bridge:latest tests/test_persona_builder.py
-
-(the round trip needs DIRECT_ROOT, the direct/ stack with scenarios/ and hermes/agents/; without it, it is skipped)
 """
 import json
 import os
@@ -21,7 +19,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 from personas import persona_builder as pb  # noqa: E402
 
 FIXTURE = os.path.join(HERE, "fixtures", "persona_thread.json")
-ROOT = os.getenv("DIRECT_ROOT") or os.path.join(HERE, "..", "..")
+SAVED = os.path.join(HERE, "fixtures", "persona_render.txt")
 
 
 def thread():
@@ -187,6 +185,10 @@ def built_doc():
     return pb.build(thread(), model, log=lambda _: None)
 
 
+def rendering(doc):
+    return "".join([pb.render_soul(p, doc["personas"]) for p in doc["personas"]] + [pb.render_scenario_env(doc, "backup1")])
+
+
 class RenderTest(unittest.TestCase):
     def test_soul_structure(self):
         doc = built_doc()
@@ -286,21 +288,12 @@ class FilesTest(unittest.TestCase):
             pb.validate_doc(doc)
 
 
-@unittest.skipUnless(os.path.isfile(os.path.join(ROOT, "scenarios", "corpus015", "personas.json")),
-                     "no corpus015 scenario under DIRECT_ROOT")
-class RoundTrip(unittest.TestCase):
-    """The renderer still gives the files of a scenario that was built before."""
+class SavedRenderingTest(unittest.TestCase):
+    """The renderer still gives the same files, byte for byte, as when fixtures/persona_render.txt was saved."""
 
-    def test_corpus015(self):
-        def read(*parts):
-            with open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:
-                return fh.read()
-
-        doc = pb.load_doc(ROOT, "corpus015")
-        for p in doc["personas"]:
-            self.assertEqual(pb.render_soul(p, doc["personas"]), read("hermes", "agents", p["id"], "SOUL.md"), p["id"])
-        env = read("scenarios", "corpus015", "scenario.env").replace("corpus-after-protocol", pb.OBSERVE_APP_NAME)   # set by hand
-        self.assertEqual(pb.render_scenario_env(doc, "corpus015"), env)
+    def test_same_files_as_saved(self):
+        with open(SAVED, encoding="utf-8", newline="") as fh:
+            self.assertEqual(rendering(built_doc()), fh.read())
 
 
 if __name__ == "__main__":

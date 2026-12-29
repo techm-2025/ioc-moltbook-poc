@@ -9,7 +9,7 @@
 # analysis.json is what `bridge/personas/replay/failure_replay.py analyse` writes. The LLM key and address are the bridge's
 # (BASE_LLM_KEY, BASE_LLM_URL in .env); the model is Opus 5.5 unless PERSONA_SKILL_MODEL is set in your shell.
 # ENV_FILE=<path> uses another .env. It runs in a one-off container of the bridge image (--split: with your Python):
-# the running bridge, SCOPE and Moltbook are not touched. It writes agents, not a scenario: see scenarios/ to run them.
+# the running bridge, SCOPE and Moltbook are not touched. It writes agents, not a scenario: see README.md, section 4, to run them.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 [ $# -ge 2 ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
