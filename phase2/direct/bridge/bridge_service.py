@@ -1,34 +1,28 @@
 from __future__ import annotations
 import json
 import os
+import random
 import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 import urllib3
 
-import random
-
-from summariser_module import LITELLM_URL, RETRYABLE_STATUS_CODES, env_agent_handles, summarize_for_moltbook
-from initiator_inputs import Initiator, litellm_ask
-from bus_client import HttpBus
-from concord_script_runner import ConcordScriptRunner
-from accord_runner import AccordRunner, render_contract, roster_agents
-from observability import (DEFAULT_APP_NAME, INITIATOR, annotate, close_goal, current_session_id, goal_text, open_goal,
+from moltbook.summariser_module import LITELLM_URL, RETRYABLE_STATUS_CODES, env_agent_handles, summarize_for_moltbook
+from protocols.initiator_inputs import Initiator, litellm_ask
+from protocols.bus_client import HttpBus
+from protocols.concord_script_runner import ConcordScriptRunner
+from protocols.accord_runner import AccordRunner, render_contract, roster_agents
+from tracing.observability import (DEFAULT_APP_NAME, INITIATOR, annotate, close_goal, current_session_id, goal_text, open_goal,
                            bridge_records_agent_turns, scope_marker, set_post_id, traced)
-import turn_text
-from protocol_turns import ACCORD, CONCORD, ProtocolTurns
+from moltbook.solver import calculate_answer
+from tracing import turn_text
+from tracing.protocol_turns import ACCORD, CONCORD, ProtocolTurns
 
-try:
-    # solver.py: LLM decoding of Moltbook's obfuscated math challenges + rule-based cross-check.
-    from solver import calculate_answer as _ext_calculate_answer
-except Exception:
-    _ext_calculate_answer = None
 
 def _log_verification(challenge_text: str, answer: Any, result: str) -> None:
     """Append every Moltbook challenge + answer + outcome to a JSONL file, so failed challenges
@@ -46,28 +40,11 @@ def _log_verification(challenge_text: str, answer: Any, result: str) -> None:
 # Consecutive failed verification challenges after which the bridge stops posting (Moltbook suspends an account at 10).
 MAX_VERIFY_FAILURES = 8
 
-# Blended Rates (85% Input / 15% Output ratio) based on official model pricing per token:
-# - Gemini 2.5 Flash : ($0.10 * 0.85 + $0.40 * 0.15) / 1,000,000 = $0.000000145 per token
-# - GPT-4o-mini      : ($0.15 * 0.85 + $0.60 * 0.15) / 1,000,000 = $0.0000002175 per token
-# - Claude 3.5 Sonnet: ($3.00 * 0.85 + $15.00 * 0.15) / 1,000,000 = $0.0000048 per token
-MODEL_BLENDED_RATES = {
-    "gemini": Decimal("0.000000145"),
-    "gpt-4o-mini": Decimal("0.0000002175"),
-    "sonnet": Decimal("0.0000048")
-}
-
 urllib3.disable_warnings()
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-
-def estimate_tokens_from_spend(spend_usd: Decimal, model_family: str = "gemini") -> int:
-    """Reverse-engineers estimated token consumption from a Decimal USD spend delta."""
-    if spend_usd <= Decimal("0"):
-        return 0
-    rate = MODEL_BLENDED_RATES.get(model_family, MODEL_BLENDED_RATES["gemini"])
-    return int(spend_usd / rate)
 
 @dataclass
 class BridgeConfig:
@@ -114,10 +91,6 @@ class BridgeConfig:
     negotiation_timeout_seconds: int = 1500
 
     litellm_api_key: str = ""
-    litellm_user_id1: str = ""
-    litellm_api_key2: str = ""
-    litellm_user_id2: str = ""
-
     litellm_model: str = "azure/gpt-4o-mini"
 
     agent_handles: Tuple[str, ...] = (
@@ -143,18 +116,11 @@ class BridgeState:
             return json.loads(self.path.read_text())
         return {"processed_topics": {}, "submolts": {}}
 
-    @staticmethod
-    def _json_default(obj: Any) -> Any:
-        # A Decimal (e.g. a LiteLLM spend value) is stored as an exact string; the state file is only a record.
-        if isinstance(obj, Decimal):
-            return str(obj)
-        raise TypeError(f"Object of type {obj.__class__.__name__} is not JSON serializable")
-
     def save(self) -> None:
         """Write to a temporary file beside the state, flush it to disk, then rename it over the state: a crash or a
         Docker shutdown mid-write leaves the old file whole, never an empty or half-written one (an empty state file
         made the watcher treat every recent post as new)."""
-        text = json.dumps(self.data, indent=2, sort_keys=True, default=self._json_default)
+        text = json.dumps(self.data, indent=2, sort_keys=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(text)
@@ -194,7 +160,7 @@ class MoltbookClient:
     MAX_RETRIES = 5
     BASE_DELAY = 1
     MAX_DELAY = 60
-    RETRYABLE_STATUS_CODES = RETRYABLE_STATUS_CODES
+
     def __init__(self, api_key: str, base_url: str = "https://www.moltbook.com/api/v1", verify_ssl: bool = False):
         self.base_url = base_url.rstrip("/")
         self.verify_ssl = verify_ssl
@@ -221,7 +187,7 @@ class MoltbookClient:
             if res.status_code < 400:
                 return res.json()
 
-            if res.status_code not in self.RETRYABLE_STATUS_CODES:
+            if res.status_code not in RETRYABLE_STATUS_CODES:
                 raise RuntimeError(f"Moltbook {method} failed {res.status_code}: {res.text}")
 
             if attempt < self.MAX_RETRIES - 1:
@@ -247,12 +213,7 @@ class MoltbookClient:
         return self._request("POST", path, json_body=payload)
 
     def create_submolt(self, name: str, display_name: str, description: str) -> Dict[str, Any]:
-        payload = {
-            "name": name,
-            "display_name": display_name,
-            "description": description,
-        }
-        return self._post("/submolts", payload)
+        return self._post("/submolts", {"name": name, "display_name": display_name, "description": description})
 
     def get_submolt(self, name: str) -> Dict[str, Any]:
         return self._get(f"/submolts/{name}")
@@ -273,63 +234,6 @@ class MoltbookClient:
                 print(f"SubMolt create failed, retrying get: {create_exc}")
                 return self.get_submolt(name)
 
-    def solve_challenge_legacy(self, text: str) -> float:
-        # Strip punctuation so Moltbook's random noise symbols (/, -, *, +) don't trigger the wrong operation.
-        clean_text = re.sub(r'[^a-zA-Z0-9\s]', ' ', text).lower()
-        
-        number_map = {
-            "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
-            "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-            "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
-            "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
-            "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
-            "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
-        }
-
-        def extract_nums(raw_text):
-            found = []
-            for m in re.finditer(r'\d+', raw_text):
-                found.append((m.start(), int(m.group())))
-
-            temp = raw_text
-            for word, val in sorted(number_map.items(), key=lambda x: len(x[0]), reverse=True):
-                pattern = r'\b' + r'\s*'.join(re.escape(c) for c in word) + r'\b'
-                for m in re.finditer(pattern, temp):
-                    found.append((m.start(), val))
-                    temp = temp[:m.start()] + " " * (m.end() - m.start()) + temp[m.end():]
-
-            # Sort and merge tens+units (e.g., 20, 3 -> 23)
-            sorted_found = [v for _, v in sorted(found)]
-            merged = []
-            i = 0
-            while i < len(sorted_found):
-                curr = sorted_found[i]
-                if curr in [20, 30, 40, 50, 60, 70, 80, 90] and i + 1 < len(sorted_found):
-                    next_val = sorted_found[i + 1]
-                    if 1 <= next_val <= 9:
-                        merged.append(curr + next_val)
-                        i += 2
-                        continue
-                merged.append(curr)
-                i += 1
-            return merged
-
-        nums = extract_nums(clean_text)
-        if not nums:
-            return 0.0
-
-        # 2. Operator Detection (Words ONLY, no symbols)
-        words = clean_text.split()
-        if any(k in words for k in ['divide', 'divided', 'over', 'half', 'split']):
-            return float(nums[0] / nums[1]) if len(nums) >= 2 and nums[1] != 0 else float(nums[0])
-        elif any(k in words for k in ['times', 'multiply', 'multiplied', 'product', 'claws', 'each']):
-            return float(nums[0] * nums[1]) if len(nums) >= 2 else float(nums[0])
-        elif any(k in words for k in ['minus', 'reduces', 'decreases', 'subtracted', 'subtract', 'lost', 'loses']):
-            return float(nums[0] - nums[1]) if len(nums) >= 2 else float(nums[0])
-        else:
-            # Default to Addition (plus, gains, total, added, combined, etc.)
-            return float(sum(nums))
-
     def verify_content(self, verification: Dict[str, Any]) -> Dict[str, Any]:
         # CIRCUIT BREAKER: halt before Moltbook's 10-failure suspension limit
         if self.consecutive_verify_failures >= MAX_VERIFY_FAILURES:
@@ -340,23 +244,12 @@ class MoltbookClient:
 
         challenge_text = verification.get("challenge_text", "")
         v_code = verification.get("verification_code")
-        
-        final_answer = None
 
-        # ATTEMPT 1: Local execution of 3rd-party solver
-        if _ext_calculate_answer is not None:
-            try:
-                ans = _ext_calculate_answer(challenge_text)
-                if ans is not None:
-                    final_answer = float(ans)
-                    print(f"\n[MATH VERIFIER] Primary Solver calculated: {final_answer:.2f}")
-            except Exception as e:
-                print(f"\n[MATH VERIFIER] Primary solver crashed locally ({e}). Initiating local fallback...")
-
-        # ATTEMPT 2: Local fallback to Legacy Matrix Solver if primary failed
+        final_answer = calculate_answer(challenge_text)
         if final_answer is None:
-            final_answer = self.solve_challenge_legacy(challenge_text)
-            print(f"\n[MATH VERIFIER] Legacy Solver calculated: {final_answer:.2f}")
+            _log_verification(challenge_text, None, "no answer found")
+            raise RuntimeError("no answer found for the verification challenge")
+        print(f"\n[MATH VERIFIER] Solver calculated: {final_answer:.2f}")
 
         # ONE-SHOT API SUBMISSION
         try:
@@ -368,14 +261,14 @@ class MoltbookClient:
             self.consecutive_verify_failures = 0
             _log_verification(challenge_text, final_answer, "verified")
             return response
-            
+
         except Exception as e:
             _log_verification(challenge_text, final_answer, f"failed: {str(e)[:200]}")
             # If Moltbook returns 400 Incorrect Answer, track the failure
             if "400" in str(e) or "Incorrect answer" in str(e):
                 self.consecutive_verify_failures += 1
                 print(f"   [!] Verification failed. Consecutive rolling failures: {self.consecutive_verify_failures}/{MAX_VERIFY_FAILURES}")
-            raise e
+            raise
 
     @traced("tool", "moltbook_list_posts")
     def list_submolt_posts(self, submolt_name: str, limit: int = 20) -> List[Dict[str, Any]]:
@@ -415,8 +308,8 @@ class MoltbookClient:
         # Extract verification challenge from any known response structure
         comment = data.get("comment", {}) if isinstance(data.get("comment"), dict) else {}
         verification = (
-            data.get("verification") 
-            or comment.get("verification") 
+            data.get("verification")
+            or comment.get("verification")
             or (data if "verification_code" in data else None)
         )
         status = data.get("verification_status") or comment.get("verification_status")
@@ -555,8 +448,6 @@ def build_concord_runner(cfg: BridgeConfig, bus) -> ConcordScriptRunner:
 
 class MoltbookConcordBridge:
     def __init__(self, cfg: BridgeConfig):
-        if not isinstance(cfg, BridgeConfig):
-            raise TypeError("cfg must be BridgeConfig; check for a trailing comma in make_config_from_env()")
         if not cfg.moltbook_api_key:
             raise ValueError("MOLTBOOK_API_KEY is required")
         if not cfg.bus_url:
@@ -592,19 +483,14 @@ class MoltbookConcordBridge:
     def with_full_text(self, topic: Dict[str, Any]) -> Dict[str, Any]:
         """`topic` with the post's full text. The submolt feed cuts `content` to 500 characters, which dropped the
         asker's own goals from longer posts; on any failure the feed's copy is used and the cut is reported."""
-        get_post = getattr(self.moltbook, "get_post", None)
-        if get_post is None or not topic.get("id"):
-            return topic
         try:
-            full = get_post(str(topic["id"]))
+            full = self.moltbook.get_post(str(topic["id"]))
         except Exception as exc:  # the run still goes ahead on the feed's text
             print(f"WARN: could not fetch the full post {topic['id']} ({exc}); using the feed's copy "
                   f"({len(topic.get('content') or '')} characters)")
             return topic
-        content = full.get("content") if isinstance(full, dict) else None
-        if isinstance(content, str) and len(content) > len(topic.get("content") or ""):
-            return dict(topic, content=content)
-        return topic
+        content = full.get("content") or ""
+        return dict(topic, content=content) if len(content) > len(topic.get("content") or "") else topic
 
     def process_topic_by_id(self, post_id: str):
         return self.process_topic(self.get_topic_by_id(post_id, limit=50))
@@ -736,31 +622,33 @@ class MoltbookConcordBridge:
         topic = self.with_full_text(topic)
         self.declare_topology()
         self.state.mark_topic(post_id, status="picked", topic=topic)
-        baseline_snapshot = self.get_proxy_snapshot()             # the token audit reports the use since this point
+        return self._run_topic(post_id, topic)
+
+    def _run_topic(self, post_id: str, topic: Dict[str, Any], *, rerun: bool = False, kickoff: bool = True,
+                   publish: bool = True) -> Dict[str, Any]:
+        """Kickoff comment, negotiation, summary and publishing for one picked topic; returns its state entry."""
+        prefix = "rerun_" if rerun else ""
+
         def on_started(run_id: str) -> None:
             session = {"coordination_session_id": run_id}
-            self.state.mark_topic(post_id, status="negotiating", concord_run=session)
-            self.moltbook.post_kickoff(post_id, kickoff_comment(session))
-            self.state.mark_topic(post_id, status="kickoff_posted")
+            self.state.mark_topic(post_id, status=f"{prefix}negotiating", concord_run=session,
+                                  **({"last_rerun_at": utc_now()} if rerun else {}))
+            if kickoff:
+                self.moltbook.post_kickoff(post_id, kickoff_comment(session, rerun=rerun))
+                self.state.mark_topic(post_id, status=f"{prefix}kickoff_posted")
 
         payload = self.negotiate(topic, on_started=on_started)
         if payload.get("status") != "session_complete":
-            self.state.mark_topic(
-                post_id,
-                status=payload.get("status"),
-                final_summary=None,
-                session_result=payload,
-            )
-            print("Session did not complete; no final Moltbook summary will be published.")
+            self.state.mark_topic(post_id, status=payload.get("status"), final_summary=None, session_result=payload)
+            print("Session did not complete; no final Moltbook summary was published.")
             return self.state.get_topic(post_id)
 
-        summary = self.publish_summarized_result(post_id, payload, baseline_snapshot, self.summarize_phase(payload))
-        self.state.mark_topic(
-            post_id,
-            status="final_posted" if publish_complete(summary) else "publish_incomplete",
-            final_summary=summary,
-            session_result=payload,
-        )
+        summary = self.summarize_phase(payload)
+        status = "complete_not_published"
+        if publish:
+            summary = self.publish_summarized_result(post_id, payload, summary)
+            status = "final_posted" if publish_complete(summary) else "publish_incomplete"
+        self.state.mark_topic(post_id, status=prefix + status, final_summary=summary, session_result=payload)
         return self.state.get_topic(post_id)
 
     def link_scope_session(self, post_id: str) -> None:
@@ -789,83 +677,6 @@ class MoltbookConcordBridge:
                 return topic
         raise ValueError(f"No topic found with id: {post_id}")
 
-    def fetch_proxy_usage(self, api_key: str, user_id: str) -> Dict[str, Any]:
-        """Cumulative spend and token usage from the LiteLLM proxy's /user/info, with Decimal precision."""
-        if not api_key or not user_id:
-            return {"total_tokens": 0, "spend": Decimal("0.0")}
-        
-        # LITELLM_URL may be the base URL, .../v1 or .../v1/chat/completions; /user/info lives at the root.
-        base_litellm_url = os.getenv("LITELLM_URL", "https://litellm.prod.outshift.ai").strip().rstrip("/")
-        for suffix in ("/chat/completions", "/v1"):
-            if base_litellm_url.endswith(suffix):
-                base_litellm_url = base_litellm_url[: -len(suffix)]
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json"
-        }
-        try:
-            url = f"{base_litellm_url}/user/info?user_id={user_id}"
-            response = requests.get(url, headers=headers, timeout=10)
-            if response.status_code == 200:
-                data = response.json().get("user_info", {})
-                spend_val = data.get("spend", 0.0)
-                return {
-                    "total_tokens": data.get("total_tokens", 0),
-                    "spend": Decimal(str(spend_val))
-                }
-            else:
-                print(f"Proxy query returned HTTP {response.status_code}: {response.text[:200]}")
-        except Exception as e:
-            print(f"Proxy query network error: {e}")
-            
-        return {"total_tokens": 0, "spend": Decimal("0.0")}
-
-    def get_proxy_snapshot(self) -> Dict[str, Dict[str, Any]]:
-        """Cumulative spend and tokens of the two LiteLLM users: key 1 (bridge and summariser) and key 2 (the Hermes agents)."""
-        return {
-            "key1_cluster": self.fetch_proxy_usage(self.cfg.litellm_api_key, user_id=self.cfg.litellm_user_id1),
-            "hermes_cluster": self.fetch_proxy_usage(self.cfg.litellm_api_key2, user_id=self.cfg.litellm_user_id2),
-        }
-
-    @staticmethod
-    def _usage_delta(final: Dict[str, Dict[str, Any]], base: Dict[str, Dict[str, Any]], key: str,
-                     model_family: str) -> Tuple[Decimal, int]:
-        """(cost, tokens) spent under `key` between two snapshots; tokens estimated from the cost when the proxy has none."""
-        now, before = final.get(key, {}), base.get(key, {})
-        cost = now.get("spend", Decimal("0")) - before.get("spend", Decimal("0"))
-        tokens = now.get("total_tokens", 0) - before.get("total_tokens", 0)
-        if tokens <= 0 and cost > Decimal("0"):
-            tokens = estimate_tokens_from_spend(cost, model_family=model_family)
-        return cost, tokens
-
-    def print_token_audit(self, baseline_snapshot: Dict[str, Dict[str, Any]]):
-        """Print the spend and tokens used since `baseline_snapshot`, with the agents' share split equally."""
-        final_snapshot = self.get_proxy_snapshot()
-        key1_cost, key1_tokens = self._usage_delta(final_snapshot, baseline_snapshot, "key1_cluster", "sonnet")
-        hermes_cost, hermes_tokens = self._usage_delta(final_snapshot, baseline_snapshot, "hermes_cluster", "gemini")
-        grand_total_tokens = key1_tokens + hermes_tokens
-        grand_total_cost = key1_cost + hermes_cost
-
-        agent_handles = self.cfg.agent_handles
-        num_agents = len(agent_handles)
-        per_agent_cost = hermes_cost / Decimal(num_agents) if hermes_cost > Decimal("0") else Decimal("0")
-        per_agent_tokens = hermes_tokens // num_agents if hermes_tokens > 0 else 0
-
-        print("\n" + "="*80)
-        print(" 📊 SESSION RUN TOKEN & COST BREAKDOWN (DELTA TRACKING)")
-        print("="*80)
-        print(f" [User Key 1] Agents & Summariser : ~{key1_tokens:,} tokens | ${key1_cost:.8f}")
-        print("-" * 80)
-        print(f" [User Key 2] 4 Hermes Agents (gemini)  : ~{hermes_tokens:,} tokens | ${hermes_cost:.8f}")
-        
-        for agent in agent_handles:
-            print(f"   ├─ {agent:<20}                  : ~{per_agent_tokens:,} tokens | ${per_agent_cost:.8f}")
-            
-        print("="*80)
-        print(f" GRAND TOTAL FOR THIS ORCHESTRATION LOOP")
-        print(f" TOKENS CONSUMED: ~{grand_total_tokens:,}  |  TOTAL COST: ${grand_total_cost:.8f}")
-        print("="*80 + "\n")
-
     @traced("graph", "moltbook_topic_negotiation", session=True)
     def rerun_topic_by_id(
         self,
@@ -877,52 +688,9 @@ class MoltbookConcordBridge:
         self.link_scope_session(post_id)
         self.declare_topology()
         topic = self.fetch_topic(post_id)
-        existing = self.state.get_topic(post_id)
-        run_count = int(existing.get("run_count", 0)) + 1
-        baseline_snapshot = self.get_proxy_snapshot()
-        self.state.mark_topic(
-            post_id,
-            status="rerun_picked",
-            rerun=True,
-            run_count=run_count,
-            topic=topic,
-        )
-        def on_started(run_id: str) -> None:
-            session = {"coordination_session_id": run_id}
-            self.state.mark_topic(
-                post_id, status="rerun_negotiating", concord_run=session,
-                last_rerun_at=utc_now(), run_count=run_count)
-            if post_kickoff_comment:
-                self.moltbook.post_kickoff(post_id, kickoff_comment(session, rerun=True))
-                self.state.mark_topic(post_id, status="rerun_kickoff_posted", run_count=run_count)
-
-        payload = self.negotiate(topic, on_started=on_started)
-        if payload.get("status") != "session_complete":
-            self.state.mark_topic(
-                post_id,
-                status=payload.get("status"),
-                final_summary=None,
-                session_result=payload,
-                run_count=run_count,
-            )
-            print("Session did not complete; no final Moltbook summary was published.")
-            return self.state.get_topic(post_id)
-
-        summary = self.summarize_phase(payload)
-        if post_final_comment:
-            summary = self.publish_summarized_result(post_id, payload, baseline_snapshot, summary)
-            final_status = "rerun_final_posted" if publish_complete(summary) else "rerun_publish_incomplete"
-        else:
-            final_status = "rerun_complete_not_published"
-
-        self.state.mark_topic(
-            post_id,
-            status=final_status,
-            final_summary=summary,
-            session_result=payload,
-            run_count=run_count,
-        )
-        return self.state.get_topic(post_id)
+        run_count = int(self.state.get_topic(post_id).get("run_count", 0)) + 1
+        self.state.mark_topic(post_id, status="rerun_picked", rerun=True, run_count=run_count, topic=topic)
+        return self._run_topic(post_id, topic, rerun=True, kickoff=post_kickoff_comment, publish=post_final_comment)
 
     @traced("task", "moltbook_fetch_topic")
     def fetch_topic(self, post_id: str) -> Dict[str, Any]:
@@ -933,26 +701,16 @@ class MoltbookConcordBridge:
     def summarize_phase(self, consensus_payload: Dict[str, Any]) -> Dict[str, Any]:
         """The summariser's call (`consensus_summarizer.tool`), in its own SCOPE group. The payload is not recorded
         here again: the summariser's own span records it."""
-        return self.summarize_consensus_for_moltbook(consensus_payload)
-
-    def summarize_consensus_for_moltbook(self, consensus_payload):
-      return summarize_for_moltbook(
-          consensus_payload=consensus_payload,
-          api_key=self.cfg.litellm_api_key,
-          model=self.cfg.litellm_model,
-          timeout=300,
-      )
+        return summarize_for_moltbook(consensus_payload=consensus_payload, api_key=self.cfg.litellm_api_key,
+                                      model=self.cfg.litellm_model, timeout=300)
 
     @traced("task", "moltbook_publish", redact=("consensus_payload", "summary"))
     def publish_summarized_result(self, post_id: str, consensus_payload: Dict[str, Any],
-                                  baseline_snapshot: Dict[str, Dict[str, Any]],
-                                  summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Posts the agent outputs as nested sub-replies, then prints the token use since `baseline_snapshot`."""
+                                  summary: Dict[str, Any]) -> Dict[str, Any]:
+        """Post the summary on the topic, then each agent's comment as a reply to it from the agent's own account."""
         parent_comment_id: Optional[str] = None
         # What actually reached Moltbook (network or verification errors are caught below).
         published: Dict[str, Any] = {"root": False, "replies": [], "failed_replies": []}
-        if summary is None:
-            summary = self.summarize_consensus_for_moltbook(consensus_payload)
         consensus_text = summary.get("consensus_outcome", "").strip()
         agent_comments = summary.get("agent_comments", [])
 
@@ -988,13 +746,6 @@ class MoltbookConcordBridge:
             print("The consensus was successfully generated and printed above.")
 
         # Post agent sub-replies even if the root comment posting had an issue.
-        agent_token_map = {
-            "financeguard": os.getenv("MOLTBOOK_API_KEY_FINANCEGUARD"),
-            "careermax": os.getenv("MOLTBOOK_API_KEY_CAREERMAX"),
-            "studentlife": os.getenv("MOLTBOOK_API_KEY_STUDENTLIFE"),
-            "riskanalyst": os.getenv("MOLTBOOK_API_KEY_RISKANALYST")
-        }
-
         for item in reversed(agent_comments):
             raw_handle = item.get("agent", "").lower().strip().replace("_agent", "")
             comment_body = item.get("comment", "").strip()
@@ -1002,31 +753,18 @@ class MoltbookConcordBridge:
             if not raw_handle or not comment_body:
                 continue
 
-            specific_token = agent_token_map.get(raw_handle)
-            if specific_token:
-                identity_client = MoltbookClient(
-                    api_key=specific_token,
-                    base_url=self.cfg.moltbook_base_url,
-                    verify_ssl=self.moltbook.verify_ssl
-                )
-            else:
-                identity_client = self.moltbook
+            own_key = os.getenv(f"MOLTBOOK_API_KEY_{raw_handle.upper()}")      # each agent replies from its own account
+            identity_client = (MoltbookClient(own_key, self.cfg.moltbook_base_url, self.moltbook.verify_ssl)
+                               if own_key else self.moltbook)
 
             try:
                 print(f"Publishing child node perspective for agent identity: [{raw_handle}]...")
-                identity_client.comment_on_post(
-                    post_id=post_id,
-                    content=comment_body,
-                    parent_id=parent_comment_id
-                )
+                identity_client.comment_on_post(post_id=post_id, content=comment_body, parent_id=parent_comment_id)
                 published["replies"].append(raw_handle)
                 time.sleep(6.0)
             except Exception as e:
                 published["failed_replies"].append(raw_handle)
                 print(f"Failed to post independent identity reply for {raw_handle}: {e}")
-
-        # Trigger token and cost audit right before returning
-        self.print_token_audit(baseline_snapshot=baseline_snapshot)
 
         summary["published"] = published
         if not publish_complete(summary):
@@ -1039,9 +777,12 @@ class MoltbookConcordBridge:
 def make_config_from_env() -> BridgeConfig:
     defaults = BridgeConfig()
 
+    def items(name: str, sep: str, default: Tuple[str, ...]) -> Tuple[str, ...]:
+        return tuple(t.strip() for t in os.getenv(name, "").split(sep) if t.strip()) or default
+
     return BridgeConfig(
         moltbook_base_url=os.getenv("MOLTBOOK_BASE_URL", defaults.moltbook_base_url),
-        moltbook_api_key=os.getenv("MOLTBOOK_API_KEY", ""),         
+        moltbook_api_key=os.getenv("MOLTBOOK_API_KEY", ""),
         submolt_name=os.getenv("MOLTBOOK_SUBMOLT", defaults.submolt_name),
         submolt_display_name=os.getenv("MOLTBOOK_SUBMOLT_DISPLAY", defaults.submolt_display_name),
         submolt_description=os.getenv("MOLTBOOK_SUBMOLT_DESCRIPTION", defaults.submolt_description),
@@ -1054,19 +795,14 @@ def make_config_from_env() -> BridgeConfig:
         accord_enabled=os.getenv("ACCORD_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
         accord_state_path=os.getenv("ACCORD_STATE_PATH", defaults.accord_state_path),
         accord_reply_timeout_seconds=int(os.getenv("ACCORD_REPLY_TIMEOUT", defaults.accord_reply_timeout_seconds)),
-        accord_key_terms=tuple(t.strip() for t in os.getenv("ACCORD_KEY_TERMS", "").split(",") if t.strip()) or defaults.accord_key_terms,
-        accord_required_knowledge=tuple(t.strip() for t in os.getenv("ACCORD_REQUIRED_KNOWLEDGE", "").split("|") if t.strip())
-        or defaults.accord_required_knowledge,
-        accord_objective_clauses=tuple(t.strip() for t in os.getenv("ACCORD_OBJECTIVE_CLAUSES", "").split("|") if t.strip())
-        or defaults.accord_objective_clauses,
+        accord_key_terms=items("ACCORD_KEY_TERMS", ",", defaults.accord_key_terms),
+        accord_required_knowledge=items("ACCORD_REQUIRED_KNOWLEDGE", "|", defaults.accord_required_knowledge),
+        accord_objective_clauses=items("ACCORD_OBJECTIVE_CLAUSES", "|", defaults.accord_objective_clauses),
         concord_x_reject=os.getenv("CONCORD_X_REJECT") or defaults.concord_x_reject,
         concord_x_ideal=os.getenv("CONCORD_X_IDEAL") or defaults.concord_x_ideal,
         agent_handles=env_agent_handles() or defaults.agent_handles,
         state_path=os.getenv("BRIDGE_STATE_PATH", defaults.state_path),
         litellm_api_key=os.getenv("LITELLM_API_KEY", ""),
-        litellm_user_id1=os.getenv("LITELLM_USER_ID1", ""),
-        litellm_api_key2=os.getenv("LITELLM_API_KEY2", ""),
-        litellm_user_id2=os.getenv("LITELLM_USER_ID2", ""),         
         litellm_model=os.getenv("LITELLM_MODEL", defaults.litellm_model),
         scenario_facts=os.getenv("SCENARIO_FACTS", defaults.scenario_facts),
         initiator_inputs=os.getenv("INITIATOR_INPUTS", defaults.initiator_inputs).strip().lower() or defaults.initiator_inputs,

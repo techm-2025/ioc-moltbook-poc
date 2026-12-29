@@ -5,6 +5,7 @@
 #
 #   scripts/score_corpus.sh                       # every run tag in corpus_runs/receipts.json, one report each
 #   scripts/score_corpus.sh --run-tag direct      # one run tag
+#   scripts/score_corpus.sh --app NAME            # threads sent with ingest_post.sh --app NAME (receipts.NAME.json)
 #
 # Runs on the host with uv (his project's own environment, made on first use). Reads SCOPE's ClickHouse and Neo4j
 # on localhost with the credentials in SCOPE's own .env (SCOPE_DIR in this stack's .env). Reports go to
@@ -13,27 +14,29 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TAG=""
+APP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --run-tag) [ $# -ge 2 ] || { echo "--run-tag needs a name" >&2; exit 2; }; TAG="$2"; shift ;;
-    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --app) [ $# -ge 2 ] || { echo "--app needs a name" >&2; exit 2; }; APP="$2"; shift ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
 done
 
-RECEIPTS="$(pwd)/corpus_runs/receipts.json"
+RECEIPTS="$(pwd)/corpus_runs/receipts${APP:+.$APP}.json"
 [ -f "$RECEIPTS" ] || { echo "no $RECEIPTS yet: send threads first (scripts/ingest_post.sh --corpus <id>)" >&2; exit 1; }
 command -v uv >/dev/null || { echo "uv is needed on the host (https://docs.astral.sh/uv/)" >&2; exit 1; }
 TRACK_A="$(cd ../scope_integration/poc && pwd)"
 
 # SCOPE's database credentials, from its own .env (never printed)
-setting() { grep -E "^$1=" "$2" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' | sed 's/^"\(.*\)"$/\1/'; }
-scope_dir=$(setting SCOPE_DIR .env)
+. scripts/lib.sh
+scope_dir=$(file_setting SCOPE_DIR .env)
 [ -n "$scope_dir" ] || { echo "SCOPE_DIR is not set in .env" >&2; exit 1; }
 SCOPE_ENV="$scope_dir/deploy/docker-compose/.env"
 [ -f "$SCOPE_ENV" ] || { echo "SCOPE's .env not found at $SCOPE_ENV" >&2; exit 1; }
-v() { local x; x=$(setting "$1" "$SCOPE_ENV"); echo "${x:-$2}"; }
+v() { local x; x=$(file_setting "$1" "$SCOPE_ENV"); echo "${x:-$2}"; }
 export CLICKHOUSE_URL="http://localhost:$(v CLICKHOUSE_HTTP_PORT 8123)"
 export CLICKHOUSE_USER="$(v CLICKHOUSE_USERNAME scope)"
 export CLICKHOUSE_PASSWORD="$(v CLICKHOUSE_PASSWORD change-me)"

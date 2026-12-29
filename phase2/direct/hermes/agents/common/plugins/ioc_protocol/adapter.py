@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import uuid
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 import aiohttp
@@ -26,6 +27,33 @@ from .replies import extract_json
 logger = logging.getLogger(__name__)
 
 PLATFORM_NAME = "ioc-protocol"
+SKILL = "discussion-style"             # written by bridge/personas/persona_service.py, for the agents that have one
+
+
+def agent_skill(skills_dir: str) -> Optional[str]:
+    """SKILL if this agent has it, else None. An agent that has it but cannot load it must not run: Hermes would only
+    log a warning, and the agent would answer without its skill."""
+    path = Path(skills_dir) / SKILL / "SKILL.md"
+    try:
+        path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    from tools.skills_tool import skill_view
+    loaded = json.loads(skill_view(SKILL))
+    if not loaded.get("success"):
+        raise RuntimeError(f"Hermes cannot load {path}: {loaded.get('error')}")
+    return SKILL
+
+
+def add_skill(event: MessageEvent, skill: str, chat_id: str) -> None:
+    """Put the skill before the event's text, with the function Hermes uses for `MessageEvent.auto_skill`. Setting
+    auto_skill is not enough: Hermes 1.0.4 has already opened the conversation when a plugin's first message is run
+    (gateway/session_authority.py, _reserve_route), so it does not count as new and gets no skill."""
+    from gateway.run_turn_prepare import GatewayTurnPrepareMixin
+    prompt = event.text
+    GatewayTurnPrepareMixin._hmwa_auto_load_skills(None, event, skill, chat_id, chat_id)
+    if event.text == prompt:                               # Hermes only logs a warning
+        raise RuntimeError(f"Hermes did not load the skill {skill} into {chat_id}")
 
 
 class _Turn:
@@ -54,6 +82,10 @@ class IocProtocolAdapter(BasePlatformAdapter):
         self._me = str(extra.get("agent") or "")
         self._store_dir = str(extra.get("store_dir") or "/opt/data/concord")
         self._ask_timeout = float(extra.get("ask_timeout") or 240)
+        self._skills_dir = str(extra.get("skills_dir") or "")
+        self._skill: Optional[str] = None                  # given to every new conversation (see agent_skill)
+        # shortcut: in memory, so an agent restarted during a run gets its skill a second time; harmless
+        self._skilled: set[str] = set()                    # chat_ids whose conversation has the skill
         self._http: Optional[aiohttp.ClientSession] = None
         self._concord: Optional[ConcordParticipant] = None
         self._tasks: list[asyncio.Task] = []
@@ -69,6 +101,12 @@ class IocProtocolAdapter(BasePlatformAdapter):
         if not self._bus_url or not self._me:
             self._set_fatal_error("bad_config", f"platforms.{PLATFORM_NAME}.extra needs bus_url and agent", retryable=False)
             return False
+        try:
+            self._skill = agent_skill(self._skills_dir) if self._skills_dir else None
+        except Exception as exc:  # noqa: BLE001 - whatever the cause, never run without the skill
+            self._set_fatal_error("bad_skill", str(exc), retryable=False)
+            return False
+        logger.info("%s: %s skill: %s", PLATFORM_NAME, self._me, self._skill or "none")
         self._http = aiohttp.ClientSession()
         self._concord = ConcordParticipant(
             self._me, broadcast=self._post, ask=self._ask,
@@ -165,6 +203,9 @@ class IocProtocolAdapter(BasePlatformAdapter):
                                            message_id=str(uuid.uuid4()))
                 event = MessageEvent(text=scope.tag(prompt, self._scope_marker), message_type=MessageType.TEXT, source=source,
                                      raw_message=None, message_id=msg_id)
+                if self._skill and chat_id not in self._skilled:
+                    add_skill(event, self._skill, chat_id)
+                    self._skilled.add(chat_id)
                 await self.handle_message(event)
                 try:
                     return await asyncio.wait_for(asyncio.shield(turn.fut), timeout=self._ask_timeout)

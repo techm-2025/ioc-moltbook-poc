@@ -16,13 +16,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from accord_runner import LIVE_TURN_BUDGET
-from observability import (INITIATOR, bridge_records_agent_turns, last_turn_ids, note_requests, record_turn,
+from protocols.accord_runner import LIVE_TURN_BUDGET
+from tracing.observability import (INITIATOR, bridge_records_agent_turns, last_turn_ids, note_requests, record_turn,
                            task_span, traced)
-from protocol_context import ProtocolLog, concord_reply_text
-from protocol_turns import ProtocolTurns, read_state
-from skill_calls import ScriptRun, concord02_path, run_skill_script
-import turn_text
+from tracing.protocol_context import ProtocolLog, concord_reply_text
+from tracing.protocol_turns import ProtocolTurns, read_state
+from protocols.skill_calls import ScriptRun, concord02_path, run_skill_script
+from tracing import turn_text
 
 # The candidate format; CONCORD 0.2 enforces it via `--schema` (a JSON Schema object).
 DEFAULT_SCHEMA = {"type": "string",
@@ -304,13 +304,6 @@ class ConcordScriptRunner:
     def run(self, topic: Dict[str, Any], context: str, x_reject: str, x_ideal: str,
             params: Optional[Dict[str, Any]] = None, on_started: Optional[Callable[[str], None]] = None,
             agents: Optional[Sequence[str]] = None) -> Dict[str, Any]:
-        """Traced entry point: everything happens in `_run`, nested under the `concord.task` span this opens,
-        so SCOPE's span tree nests the sub-phase and `run_skill_script` spans under it."""
-        return self._run(topic, context, x_reject, x_ideal, params, on_started, agents)
-
-    def _run(self, topic: Dict[str, Any], context: str, x_reject: str, x_ideal: str,
-             params: Optional[Dict[str, Any]] = None, on_started: Optional[Callable[[str], None]] = None,
-             agents: Optional[Sequence[str]] = None) -> Dict[str, Any]:
         if self.announce:
             self.announce()
         params = params or {}
@@ -476,11 +469,7 @@ class ConcordScriptRunner:
                 m = theirs[0]
                 bus_cursor = m["seq"]
                 text = m.get("text") or ""
-                if "<concord-" not in text:
-                    # Noise from before this run (e.g. a late ACCORD reply): handing it to `handle` would
-                    # still "work" but costs a recorded span with nothing CONCORD-related in it.
-                    pass
-                else:
+                if "<concord-" in text:       # anything else is noise from before this run, e.g. a late ACCORD reply
                     awaited.discard(m.get("from"))
                     log.add_reply(m.get("from") or "", phases.current or "", concord_reply_text(text))
                     if turns is not None:                 # before `handle`: the state still names the proposal to repair

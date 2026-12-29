@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from protocol_context import EXCERPT_CHARS, ProtocolLog, concord_reply_text, excerpt, topic_line  # noqa: E402
+from tracing.protocol_context import EXCERPT_CHARS, ProtocolLog, concord_reply_text, excerpt, topic_line  # noqa: E402
 
 
 class ContextTests(unittest.TestCase):

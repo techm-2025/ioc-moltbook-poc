@@ -16,14 +16,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-# A value from the environment, else from .env (first `KEY=value`, inline comment and quotes removed).
-setting() {
-  local v="${!1:-}"
-  if [ -z "$v" ] && [ -f .env ]; then
-    v=$(grep -E "^$1=" .env | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
-  fi
-  printf '%s' "$v"
-}
+. scripts/lib.sh
 
 watch=1
 restart_scope=0
@@ -77,14 +70,14 @@ if [ -n "$scope_dir" ]; then
   fi
   # Both stacks default to host port 8080 (the bus viewer and SCOPE's gateway).
   bus_port=$(setting BUS_PORT); bus_port=${bus_port:-8090}
-  gw_port=$(cd "$compose_dir" && setting SCOPE_PORT); gw_port=${gw_port:-8080}
-  if [ "$bus_port" = "$gw_port" ]; then
+  scope_setting() { setting "$1" "$compose_dir/.env"; }
+  scope_port=$(scope_setting SCOPE_PORT); scope_port=${scope_port:-8080}
+  if [ "$bus_port" = "$scope_port" ]; then
     echo "BUS_PORT and SCOPE's SCOPE_PORT are both $bus_port. Set another BUS_PORT in .env (e.g. BUS_PORT=8090)." >&2
     exit 1
   fi
 
-  scope_port=$(cd "$compose_dir" && setting SCOPE_PORT); scope_port=${scope_port:-8080}
-  otlp_port=$(cd "$compose_dir" && setting OTLP_HTTP_PORT); otlp_port=${otlp_port:-4318}
+  otlp_port=$(scope_setting OTLP_HTTP_PORT); otlp_port=${otlp_port:-4318}
   scope_answers() {
     curl -s -o /dev/null --max-time 3 "http://localhost:$otlp_port/" &&
       [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://localhost:$scope_port/api/v1/ui/applications")" = 200 ]
@@ -180,9 +173,10 @@ services:
         cognition_protocols: $(dpath "$cp_dir")
 ${metrics_ref:+        cognition_protocols_metrics: $(dpath "$cache/cognition-protocols-$metrics_ref")}
 EOF
+  scope_memory=$(dpath "$PWD/scope-memory.yml")   # smaller Neo4j and ClickHouse memory limits
   # --profile full: SCOPE's full UI (the one with the Cognition Protocols tab); without a profile no UI starts.
   (cd "$compose_dir" && FF_COGNITION_PROTOCOLS=true FF_COGNITIVE_OBSERVABILITY=true \
-     docker compose -f docker-compose.yml -f "$cache/scope-local-metrics.yml" --profile full up -d --build) ||
+     docker compose -f docker-compose.yml -f "$cache/scope-local-metrics.yml" -f "$scope_memory" --profile full up -d --build) ||
     { echo "SCOPE failed to start." >&2; exit 1; }
   fi
 
@@ -235,8 +229,8 @@ fi
 
 # SCOPE's links, when SCOPE was started (or found running) above. Its databases' ports are bound to 127.0.0.1.
 if [ -n "$scope_dir" ]; then
-  neo4j_port=$(cd "$compose_dir" && setting NEO4J_HTTP_PORT); neo4j_port=${neo4j_port:-7474}
-  rabbit_port=$(cd "$compose_dir" && setting RABBITMQ_MANAGEMENT_PORT); rabbit_port=${rabbit_port:-15672}
+  neo4j_port=$(scope_setting NEO4J_HTTP_PORT); neo4j_port=${neo4j_port:-7474}
+  rabbit_port=$(scope_setting RABBITMQ_MANAGEMENT_PORT); rabbit_port=${rabbit_port:-15672}
   echo
   echo "SCOPE"
   printf '  %-34s %s\n' "SCOPE dashboard" "http://localhost:$scope_port   (open a session: Cognition Protocols tab)"

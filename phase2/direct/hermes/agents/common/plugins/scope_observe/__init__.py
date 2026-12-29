@@ -161,7 +161,7 @@ def _sid(hermes_session: str, *texts: Any) -> Optional[str]:
 
 
 def phase_span_id(session_id: str, phase: str) -> int:
-    """Span id of the bridge's `<phase>.task` span. Keep identical to bridge/observability.phase_span_id."""
+    """Span id of the bridge's `<phase>.task` span. Keep identical to bridge/tracing/observability.phase_span_id."""
     import hashlib
 
     value = int.from_bytes(hashlib.sha256(f"{session_id}:{phase}".encode()).digest()[:8], "big")

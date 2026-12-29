@@ -1,6 +1,6 @@
 """One ACCORD + CONCORD run as SCOPE turns, in the standard format (docs/SCOPE.md, "Protocol turns").
 
-FINAL FORMAT, 2026-12-23. A change here makes new sessions incomparable with earlier ones: update docs/SCOPE.md with it.
+FINAL FORMAT, 2026-12-24. A change here makes new sessions incomparable with earlier ones: update docs/SCOPE.md with it.
 
 Used when the bridge records the agents' turns (SCOPE_AGENT_TURNS=bridge, the default). SCOPE can only tell that a disagreement was
 settled, or where a statement went, from what the turns say, so:
@@ -19,9 +19,13 @@ settled, or where a statement went, from what the turns say, so:
   and RESULT turns state about the protocol, and gives scores only next to the proposal they rate;
 * a routine ACCORD reply is not a claim about the topic: introductions (CONVENE), meanings of terms (GROUND, CLARIFY) and
   "I hold ..." lines (VERIFY) are in the turn's text, but not in a model call, the only place SCOPE reads claims from.
-  So SCOPE does not judge them; a term left open is still a line of LOCK and RESULT.
+  So SCOPE does not judge them; a term left open is still a line of LOCK and RESULT;
+* nor are the numbers of CONCORD's scales and ratings: SCOPE read "bad 10, ideal 90" as an agent contradicting itself, and
+  a private scale as a claim not passed on. The reasons given with a rating are still claims;
+* a request is a question, which SCOPE does not take for a claim. It keeps its model call: without one, SCOPE could not see
+  an agent's point get lost between that agent and the request.
 
-This module only shapes what SCOPE is sent. The agents' prompts and replies, and the protocols, are unchanged.
+This module only shapes what SCOPE is sent. It changes no prompt, reply or protocol step.
 """
 from __future__ import annotations
 
@@ -31,8 +35,8 @@ import re
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-import turn_text
-from observability import chat_message, record_protocol_turn
+from tracing import turn_text
+from tracing.observability import chat_message, record_protocol_turn
 
 ACCORD, CONCORD = "accord_protocol", "concord_protocol"
 POST_AUTHOR = "moltbook_post"
@@ -54,17 +58,17 @@ ABOUT = {ACCORD: "the agents agree on the problem and its terms",
 # The task says whose view ({agent}) as part of the work: SCOPE's model drops an address ("As a, ...") when it rewrites
 # a task, and then takes two agents' tasks for the same work.
 _ACCORD_STEPS = {
-    "convene": ("Please introduce yourselves.", "Open the discussion of this post.",
+    "convene": ("Who are you and what can you do?", "Open the discussion of this post.",
                 "Introduce {agent}: its roles, what it can do and what it knows about this post."),
-    "frame_0": ("Please list the points of the problem.", "Ask for the first list of points.",
+    "frame_0": ("What are the points of the problem?", "Ask for the first list of points.",
                 "List {agent}'s own points of the problem."),
-    "frame": ("Please check the merged list.", "Merge the points and send the list back.",
+    "frame": ("What is wrong or missing in the merged list?", "Merge the points and send the list back.",
               "Restate or add {agent}'s own points after checking the merged list."),
-    "ground": ("Please define the key terms.", "Merge the points and ask for definitions.",
+    "ground": ("What does each key term mean to you?", "Merge the points and ask for definitions.",
                "Give {agent}'s own definition of each key term."),
-    "clarify": ("Please say how your meaning of each open term differs.", "Compare the definitions of each term.",
+    "clarify": ("How does your meaning of each open term differ?", "Compare the definitions of each term.",
                 "Say exactly how {agent}'s meaning of each open term differs."),
-    "verify": ("Please say what you know and what you can check.", "Compare the definitions and ask for checks.",
+    "verify": ("What do you know and what can you check?", "Compare the definitions and ask for checks.",
                "Say what {agent} knows and which checks {agent} proposes for the points."),
 }
 
@@ -277,7 +281,7 @@ class ProtocolTurns:
         """The request repeated to one agent, because its reply was refused or never came."""
         asked = self._asked.get((ACCORD, agent)) or {}
         phase, own, held = asked.get("phase", ""), asked.get("own", ""), asked.get("held", [])
-        again, gives = "Please answer the last request again.", [(ACCORD, reason, True)]
+        again, gives = "Can you answer the last request again?", [(ACCORD, reason, True)]
         ids = self._step(ACCORD, phase, again, "Repeat the request that has no usable answer.", [], gives, reads)
         gives = [h for h in self._given.get((ACCORD, agent), []) if h not in held] + gives
         ask, messages = self._inputs(ACCORD, self._header(ACCORD, phase, agent), held, gives, "INPUT FROM THE BRIDGE", again, own)
@@ -363,12 +367,12 @@ class ProtocolTurns:
     def anchor_request(self, agents: Sequence[str], x_reject: str, x_ideal: str) -> Optional[Ids]:
         outcomes = f"Bad outcome: {sentence(x_reject)}\nIdeal outcome: {sentence(x_ideal)}"
         self._outcomes = (CONCORD, outcomes, True)
-        return self._request(CONCORD, "ANCHOR", "Please place the bad and the ideal outcome on your own scale.",
+        return self._request(CONCORD, "ANCHOR", "Where are the bad and the ideal outcome on your own scale?",
                              "Give every agent the two outcomes to rate.", self._agreed, [self._outcomes], self._locked, agents,
                              "Give {agent}'s own rating of the bad outcome and the ideal outcome, from 0 to 100.")
 
     def seed_request(self, agents: Sequence[str]) -> Optional[Ids]:
-        return self._request(CONCORD, "SEED", "Please propose one recommendation each.",
+        return self._request(CONCORD, "SEED", "Which one recommendation do you propose?",
                              "Open the negotiation with the locked intent.", self._agreed + [self._outcomes], [],
                              self._anchor_ids or self._locked, agents,
                              "Propose the one recommendation that best serves {agent}'s role and respects the agreed points and checks.")
@@ -385,7 +389,7 @@ class ProtocolTurns:
                 continue
             self._anchors[agent] = (low, high)
             says = f"On my scale the bad outcome is {low:g} out of 100 and the ideal outcome is {high:g} out of 100."
-            ids = self._answer(CONCORD, agent, says, {"bad_outcome": low, "ideal_outcome": high})
+            ids = self._answer(CONCORD, agent, says, {"bad_outcome": low, "ideal_outcome": high}, claims="")
             self._anchor_says.append((agent, says, False))
             if ids:
                 self._anchor_ids.append(ids)
@@ -402,13 +406,15 @@ class ProtocolTurns:
             if not cid.startswith("seed"):
                 self._repair_request(cid, agent, (state or {}).get("x_star"), tau)
             says = _lines([sentence(_tag(body, "candidate")), _tag(body, "rationale")])
-            ids = self._answer(CONCORD, agent, _lines([says] + [_rating(*r) for r in own]), {r[0]: r[1] for r in own} or None)
+            ids = self._answer(CONCORD, agent, _lines([says] + [_rating(*r) for r in own]), {r[0]: r[1] for r in own} or None,
+                               claims=_lines([says] + [r[2] for r in own]))
             self._cands[cid] = {"by": agent, "text": sentence(_tag(body, "candidate")), "says": says, "ids": ids, "at": time.time()}
             self._rated(agent, own, ids)
         for agent, new in ratings.items():
             if new:
                 self._score_request([r[0] for r in new], agents)
-                self._rated(agent, new, self._answer(CONCORD, agent, _lines(_rating(*r) for r in new), {r[0]: r[1] for r in new}))
+                self._rated(agent, new, self._answer(CONCORD, agent, _lines(_rating(*r) for r in new), {r[0]: r[1] for r in new},
+                                                     claims=_lines(r[2] for r in new)))
 
     def _rated(self, agent: str, ratings: Sequence[Tuple[str, float, str]], ids: Optional[Ids]) -> None:
         for cid, raw, why in ratings:
@@ -434,7 +440,7 @@ class ProtocolTurns:
             return
         self._requests[key] = True
         first = key == "score:seed"
-        self._request(CONCORD, "SCORE", "Please rate every proposal." if first else "Please rate the revised proposal.",
+        self._request(CONCORD, "SCORE", "How do you rate every proposal?" if first else "How do you rate the revised proposal?",
                       "Send every proposal to every agent." if first else "Send the revised proposal to every other agent.",
                       self._agreed + [self._outcomes] + [(c["by"], c["says"], True) for c in self._cands.values() if c not in cands],
                       [(c["by"], c["says"], True) for c in cands], [c["ids"] for c in cands],
@@ -453,7 +459,7 @@ class ProtocolTurns:
         last_round = [r["ids"] for r in self._ratings if incumbent is None or r["at"] > self._last_repair()]
         rest = [(i, (c["by"], c["says"], True)) for i, c in self._cands.items()]
         rest += [(x["id"], (x["agent"], x["says"], x["id"] == incumbent)) for x in self._ratings]
-        self._request(CONCORD, "REPAIR", f"Please rewrite {incumbent} so that every agent can accept it.",
+        self._request(CONCORD, "REPAIR", f"How would you rewrite {incumbent} so that every agent can accept it?",
                       "Send the best proposal and its ratings to the agent that is below the bar.",
                       self._agreed + [self._outcomes] + [h for i, h in rest if i != incumbent and h[2]],
                       [h for i, h in rest if i == incumbent and h[2]], list(dict.fromkeys(last_round)), [agent],

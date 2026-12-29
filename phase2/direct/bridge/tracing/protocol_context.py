@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-import turn_text
+from tracing import turn_text
 
 EXCERPT_CHARS = 420      # one quoted turn (Track A's max_context_excerpt_chars)
 TOPIC_CHARS = 300

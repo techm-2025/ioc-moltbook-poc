@@ -14,7 +14,8 @@ HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CASE = r"""
 import json, sys
 sys.path.insert(0, %r)
-import bridge_service as bs, summariser_module as sm
+import bridge_service as bs
+from moltbook import summariser_module as sm
 cfg = bs.make_config_from_env()
 calls = []
 client = bs.MoltbookClient("test-key")

@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Offline test: Amlan's Track A code in this stack's SCOPE ingest (bridge/track_a.py).
+"""Offline test: Amlan's Track A code in this stack's SCOPE ingest (bridge/tracing/track_a.py).
 
 Checks that
 
 * his loader is used: a changed thread fails its checksum, an unknown id is refused;
-* a corpus thread becomes our post and comments with the real reply links, his context on every comment span and
-  nothing of the labels anywhere;
-* his context can be built for a live thread too: replies, deep branches and replies whose parent is missing;
-* the ingest's own input (`scope_ingest.comment_inputs`) is the default, and passes his leak guard on a corpus thread;
+* a corpus thread becomes our post and comments with the real reply links, the ingest's own input
+  (`scope_ingest.comment_inputs`) on every comment span and nothing of the labels anywhere (his leak guard);
 * the receipt is valid in his own format, with one receipt turn per agent span (his scorer's span check).
 
 Needs the Observe SDK and his code, so run it in the bridge image with phase2/scope_integration/poc mounted:
@@ -24,7 +22,8 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true",
                   OBSERVE_SESSION_END_DELAY="0", OBSERVE_REALTIME_OBSERVABILITY_ENABLED="false")
-import track_a  # noqa: E402
+from tracing import scope_ingest  # noqa: E402
+from tracing import track_a  # noqa: E402
 
 FAILS = []
 CID = "ta_fail_005"
@@ -71,7 +70,7 @@ finally:
 
 # --- a corpus thread as our post, comments and inputs ---
 blind = loaded.blind
-post, comments, inputs = track_a.corpus_thread(loaded)
+post, comments, inputs = track_a.corpus_thread(loaded, scope_ingest._corpus_inputs)
 check("post fields", post["id"] == blind.root_post.post_id and post["author"] == blind.root_post.author_handle)
 check("one comment per turn", len(comments) == len(blind.turns), (len(comments), len(blind.turns)))
 ids = {c["id"] for c in comments} | {post["id"]}
@@ -79,14 +78,13 @@ check("every reply points at the post or a comment of the thread", all(c["parent
 check("real times kept", all(c["created_at"] for c in comments) and post["created_at"])
 
 check("an input for every comment", set(inputs) == {c["id"] for c in comments})
-check("every input starts with the topic", all(v.startswith("Thread Topic:") for v in inputs.values()))
+check("every input starts with the post", all(v.startswith("Original Post (@") for v in inputs.values()))
 label_bits = [CID, "candidate_failure", "expected_failure_codes", "offending_comment_ids", gt.evidence_summary[:40]]
 leaked = [b for b in label_bits if b and any(b in v for v in inputs.values())]
 check("no label in any input", not leaked, leaked)
 
 # --- through our span shape, with an in-memory exporter ---
-import observability as obs  # noqa: E402
-import scope_ingest  # noqa: E402
+from tracing import observability as obs  # noqa: E402
 
 if not obs._ensure():
     print("SKIP: the Observe SDK is not installed here (run it in the bridge image)")
@@ -103,13 +101,12 @@ agents = [s for s in spans if s.name.endswith(".agent")]
 by_comment = {s.attributes.get("moltbook.comment.id") or "post": s for s in agents}
 check("one agent span for the post and one per comment", len(agents) == len(comments) + 1, len(agents))
 first = comments[0]["id"]
-check("a comment span's input is his context for it",
+check("a comment span's input is the one built for it",
       by_comment[first].attributes.get("ioa_observe.entity.input") == inputs[first])
 everything = json.dumps([dict(s.attributes) for s in spans], default=str)
 check("no label anywhere in the spans", not any(b and b in everything for b in label_bits))
 graph = next(s for s in spans if s.name.endswith(".graph"))
-check("the inputs are not copied onto the graph span", "Thread Topic:" not in json.dumps(dict(graph.attributes),
-                                                                                         default=str))
+check("the inputs are not copied onto the graph span", "Original Post (@" not in json.dumps(dict(graph.attributes), default=str))
 check("span ids recorded for the post and every comment",
       set(scope_ingest.LAST_SPANS) == {"post"} | {c["id"] for c in comments})
 
@@ -134,49 +131,17 @@ try:
         check("one receipts file per SCOPE application", False, "no error")
     except ValueError:
         check("one receipts file per SCOPE application", True)
+    send, sent = scope_ingest.ingest_moltbook_post, []
+    scope_ingest.ingest_moltbook_post = lambda *a, **k: sent.append(1)
+    try:
+        scope_ingest.ingest_corpus_thread(CID, run_tag="x", receipts=rpath)   # app moltbook-corpus, not this file's
+        check("another application's receipts file is refused before sending", False, "no error")
+    except ValueError:
+        check("another application's receipts file is refused before sending", not sent)
+    finally:
+        scope_ingest.ingest_moltbook_post = send
 finally:
     shutil.rmtree(rdir, ignore_errors=True)
-
-# --- his context on a live Moltbook thread (the --id path) ---
-LIVE = {
-    "id": "p1", "title": "NYU or ASU?", "content": "Which university should I choose?",
-    "author": {"name": "asker"}, "created_at": "2026-12-08T12:00:00.000Z",
-    "comments": [
-        {"id": "c1", "author": {"name": "alice"}, "content": "ASU: the scholarship matters.",
-         "created_at": "2026-12-08T12:01:00.000Z",
-         "replies": [{"id": "c3", "author": "carol", "content": "Agree with alice, debt is the risk.",
-                      "created_at": "2026-12-08T12:03:00.000Z",
-                      "replies": [{"id": "c4", "author": "dan", "content": "Debt is manageable.",
-                                   "created_at": "2026-12-08T12:04:00.000Z"}]}]},
-        {"id": "c2", "author": "bob", "content": "NYU: the network pays off.", "created_at": "2026-12-08T12:02:00.000Z"},
-        {"id": "c5", "parent_id": "gone", "author": "eve", "content": "Late reply.",
-         "created_at": "2026-12-08T12:05:00.000Z"},
-    ],
-}
-live = track_a.comment_inputs(scope_ingest.normalise_post(LIVE), scope_ingest.normalise_comments(LIVE["comments"]))
-check("live: an input for every comment", set(live) == {"c1", "c2", "c3", "c4", "c5"}, sorted(live))
-check("live: every input starts with the topic", all(v.startswith("Thread Topic: NYU or ASU?") for v in live.values()))
-check("live: a top-level comment replies to the post", "Replying To (@asker, Root Post" in live["c1"], live["c1"])
-check("live: a reply names the comment it answers", "Replying To (@carol" in live["c4"]
-      and "Debt is the risk" not in live["c4"] and "debt is the risk" in live["c4"], live["c4"])
-check("live: a deep reply carries its branch", "Branch Ancestor Context" in live["c4"] and "@alice" in live["c4"],
-      live["c4"])
-check("live: a reply to a missing comment answers the post", "Root Post" in live["c5"], live["c5"])
-LONG = json.loads(json.dumps(LIVE))
-LONG["content"] = "x" * 3000 + " END"
-check("live: the post being answered is quoted in full", LONG["content"] in track_a.comment_inputs(
-    scope_ingest.normalise_post(LONG), scope_ingest.normalise_comments(LONG["comments"]))["c1"])
-exporter.clear()
-scope_ingest.ingest_moltbook_post(json.loads(json.dumps(LIVE)), app_name="moltbook-live-test")
-live_spans = {s.attributes.get("moltbook.comment.id"): s for s in exporter.get_finished_spans()
-              if s.name.endswith(".agent")}
-own = scope_ingest.comment_inputs(scope_ingest.normalise_post(LIVE), scope_ingest.normalise_comments(LIVE["comments"]))
-check("live: the ingest's own input is the default", set(own) == set(live) and all(
-    live_spans[cid].attributes.get("ioa_observe.entity.input") == text for cid, text in own.items()))
-_, _, corpus_own = track_a.corpus_thread(loaded, scope_ingest._corpus_inputs)
-check("corpus: the ingest's own input for every comment, no label in it", set(corpus_own) == set(inputs)
-      and all(v.startswith("Original Post (@") for v in corpus_own.values())
-      and not any(b and b in v for b in label_bits for v in corpus_own.values()))
 
 print()
 if FAILS:

@@ -112,7 +112,7 @@ built from source rather than pulled):
 See `vendor/README.md` for the exact upstream paths these commits were copied from, unmodified.
 
 The honesty rule this stack follows: the bridge runs the real upstream ACCORD and CONCORD initiator scripts as
-subprocesses (`bridge/skill_calls.run_skill_script`) and records each run as one `run_skill_script` tool span
+subprocesses (`bridge/protocols/skill_calls.run_skill_script`) and records each run as one `run_skill_script` tool span
 labelled with the skill it ran (`l9-accord-initiator`, `l9-concord-initiator`) -- the recorded arguments and
 output are the script's own, byte for byte, never recomputed or reshaped by the bridge. Stock SCOPE's
 cognition-protocols worker reads exactly that span, like any other skill call; nothing is faked or replayed in
@@ -129,19 +129,19 @@ its place.
 SCOPE's Cost figure is still wrong for the reason above (computed inside SCOPE itself, out of this stack's
 control); fixing it needs a change in SCOPE, not here.
 
-## Final format (2026-12-23)
+## Final format (2026-12-24)
 
-Everything the direct stack sends to SCOPE uses one of two layouts, final since 2026-12-23. Change one only on purpose,
-in the code and on this page together: sessions recorded before and after a change cannot be compared.
+Everything the direct stack sends to SCOPE uses one of two layouts: "before" is final since 2026-12-23, "after" since
+2026-12-24 (rating numbers are no longer claims, requests are questions). Change one only on purpose, in the code and on this page together: sessions recorded before and after a change cannot be compared.
 
 | What is sent | Sent by | Layout |
 |---|---|---|
-| Before: a Moltbook post and its comments, by post id or from the labelled corpus | `scripts/ingest_post.sh` (`bridge/scope_ingest.py`) | One turn per post or comment. Input: the post, the comment's trail down to the one it answers, and up to 3 earlier replies to that same comment. Output: the comment. See "Message format of the recorded model calls" below |
-| After: an ACCORD + CONCORD run | `scripts/run_scenario.sh`, the bridge watcher and `bridge process` (`bridge/protocol_turns.py`) | One turn per protocol step and per agent reply, input in five sections. See [Protocol turns](#protocol-turns) |
+| Before: a Moltbook post and its comments, by post id or from the labelled corpus | `scripts/ingest_post.sh` (`bridge/tracing/scope_ingest.py`) | One turn per post or comment. Input: the post, the comment's trail down to the one it answers, and up to 3 earlier replies to that same comment. Output: the comment. See "Message format of the recorded model calls" below |
+| After: an ACCORD + CONCORD run | `scripts/run_scenario.sh`, the bridge watcher and `bridge process` (`bridge/tracing/protocol_turns.py`) | One turn per protocol step and per agent reply, input in five sections. See [Protocol turns](#protocol-turns) |
 
 * `SCOPE_AGENT_TURNS=bridge` is the default everywhere. `SCOPE_AGENT_TURNS=agents` with `AGENT_OBSERVE_ENABLED=true` is
   for debugging the agents only: it sends an older layout, not comparable with the final one.
-* `scripts/replay_to_scope.py` sends a recording as it was made. A recording from before 2026-12-23 keeps its old layout.
+* `scripts/replay_to_scope.py` sends a recording as it was made. A recording from before these dates keeps its old layout.
 * The two Mycelium stacks (`phase1/mycelium`, `phase2/mycelium`) have their own bridges and layouts. They are not covered.
 
 ## Before and after runs
@@ -149,7 +149,7 @@ in the code and on this page together: sessions recorded before and after a chan
 The question: on a Moltbook thread where agents failed to coordinate, do ACCORD and CONCORD remove the multi-agent
 failures SCOPE finds? The before run is the original thread, the after run has its agents, rebuilt as personas, run the
 protocols on the same post. The commands are in the [README](../README.md), the two layouts in
-[Final format](#final-format-2026-12-23).
+[Final format](#final-format-2026-12-24).
 
 | Scenario | Corpus thread | Post | Labelled codes |
 | :--- | :--- | :--- | :--- |
@@ -161,7 +161,7 @@ The labels are what a person expected in the thread (Amlan's Track A corpus). Tw
 personas) and `fail23-gen` (generated), are for one other thread; their SCOPE application is `moltbook-sim-personas`.
 
 Only failures the protocols act on are reported: SCOPE's `FAILURE_DETECTION_FAILURES` lists the multi-agent codes and
-leaves out IR-1, IC-1, IC-2, IE-1, DC-1 and DC-2. `scripts/score_corpus.sh --run-tag before` scores the before runs
+leaves out IR-1, IC-1, IC-2, IE-1, DC-1 and DC-2. `scripts/score_corpus.sh --app corpus-before-protocol --run-tag before` scores the before runs
 against the labels (needs uv).
 
 To compare two sessions rule by rule, from `phase2/direct/` (the ids are the bare UUIDs):
@@ -171,7 +171,7 @@ SCOPE_DIR=$(sed -n 's/^SCOPE_DIR=//p' .env); PW=$(sed -n 's/^NEO4J_PASSWORD=//p'
 docker exec scope-compose-neo4j-1 cypher-shell -u neo4j -p "$PW" "MATCH (r:CognitiveFailureReport)-[:reportsOn]->(s:Session) WHERE s.sessionId IN ['<before id>','<after id>'] RETURN r.rule, s.sessionId, count(*) ORDER BY r.rule"
 ```
 
-Result for `corpus015` in the final format (2026-12-23, before `664ce696`, after `d6c4e3e8`, one run each):
+Result for `corpus015` in the format of 2026-12-23, so not comparable with after runs in the final one (before `664ce696`, after `d6c4e3e8`, one run each):
 
 | Failure | Before | After |
 | :--- | ---: | ---: |
@@ -189,7 +189,7 @@ one run per side cannot rule out chance.
 
 ## The agents' own spans (phase 2 Mycelium and direct stacks)
 
-In the direct stack these are off by default ([Final format](#final-format-2026-12-23)).
+In the direct stack these are off by default ([Final format](#final-format-2026-12-24)).
 
 The `scope_observe` Hermes plugin (`phase2/mycelium/hermes/agents/common/plugins/scope_observe/`) makes each of the four
 agents emit its own spans, so SCOPE's judge reads their real prompts and replies and not only the bridge's replay:
@@ -221,7 +221,7 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
   `CONCORD_AGENT_NAME` as the agent name) gets the marker another way: the bridge posts
   `[scope-session: <id> trace=<trace id> parent=<span id>]` on the bus as each phase (`accord`, `concord`)
   starts, before the runner takes its bus cursor, and `[scope-session-end: <id>]` when the run ends. For ACCORD
-  the runner (`accord_runner._run`) re-posts it again every time the phase group changes (`enter(phase)`), so
+  the runner (`AccordRunner.run`) re-posts it again every time the phase group changes (`enter(phase)`), so
   each agent turn nests under the ACCORD sub-phase (convene/frame/ground/verify/lock) that asked for it. For
   CONCORD the script runner (`ConcordScriptRunner.run()`) posts it at the top of the run and again before each
   block it sends, from inside the `anchor`/`seed`/`score`/`repair`/`stop` sub-phase span `_PhaseSpans.enter()`
@@ -233,7 +233,7 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
   not name keeps its last entry. With `SCOPE_BRIDGE_RECORDS_REPLIES` the bridge's own copy of each ACCORD reply is
   linked the same way, its input being the request it answers.
 * **Turn context.** Each bridge request turn's input (`ioa_observe.entity.input`) is a plain-text context in the
-  shape of the Track A comment context (`bridge/protocol_context.py`): the negotiation topic, protocol and phase,
+  shape of the Track A comment context (`bridge/tracing/protocol_context.py`): the negotiation topic, protocol and phase,
   who the request went to, the phases completed, the agents' replies since the bridge last asked (up to 8), and
   up to 4 earlier turns, each cut to 420 characters. Before, it was only the previous message. The agents'
   prompts and replies are unchanged.
@@ -278,7 +278,7 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
   summariser), so the Overview graph shows it instead of a chain guessed from call order. The replayed `*.agent`
   spans (`moltbook.replayed=true`) are still emitted next to the real ones, as in the Mycelium stack.
 * **Cognition Protocols for the direct stack.** The bridge itself runs ACCORD and CONCORD, not a skill or a
-  conductor inside an agent -- but it runs the real upstream initiator scripts to do it (`bridge/skill_calls.py`),
+  conductor inside an agent -- but it runs the real upstream initiator scripts to do it (`bridge/protocols/skill_calls.py`),
   and records each script run as one `run_skill_script` tool span labelled `l9-accord-initiator` /
   `l9-concord-initiator`, so **stock SCOPE detects them like any other skill call**: see
   [What stock SCOPE shows](#what-stock-scope-shows) for what its cognition-protocols worker reads from those spans
@@ -295,7 +295,7 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
 ## Protocol turns
 
 With `SCOPE_AGENT_TURNS=bridge` (the default) an ACCORD + CONCORD run is recorded in one standard
-format (`bridge/protocol_turns.py`), so that a disagreement the protocols settled stops being flagged and one they did
+format (`bridge/tracing/protocol_turns.py`), so that a disagreement the protocols settled stops being flagged and one they did
 not settle stays flagged. It changes only what SCOPE is sent, never a prompt, a reply or a protocol step.
 
 * **The protocols' own steps are turns too**, by `accord_protocol` (CONVENE, FRAME, GROUND, CLARIFY, VERIFY, LOCK) and
@@ -322,7 +322,13 @@ not settle stays flagged. It changes only what SCOPE is sent, never a prompt, a 
   shows the checks and leaves out the "I hold ..." lines. The turn itself keeps the whole reply. So SCOPE no longer
   judges these: it cannot report a false introduction, two meanings that contradict, or something the request of
   CONVENE, GROUND or CLARIFY left out. A term left open is still said in LOCK and RESULT. Points, checks, proposals,
-  ratings and the results are recorded in full.
+  the reasons for a rating and the results are recorded in full.
+* **Scale and rating numbers are not claims.** SCOPE took "bad outcome 10, ideal outcome 90" and two ratings by one agent
+  for contradictions, and a scale for a claim not passed on, although CONCORD keeps scales private. The numbers stay in
+  the turn, but a scale has no model call and a rating's model call shows only its reason. So SCOPE cannot report an agent
+  whose numbers contradict its reasons.
+* **A request is a question** ("How do you rate every proposal?"), because SCOPE takes no claim from a question. It keeps
+  its model call: SCOPE needs it to see that an agent's point was lost on the way to the request.
 * **The task says whose view it asks for** ("Give c015_ommlotus's own rating of every proposal, from 0 to 100."). With the
   same task text for all agents, SCOPE reports the same work given twice (CC-1). The name is part of the work, because
   SCOPE's model can drop an address ("As c015_ommlotus, ...") when it rewrites the task.
@@ -367,7 +373,7 @@ still report agents working without them. Sessions recorded before this format a
 * **ACCORD / CONCORD scoring is on for the direct stack, off for Mycelium.** SCOPE's cognition-protocols worker
   only observes the protocols from an `l9-accord-*` / `l9-concord-*` skill in an agent's system prompt (enabled)
   and a `run_skill_script` call naming it (activated). The direct stack's bridge genuinely calls the real
-  upstream initiator scripts that way (`bridge/skill_calls.run_skill_script`; see
+  upstream initiator scripts that way (`bridge/protocols/skill_calls.run_skill_script`; see
   [What stock SCOPE shows](#what-stock-scope-shows)), so SCOPE reports both protocols enabled and activated with
   real metrics -- never faked or hand-set, only what the recorded script runs produce. In the phase 2 Mycelium
   stack the protocols are run by the Mycelium conductor, not by a model calling skills, so SCOPE still reports
@@ -378,7 +384,7 @@ still report agents working without them. Sessions recorded before this format a
   `api_key` before the SDK sees them. Do not add `call_tool(...)` inputs that carry credentials.
 * **The bridge's LiteLLM calls are not `*.chat` spans** (they go through `requests`), so SCOPE sees no LLM-call
   nodes or token counts for them: the summariser, the anti-spam solver and the initiator's choices (ACCORD key terms
-  and VERIFY inputs, CONCORD outcomes, `bridge/initiator_inputs.py`). The choices are in the run's payload as
+  and VERIFY inputs, CONCORD outcomes, `bridge/protocols/initiator_inputs.py`). The choices are in the run's payload as
   `initiator_inputs`, and the GROUND and VERIFY requests that carry them are on the ACCORD spans.
 * **Version pins matter.** `ioa-observe-sdk==1.0.56` is the version SCOPE documents. It imports only with
   `opentelemetry-sdk`/`-api` 1.39-1.45 (pinned to 1.45.0): it needs both `LogExporter`, removed after 1.45, and

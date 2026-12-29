@@ -6,7 +6,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import protocol_turns as P  # noqa: E402
+from tracing import protocol_turns as P  # noqa: E402
 
 
 def candidate(cid, agent, text, why="It serves my role."):
@@ -108,7 +108,7 @@ class ProtocolTurnsTest(unittest.TestCase):
             "Completed phases: ANCHOR, SEED, SCORE\nAgent: b, ledger engineer\n"
             "Accept rule: every agent rates the proposal 0.6 or higher",
             "STATE SO FAR\nBad outcome: nothing works.\nIdeal outcome: all works.\nb: Use two ledgers.\nIt serves my role.",
-            "INPUT FROM THE BRIDGE\nPlease rewrite seed-a so that every agent can accept it.\n"
+            "INPUT FROM THE BRIDGE\nHow would you rewrite seed-a so that every agent can accept it?\n"
             "a: Use one ledger.\nIt serves my role.\na: I rate seed-a 90 out of 100.\nMine.\n"
             "b: I rate seed-a 20 out of 100.\nOne ledger hides a lost write.",
             "TASK\nRewrite the best proposal so that every agent can accept it, and give b's own rating of the new text."])
@@ -129,8 +129,23 @@ class ProtocolTurnsTest(unittest.TestCase):
         self.assertEqual(claims["VERIFY"], ("I hold the write log.\nCompare every write with its receipt.",
                                             "Compare every write with its receipt."))
         self.assertTrue(self.calls[-1]["ask"].endswith("TASK\nSay what a knows and which checks a proposes for the points."))
-        self.negotiate(85, "SUCCESS")                                    # proposals, ratings and the result: all of it
-        self.assertFalse([c for c in self.calls if c["phase"] in ("SEED", "SCORE", "REPAIR", "RESULT") and c.get("claims") is not None])
+
+    def test_scale_and_rating_numbers_are_shown_but_are_not_claims(self):
+        self.negotiate(85, "SUCCESS")
+        agents = [c for c in self.calls if c["agent"] != P.CONCORD]
+        self.assertEqual({c["claims"] for c in agents if c["phase"] == "ANCHOR"}, {""})
+        self.assertTrue(all("out of 100" in c["text"] for c in agents if c["phase"] == "ANCHOR"))
+        rated = next(c for c in agents if c["agent"] == "b" and c["phase"] == "SCORE")
+        self.assertIn("I rate seed-a 20 out of 100.", rated["text"])
+        self.assertIn("One ledger hides a lost write.", rated["claims"])  # the reason is still a claim
+        self.assertFalse([c for c in agents if "out of 100" in c["claims"]])
+
+    def test_a_request_is_a_question_and_keeps_its_model_call(self):
+        for phase in P._ACCORD_STEPS:
+            self.turns.accord_request(phase, ["a"], {}, [])
+        self.negotiate(85, "SUCCESS")
+        asks = [c for c in self.calls if c["agent"] in (P.ACCORD, P.CONCORD) and c["phase"] != "RESULT"]
+        self.assertFalse([c["text"] for c in asks if not c["text"].endswith("?") or c.get("claims") is not None])
 
     def test_every_task_names_its_agent(self):
         for phase in ("convene", "frame_0", "frame_1", "ground", "clarify", "verify"):

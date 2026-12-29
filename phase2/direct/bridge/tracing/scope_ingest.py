@@ -34,10 +34,11 @@ import json
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import observability as obs
-import track_a
+from tracing import observability as obs
+from tracing import track_a
 
 GRAPH = "moltbook_post_ingest"
 LAST_SPANS: Dict[str, tuple] = {}   # the last run's (span id, trace id) per turn: "post" and each comment id
@@ -90,15 +91,11 @@ def normalise_comments(comments: Optional[Sequence[Dict[str, Any]]]) -> List[Dic
     return out
 
 
-HANDOFF_SPANS = "ioa_observe.handoff.source.span_ids"
-HANDOFF_TRACES = "ioa_observe.handoff.source.trace_ids"
 TURN_SPAN_NS = 1_000_000  # a post or comment is a point in time: its span lasts 1 ms
 
 
 def _iso_to_ns(created_at: str) -> int:
     """`2026-12-08T12:01:55.153Z` as epoch nanoseconds, or 0 when it is missing or unreadable."""
-    from datetime import datetime, timezone
-
     try:
         dt = datetime.fromisoformat(str(created_at).strip().replace("Z", "+00:00"))
     except (AttributeError, ValueError):
@@ -137,9 +134,6 @@ def _pin_time(span, start_ns: int, end_ns: int) -> None:
         span.end = lambda end_time=None: end(end_time=max(end_ns, start_ns + TURN_SPAN_NS))  # the decorator ends it
     except Exception:
         pass
-
-
-REPLAY_MODEL = obs.REPLAY_MODEL   # the LLM SCOPE shows for the replayed turns (obs.emit_chat); no model is called
 
 
 SAME_LEVEL = 3   # how many earlier replies to the same comment go into a comment's input, the latest ones
@@ -228,8 +222,8 @@ def _turn(text: str, prior: str, attrs: Dict[str, Any], start_ns: int,
             if obs._content_on():
                 span.set_attribute("ioa_observe.entity.input", prior)
             if replies_to:
-                span.set_attribute(HANDOFF_SPANS, (replies_to[0],))
-                span.set_attribute(HANDOFF_TRACES, (replies_to[1],))
+                span.set_attribute(obs.HANDOFF_SPANS, (replies_to[0],))
+                span.set_attribute(obs.HANDOFF_TRACES, (replies_to[1],))
             _pin_time(span, start_ns, start_ns + TURN_SPAN_NS)
             obs.emit_chat(span, messages, text, start_ns, TURN_SPAN_NS)
         obs._plain_output(text)
@@ -432,6 +426,7 @@ def ingest_corpus_thread(corpus_id: str, *, run_tag: str, receipts: str,
     his format for his scorer. Returns the SCOPE session id."""
     post, comments, inputs = track_a.corpus_thread(track_a.load_thread(corpus_id, manifest), _corpus_inputs)
     app = os.getenv("OBSERVE_APP_NAME", "moltbook-corpus")
+    track_a.load_receipts(receipts, app)   # refuse another application's file before anything is sent
     sid = ingest_moltbook_post(post, comments, app_name=app, inputs=inputs)
     if sid:
         track_a.write_receipt(receipts, corpus_id=corpus_id, run_tag=run_tag, app=app,

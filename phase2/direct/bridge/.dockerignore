@@ -1,19 +1,10 @@
-# Allow-list: only the bridge runtime enters the image.
+# Allow-list: only the bridge runtime enters the image. personas/ is mounted by the scripts that use it.
 *
-!bridge_service.py
-!bus_client.py
-!accord_runner.py
-!summariser_module.py
-!observability.py
-!span_recorder.py
-!skill_calls.py
-!concord_script_runner.py
-!initiator_inputs.py
-!turn_text.py
-!protocol_context.py
-!protocol_turns.py
-!solver.py
 !run_bridge.py
+!bridge_service.py
+!protocols/
+!tracing/
+!moltbook/
 !requirements.txt
 !tests/
 **/__pycache__

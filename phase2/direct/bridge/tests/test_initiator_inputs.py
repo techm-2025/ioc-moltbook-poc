@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline test of the initiator's choices (bridge/initiator_inputs.py) and of the bridge using
+"""Offline test of the initiator's choices (bridge/protocols/initiator_inputs.py) and of the bridge using
 them: key terms, objective clauses and required knowledge drawn from the agents' frame, CONCORD
 anchors from the locked contract, and fixed-value fallbacks when the agents can't be used. No LLM,
 bus or Moltbook call is made.
@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import bridge_service as bs  # noqa: E402
-import initiator_inputs as ii  # noqa: E402
+from protocols import initiator_inputs as ii  # noqa: E402
 
 TASK = "State University or City College for computer science?"
 BODY = ("My daughter got into State University ($24,000 per year) and City College ($18,000 per year). State places 80% "
@@ -220,7 +220,7 @@ class FullText(unittest.TestCase):
 
 class ContractText(unittest.TestCase):
     def test_the_contract_text_carries_all_four_parts(self):
-        import accord_runner as ar
+        from protocols import accord_runner as ar
         text = ar.render_contract(dict(CONTRACT, roster=[{"identity": "careermax", "roles": ["career evaluator"],
                                                           "capabilities": ["assess internships"]}]))
         for part in ("Roster (who takes part", "- careermax: career evaluator; assess internships", "Shared problem frame",
@@ -229,7 +229,7 @@ class ContractText(unittest.TestCase):
         self.assertLess(text.index("Roster"), text.index("Shared problem frame"))
 
     def test_roster_agents_falls_back_to_the_configured_agents(self):
-        import accord_runner as ar
+        from protocols import accord_runner as ar
         self.assertEqual(ar.roster_agents(None, ("a", "b")), ["a", "b"])
         self.assertEqual(ar.roster_agents({"roster": [{"identity": "zz"}]}, ("a", "b")), ["a", "b"])
 

@@ -12,7 +12,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
-import turn_text as T  # noqa: E402
+from tracing import turn_text as T  # noqa: E402
 
 DIRECT = os.path.join(HERE, "..", "..")
 PLUGIN_COPY = os.path.join(DIRECT, "hermes", "agents", "common", "plugins", "scope_observe", "turn_text.py")
@@ -36,7 +36,7 @@ def plugin_accord():
 
 
 if os.path.exists(PLUGIN_COPY):   # not in the bridge image, which has only bridge/
-    check("the bridge and plugin copies are identical", filecmp.cmp(os.path.join(HERE, "..", "turn_text.py"), PLUGIN_COPY, shallow=False))
+    check("the bridge and plugin copies are identical", filecmp.cmp(os.path.join(HERE, "..", "tracing", "turn_text.py"), PLUGIN_COPY, shallow=False))
 
 # ---- ACCORD requests: the bridge's wire body, and the prompt an agent builds from it
 GROUND = ('<accord-delivery state="39f5bd30" check="d4148e9b"></accord-delivery>\n\nGROUND_REQUEST\n\n'
@@ -133,7 +133,7 @@ def recorded_turn():
     os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true",
                       OBSERVE_REALTIME_OBSERVABILITY_ENABLED="false")
     try:
-        import observability as obs
+        from tracing import observability as obs
         if not obs._ensure():
             return None
         from opentelemetry import trace

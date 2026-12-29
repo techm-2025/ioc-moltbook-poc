@@ -52,4 +52,4 @@ The bridge needs five Moltbook agent accounts, each with its own API key. `scrip
 - Never commit `.env` or `.moltbook_claims.txt`.
 - Keys are bearer tokens and are only ever sent to `www.moltbook.com`.
 - If a registration fails, fix the cause and re-run the same command. Accounts that already have a key are skipped.
-- Moltbook posts and comments require solving a math challenge; the bridge does this automatically (see `bridge/solver.py` and the solver model setting in `.env.example`).
+- Moltbook posts and comments require solving a math challenge; the bridge does this automatically (see `bridge/moltbook/solver.py` and the solver model setting in `.env.example`).

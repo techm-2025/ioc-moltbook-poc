@@ -20,6 +20,7 @@ logger = logging.getLogger("initiator_inputs")
 Ask = Callable[[str, str], str]          # (system prompt, user prompt) -> the model's reply text
 
 MAX_TERMS, MAX_ITEMS = 5, 6
+_EMPTY = "the agents' frame is empty"
 _FIGURE = re.compile(r"[\d$%€£]")
 
 KEY_TERMS_PROMPT = """
@@ -192,20 +193,14 @@ class Initiator:
         self.cfg, self.ask = cfg, ask
         self.choices: Dict[str, Dict[str, Any]] = {}
 
-    @property
-    def from_agents(self) -> bool:
-        return str(getattr(self.cfg, "initiator_inputs", "from_agents")).lower() != "fixed" and self.ask is not None
-
-    def _why_fixed(self) -> str:
-        if str(getattr(self.cfg, "initiator_inputs", "from_agents")).lower() == "fixed":
-            return "INITIATOR_INPUTS=fixed"
-        return "no LLM to ask"
-
-    def _choose(self, name: str, fixed: Dict[str, Any], attempt: Callable[[], Choice], empty: bool) -> Choice:
-        if not self.from_agents:
-            choice = Choice(fixed, "fixed", self._why_fixed())
+    def _choose(self, name: str, fixed: Dict[str, Any], attempt: Callable[[], Choice], empty: str = "") -> Choice:
+        """`empty`: why there is nothing to choose from, if so."""
+        if str(self.cfg.initiator_inputs).lower() == "fixed":
+            choice = Choice(fixed, "fixed", "INITIATOR_INPUTS=fixed")
+        elif self.ask is None:
+            choice = Choice(fixed, "fixed", "no LLM to ask")
         elif empty:
-            choice = Choice(fixed, "fixed", "the agents' frame is empty")
+            choice = Choice(fixed, "fixed", empty)
         else:
             try:
                 choice = attempt()
@@ -222,7 +217,7 @@ class Initiator:
             note = f"dropped (not in the frame, a figure or a name): {', '.join(dropped)}" if dropped else ""
             return Choice({"key_terms": kept}, "agents", note, dropped)
         return list(self._choose("key_terms", {"key_terms": list(self.cfg.accord_key_terms)}, attempt,
-                                 not frame).values["key_terms"])
+                                 "" if frame else _EMPTY).values["key_terms"])
 
     def checks(self, task: str, frame: Sequence[Dict[str, Any]]) -> Tuple[List[str], List[str]]:
         """ACCORD VERIFY: required knowledge and objective clauses, derived from the agents' merged frame."""
@@ -231,7 +226,7 @@ class Initiator:
             return Choice({"required_knowledge": knowledge, "objective_clauses": clauses}, "agents")
         fixed = {"required_knowledge": list(self.cfg.accord_required_knowledge),
                  "objective_clauses": list(self.cfg.accord_objective_clauses)}
-        values = self._choose("checks", fixed, attempt, not frame).values
+        values = self._choose("checks", fixed, attempt, "" if frame else _EMPTY).values
         return list(values["required_knowledge"]), list(values["objective_clauses"])
 
     def anchors(self, contract: Optional[Dict[str, Any]]) -> Tuple[str, str]:
@@ -254,7 +249,7 @@ class Initiator:
                 x_reject, x_ideal = parse_anchors(self.ask(ANCHORS_PROMPT, f"{prompt}\n\nYour last answer was refused: {exc}. "
                                                            "Describe outcome states only, naming no option."), names)
             return Choice({"x_reject": x_reject, "x_ideal": x_ideal}, "agents")
-        values = self._choose("anchors", fixed, attempt, not contract.get("problem_frame")).values
+        values = self._choose("anchors", fixed, attempt, "" if contract.get("problem_frame") else _EMPTY).values
         return values["x_reject"], values["x_ideal"]
 
 
@@ -289,7 +284,3 @@ def litellm_ask(api_key: str, model: str, url: str, timeout: int = 60) -> Ask:
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"] or ""
     return ask
-
-
-__all__: Sequence[str] = ("Initiator", "Choice", "parse_key_terms", "parse_checks", "parse_anchors", "frame_text",
-                          "contract_text", "litellm_ask", "render")

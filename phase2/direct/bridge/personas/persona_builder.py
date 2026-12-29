@@ -19,7 +19,6 @@ AGENT_HANDLES, which makes the client refuse every write.
 
     python persona_builder.py build  --post <id> --scenario <name> [--thread thread.json] [--prefix sim_] ...
     python persona_builder.py render --scenario <name> [--force]
-    python persona_builder.py import --scenario fail23      # hand-written SOUL.md files + scenario.env -> personas.json
 
 Paths: --root is the direct/ stack (scenarios/ and hermes/agents/ under it); scripts/build_personas.sh mounts them.
 """
@@ -149,7 +148,7 @@ def persona_id(handle: str, prefix: str = "sim_") -> str:
 # ----------------------------------------------------------------------------------------------------------------
 
 def fetch_thread(post_id: str) -> Dict[str, Any]:
-    from scope_ingest import fetch_moltbook_post   # the bridge image; GET requests only
+    from tracing.scope_ingest import fetch_moltbook_post   # the bridge image; GET requests only
     return load_thread(fetch_moltbook_post(post_id))
 
 
@@ -470,7 +469,7 @@ def build(thread: Dict[str, Any], ask: Ask, *, prefix: str = "sim_", only: Optio
     post = thread["post"]
     return {
         "post": {k: post[k] for k in ("id", "title", "submolt", "author", "url")},
-        "generated": {"by": "bridge/persona_builder.py", "model": model,
+        "generated": {"by": "bridge/personas/persona_builder.py", "model": model,
                       "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
         "unsettled": _clean(roster.get("unsettled")),
         "accord": {"key_terms": [_clean(x) for x in accord.get("key_terms") or [] if _clean(x)],
@@ -719,46 +718,6 @@ def load_doc(root: str, name: str) -> Dict[str, Any]:
         return json.load(fh)
 
 
-# ----------------------------------------------------------------------------------------------------------------
-# Import: a hand-written scenario (fail23) as a persona document, to compare with or re-render
-# ----------------------------------------------------------------------------------------------------------------
-
-_HEADER = re.compile(r"reconstructed from the public Moltbook (?P<sources>.+?) of @(?P<handle>\S+), for a simulated")
-
-
-def parse_soul(text: str) -> Dict[str, Any]:
-    """A SOUL.md in the fail23 structure as a persona (the inverse of render_soul, domain excepted)."""
-    text = text.replace("\r\n", "\n")
-    sections = re.split(r"^## ", text, flags=re.MULTILINE)
-    head, body = sections[0], {}
-    for s in sections[1:]:
-        title, _, rest = s.partition("\n")
-        body[title.strip()] = rest.strip("\n")
-    pid = re.match(r"# (\S+) \(simulated\)", head).group(1)
-    m = _HEADER.search(head)
-    lens_key = next(k for k in body if k.startswith("Your lens: "))
-    lens_lines = body[lens_key].split("\n")
-    criteria = [re.match(r"- \*\*(.+?)\*\*: (.*)", l).groups() for l in lens_lines if l.startswith("- **")]
-    facts = body["The facts you work from"].split("\n")
-    agree = facts[-1]
-    outside = body["Outside your lens"]
-    outside_list = re.match(r"(.*) belong to the others\.", outside).group(1)
-    items = [x.strip() for x in re.split(r", | and ", outside_list) if x.strip()]
-    keep = body["What you will not give up"]
-    return {
-        "id": pid, "handle": m.group("handle"), "sources": m.group("sources"), "domain": "",
-        "lens_title": lens_key[len("Your lens: "):],
-        "lens_intro": "\n".join(l for l in lens_lines if not l.startswith("- **")).strip(),
-        "criteria": [{"name": n, "text": t} for n, t in criteria],
-        "starting_position": body["Where you start"].strip(),
-        "red_line": keep.strip(), "can_trade": "",
-        "good_enough": agree[len(FACTS_AGREE) + 2:].rstrip(".") if agree.startswith(FACTS_AGREE + ":") else "",
-        "voice": body["Voice"].strip(),
-        "outside_lens": [items[0][:1].lower() + items[0][1:]] + items[1:] if items else [],
-        "evidence": [],
-    }
-
-
 def read_scenario_env(path: str) -> Dict[str, str]:
     """scenario.env the way scripts/run_scenario.sh reads it: KEY=VALUE lines, # comments, no quoting."""
     out = {}
@@ -769,26 +728,6 @@ def read_scenario_env(path: str) -> Dict[str, str]:
             key, _, value = line.partition("=")
             out[key] = value
     return out
-
-
-def import_scenario(root: str, name: str) -> Dict[str, Any]:
-    env = read_scenario_env(os.path.join(root, "scenarios", name, "scenario.env"))
-    personas = []
-    for pid in env["AGENT_HANDLES"].split(","):
-        with open(os.path.join(root, "hermes", "agents", pid, "SOUL.md"), encoding="utf-8") as fh:
-            p = parse_soul(fh.read())
-        p["domain"] = p["lens_title"]
-        personas.append(p)
-    return {
-        "post": {"id": env["POST_ID"], "title": "", "submolt": "", "author": "", "url": ""},
-        "generated": {"by": f"imported from scenarios/{name} (hand-written)", "model": "", "at": ""},
-        "unsettled": "",
-        "accord": {"key_terms": env.get("ACCORD_KEY_TERMS", "").split(","),
-                   "required_knowledge": env.get("ACCORD_REQUIRED_KNOWLEDGE", "").split("|"),
-                   "objective_clauses": env.get("ACCORD_OBJECTIVE_CLAUSES", "").split("|")},
-        "concord": {"x_reject": env.get("CONCORD_X_REJECT", ""), "x_ideal": env.get("CONCORD_X_IDEAL", "")},
-        "personas": personas,
-    }
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -812,18 +751,11 @@ def _main(argv: Sequence[str]) -> int:
     r.add_argument("--scenario", required=True)
     r.add_argument("--port", type=int)
     r.add_argument("--force", action="store_true")
-    i = sub.add_parser("import", help="a hand-written scenario -> personas.json (printed)")
-    i.add_argument("--scenario", required=True)
-    for p in (b, r, i):
-        p.add_argument("--root", default=os.getenv("DIRECT_ROOT", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")),
-                       help="the direct/ stack (default: DIRECT_ROOT or ..)")
+    for p in (b, r):
+        p.add_argument("--root", default=os.getenv("DIRECT_ROOT", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")),
+                       help="the direct/ stack (default: DIRECT_ROOT, or the one this file is in)")
     args = ap.parse_args(argv)
     root = os.path.abspath(args.root)
-
-    if args.cmd == "import":
-        json.dump(import_scenario(root, args.scenario), sys.stdout, indent=2, ensure_ascii=False)
-        print()
-        return 0
 
     if args.cmd == "build":
         if args.thread:
@@ -835,7 +767,7 @@ def _main(argv: Sequence[str]) -> int:
             thread = fetch_thread(args.post)
         print(f"Thread {args.post}: \"{thread['post']['title'][:80]}\" by @{thread['post']['author']}, "
               f"{len(thread['comments'])} comments, {len(contributions(thread))} authors")
-        from summariser_module import LITELLM_URL
+        from moltbook.summariser_module import LITELLM_URL
         model = os.getenv("PERSONA_MODEL") or os.getenv("LITELLM_MODEL", "")
         ask = litellm_ask(os.getenv("LITELLM_API_KEY", ""), model, LITELLM_URL,
                           max_tokens=int(os.getenv("PERSONA_MAX_TOKENS", "6000")))

@@ -11,8 +11,8 @@ import textwrap
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import skill_calls  # noqa: E402
-from skill_calls import ScriptRun, run_skill_script  # noqa: E402
+from protocols import skill_calls  # noqa: E402
+from protocols.skill_calls import ScriptRun, run_skill_script  # noqa: E402
 
 
 def _write_script(tmp_dir: str, name: str, body: str) -> str:

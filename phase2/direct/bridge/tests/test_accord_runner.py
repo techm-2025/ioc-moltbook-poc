@@ -24,9 +24,9 @@ sys.path.insert(0, os.path.join(V3, "hermes", "agents", "common", "plugins", "io
 os.environ["ACCORD_EMBEDDING"] = "off"
 os.environ.setdefault("ACCORD_VENDOR_DIR", os.path.join(V3, "vendor", "accord"))
 
-import protocol_turns  # noqa: E402
-import accord_runner  # noqa: E402
-from accord_runner import AccordRunner, parse_reply, render_contract, wrap_request  # noqa: E402
+from tracing import protocol_turns  # noqa: E402
+from protocols import accord_runner  # noqa: E402
+from protocols.accord_runner import AccordRunner, parse_reply, render_contract, wrap_request  # noqa: E402
 import accord as participant  # noqa: E402  (the plugin's ACCORD side: what each agent runs)
 
 NAMES = ["financeguard", "careermax", "studentlife", "riskanalyst"]
@@ -296,6 +296,18 @@ class AccordTests(unittest.TestCase):
     def test_a_prose_reply_is_retried_by_the_agent(self):
         result, _ = run_accord(accord_models(bad_first=1))
         self.assertEqual(result["status"], "locked", result.get("error"))
+
+    def test_a_reply_the_script_refuses_is_asked_for_again(self):
+        """JSON in the wrong shape gets past the agent and is refused by the bridge (tracing off, as in this file)."""
+        models = accord_models()
+        answer, first = models["careermax"].__call__, [True]
+
+        async def wrong_shape_first(prompt, run_id):
+            return '{"hello": 1}' if first and first.pop() else await answer(prompt, run_id)
+        models["careermax"] = wrong_shape_first
+        result, bus = run_accord(models)
+        self.assertEqual(result["status"], "locked", result.get("error"))
+        self.assertTrue(any("REFUSED:" in m["text"] for m in bus.msgs))
 
     def test_unresolved_clarify_moves_on_to_verify(self):
         """Upstream's self-driving `handle` stays in CLARIFY (nobody left to ask) while a term is still ambiguous."""

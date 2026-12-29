@@ -13,7 +13,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import solver  # noqa: E402
+from moltbook import solver  # noqa: E402
 
 CASES = [
     # (challenge_text, expected answer)

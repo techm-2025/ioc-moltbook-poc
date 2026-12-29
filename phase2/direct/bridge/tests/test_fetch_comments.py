@@ -14,7 +14,7 @@ import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 os.environ["OBSERVE_ENABLED"] = "false"
-import scope_ingest  # noqa: E402
+from tracing import scope_ingest  # noqa: E402
 
 
 def c(cid, *replies, deleted=False, **more):

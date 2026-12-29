@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The persona step: rebuild the agents who argued a position in one Moltbook thread as Hermes persona agents, then
-# write the scenario that runs them (bridge/persona_builder.py). Personas first, files from the personas:
+# write the scenario that runs them (bridge/personas/persona_builder.py). Personas first, files from the personas:
 #
 #   scenarios/<scenario>/personas.json      one structured persona per participant, with the quotes it rests on
 #   hermes/agents/<prefix><handle>/SOUL.md  rendered from it (the structure of the hand-written fail23 personas)
@@ -15,7 +15,7 @@
 #            SOUL.md files with other content; without it a clash with a hand-written persona is refused)
 #
 # Moltbook is only read (GET); AGENT_HANDLES is set in the container, so the client refuses any write anyway. The LLM
-# is the stack's LiteLLM (LITELLM_URL / LITELLM_MODEL / LITELLM_API_KEY in .env; PERSONA_MODEL overrides the model).
+# is the bridge's (BASE_LLM_URL / BASE_LLM_KEY / BASE_LLM_MODEL in .env; PERSONA_MODEL overrides the model).
 # ENV_FILE=<path> uses another .env (e.g. the main checkout's, from a git worktree). Then:
 # scripts/run_scenario.sh <scenario> (a dry run: --no-publish, nothing posted).
 set -euo pipefail
@@ -42,7 +42,7 @@ done
 
 HERE="$(pwd -W 2>/dev/null || pwd)"
 mkdir -p scenarios hermes/agents
-MOUNTS=(-v "$HERE/bridge/persona_builder.py:/app/persona_builder.py:ro"
+MOUNTS=(-v "$HERE/bridge/personas:/app/personas:ro"
         -v "$HERE/scenarios:/direct/scenarios"
         -v "$HERE/hermes/agents:/direct/hermes/agents")
 ENVS=(-e DIRECT_ROOT=/direct -e AGENT_HANDLES=persona_builder -e OBSERVE_ENABLED=false)
@@ -58,7 +58,7 @@ if [ -n "$RENDER" ]; then
   # Rendering is offline and standard library only: use the host's Python 3.8+ if there is one (no .env needed).
   for c in python3 python; do
     if "$c" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
-      exec "$c" bridge/persona_builder.py "${CMD[@]}" --root .
+      PYTHONPATH="$PWD/bridge" exec "$c" -m personas.persona_builder "${CMD[@]}" --root .
     fi
   done
   [ -f "${ENV_FILE:-.env}" ] || { echo "no Python 3.8+ here and no ${ENV_FILE:-.env} for the bridge container" >&2; exit 1; }
@@ -77,7 +77,7 @@ fi
 # hide compose's container lines and the unverified-TLS warnings of the Moltbook client
 set +e
 docker compose "${DC_ENV[@]+"${DC_ENV[@]}"}" run --rm --no-deps -T "${USER_ARGS[@]+"${USER_ARGS[@]}"}" "${ENVS[@]}" "${MOUNTS[@]}" \
-  --entrypoint python bridge persona_builder.py "${CMD[@]}" 2>&1 \
+  --entrypoint python bridge -m personas.persona_builder "${CMD[@]}" 2>&1 \
   | grep -v -e '^ *Container ' -e 'InsecureRequestWarning' -e 'warnings.warn'
 rc=${PIPESTATUS[0]}
 exit "$rc"

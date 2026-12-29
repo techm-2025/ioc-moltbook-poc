@@ -29,8 +29,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true",
                   OBSERVE_SESSION_END_DELAY="0")
-import observability as obs  # noqa: E402
-import scope_ingest  # noqa: E402
+from tracing import observability as obs  # noqa: E402
+from tracing import scope_ingest  # noqa: E402
 
 POST = {
     "id": "p1",
@@ -199,7 +199,7 @@ def main() -> int:
                    all(t0 <= s.start_time <= t1 for s in spans if s.name == "session.end")))
 
     # One LLM call per turn, for SCOPE's claim extractor.
-    chats = [s for s in spans if s.name == f"{scope_ingest.REPLAY_MODEL}.chat"]
+    chats = [s for s in spans if s.name == f"{obs.REPLAY_MODEL}.chat"]
     agent_of = {s.context.span_id: k for k, s in by_comment.items()}
     chat_by = {agent_of.get(s.parent.span_id if s.parent else None): s for s in chats}
     checks.append(("one chat span per turn", len(chats) == 4 and sorted(k for k in chat_by if k) == sorted(by_comment)))
@@ -220,7 +220,7 @@ def main() -> int:
                  c.attributes.get("session.id") and c.attributes.get("session.id") == a.attributes.get("session.id")),
                 (f"{key} chat carries the agent id", c.attributes.get("agent_id") == a.attributes.get("agent_id")),
                 (f"{key} chat is marked replayed", c.attributes.get("moltbook.replayed") is True),
-                (f"{key} chat names its model", c.attributes.get("gen_ai.request.model") == scope_ingest.REPLAY_MODEL),
+                (f"{key} chat names its model", c.attributes.get("gen_ai.request.model") == obs.REPLAY_MODEL),
             ]
 
         post_said = ("user", "asker", "NYU or ASU?\n\nWhich university should I choose?")

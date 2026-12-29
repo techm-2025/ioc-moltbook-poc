@@ -16,10 +16,10 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import accord_runner  # noqa: E402
+from protocols import accord_runner  # noqa: E402
 import bridge_service as bs  # noqa: E402
-import concord_script_runner  # noqa: E402
-import observability  # noqa: E402
+from protocols import concord_script_runner  # noqa: E402
+from tracing import observability  # noqa: E402
 
 POSTS = []
 AGENTS = ["financeguard", "careermax", "studentlife", "riskanalyst"]

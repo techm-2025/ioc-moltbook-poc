@@ -16,7 +16,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional, Sequence
 
-from observability import INITIATOR, call_tool, current_session_id, is_enabled
+from tracing.observability import INITIATOR, call_tool, current_session_id, is_enabled
 
 
 @dataclass
@@ -106,14 +106,14 @@ def concord02_path(kind: str) -> str:
     """Path to the vendored CONCORD 0.2.0 initiator or receiver script (`kind` is "initiator" or
     "receiver").
 
-    Searches `_vendor/concord-0.2/...` then `../vendor/concord-0.2/...`, relative to this file.
+    Searches `_vendor/concord-0.2/...` then `../vendor/concord-0.2/...`, relative to bridge/.
     Raises `FileNotFoundError` if neither has it.
     """
     if kind not in ("initiator", "receiver"):
         raise ValueError(f"concord02_path: kind must be 'initiator' or 'receiver', got {kind!r}")
 
     rel = os.path.join("concord-0.2", f"concord-{kind}", "scripts", f"concord_{kind}.py")
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # bridge/
     candidates = [
         os.path.join(here, "_vendor", rel),
         os.path.join(here, "..", "vendor", rel),

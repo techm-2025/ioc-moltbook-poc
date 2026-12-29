@@ -1,11 +1,8 @@
 """
 Amlan's Track A code (phase2/scope_integration/poc) in this stack's SCOPE ingest.
 
-Three things are taken from it, imported and never copied:
+Two things are taken from it, imported and never copied:
 
-* **Comment context.** His context for a comment (`context_builder._format_turn_input`): the thread's topic, the
-  comment it answers, the earlier comments of its branch and the latest turns. The ingest now builds its own input
-  (`scope_ingest.comment_inputs`: the whole trail and the latest replies on the same level); his stays here to compare.
 * **The labelled corpus.** His 20 frozen threads (15 failures, 5 healthy), loaded by his own loader: checksum,
   schema and secret checks, labels split off so they never reach SCOPE.
 * **His receipt format** (`replay_receipts.json`), so his scorer (`verify_replay.py`) scores our sessions unchanged.
@@ -41,43 +38,6 @@ def _modules():
     return loader, context_builder
 
 
-# --- comment context ---
-
-def _turn_input(builder, turn, by_id, turns, root) -> str:
-    """His context for one comment, with the post or comment it answers in full: he cuts that at 1,600 characters,
-    and SCOPE then reads a reply to the missing part as unsupported. The other quoted turns keep his short excerpts."""
-    return builder._format_turn_input(turn, by_id, turns, root, max_parent_chars=sys.maxsize)
-
-
-def comment_inputs(post: Post, comments: List[Comment]) -> Dict[str, str]:
-    """His context for every comment of a thread, by comment id. A comment whose parent is not in the thread (a
-    top-level comment, or one past the fetched page) answers the post."""
-    loader, builder = _modules()
-    root = loader.RootPost(post_id=post["id"] or "post", author_handle=post["author"],
-                           created_at_utc=post.get("created_at") or "", title=post.get("title") or "",
-                           content=post.get("content") or "")
-    ids = {c["id"] for c in comments}
-    parent = {c["id"]: c["parent_id"] if c["parent_id"] in ids and c["parent_id"] != c["id"] else None
-              for c in comments}
-    author = {c["id"]: c["author"] for c in comments}
-
-    def depth(cid: str) -> int:
-        level, seen = 1, {cid}
-        while parent.get(cid) and parent[cid] not in seen:
-            cid = parent[cid]
-            seen.add(cid)
-            level += 1
-        return level
-
-    turns = [loader.Turn(turn_index=i, comment_id=c["id"], parent_id=parent[c["id"]],
-                         reply_to_author=author.get(parent[c["id"]] or "", post["author"]), depth=depth(c["id"]),
-                         author_handle=c["author"], created_at_utc=c.get("created_at") or "",
-                         content=c.get("content") or "")
-             for i, c in enumerate(comments, start=1)]
-    by_id = {t.comment_id: t for t in turns}
-    return {t.comment_id: _turn_input(builder, t, by_id, turns, root) for t in turns}
-
-
 # --- the labelled corpus ---
 
 def load_thread(corpus_id: str, manifest: str = DEFAULT_MANIFEST):
@@ -90,9 +50,9 @@ def load_thread(corpus_id: str, manifest: str = DEFAULT_MANIFEST):
     return loaded[0]
 
 
-def corpus_thread(loaded, inputs_for: Optional[Callable] = None) -> Tuple[Post, List[Comment], Dict[str, str]]:
+def corpus_thread(loaded, inputs_for: Callable) -> Tuple[Post, List[Comment], Dict[str, str]]:
     """A loaded corpus thread as the post, comments and comment inputs `scope_ingest.ingest_moltbook_post` takes.
-    `inputs_for(post, comments)` builds the inputs; without it they are his context.
+    `inputs_for(post, comments)` builds the inputs (`scope_ingest.comment_inputs`), by comment id.
     Only the blind thread is used, and every input passes his leak guard (no label token can reach SCOPE)."""
     _, builder = _modules()
     blind = loaded.blind
@@ -103,17 +63,25 @@ def corpus_thread(loaded, inputs_for: Optional[Callable] = None) -> Tuple[Post, 
     turns = sorted(blind.turns, key=lambda t: t.turn_index)
     comments = [{"id": t.comment_id, "parent_id": t.parent_id or root.post_id, "author": t.author_handle,
                  "content": t.content, "created_at": t.created_at_utc} for t in turns]
-    by_id = {t.comment_id: t for t in turns}
-    built = inputs_for(post, comments) if inputs_for else {}
-    inputs = {}
+    inputs = inputs_for(post, comments)
     for t in turns:
-        text = built[t.comment_id] if inputs_for else _turn_input(builder, t, by_id, turns, root)
-        builder.assert_blind_text(text, f"turn[{t.turn_index}].input")
-        inputs[t.comment_id] = text
+        builder.assert_blind_text(inputs[t.comment_id], f"turn[{t.turn_index}].input")
     return post, comments, inputs
 
 
 # --- receipts for his scorer ---
+
+def load_receipts(path: str, app: str) -> Dict[str, Any]:
+    """The receipts file at `path`, or an empty one. Raises ValueError when it belongs to another SCOPE application."""
+    file = Path(path)
+    if not file.exists():
+        return {"sessions": []}
+    store = json.loads(file.read_text(encoding="utf-8"))
+    if store.get("application_id") not in (None, app):
+        raise ValueError(f"{path} holds application {store.get('application_id')!r}, not {app!r}: "
+                         "use one receipts file per SCOPE application")
+    return store
+
 
 def write_receipt(path: str, *, corpus_id: str, run_tag: str, app: str, otlp_endpoint: str, graph_name: str,
                   session_id: str, post: Post, comments: List[Comment], spans: Dict[str, SpanIds]) -> None:
@@ -139,12 +107,7 @@ def write_receipt(path: str, *, corpus_id: str, run_tag: str, app: str, otlp_end
     }
 
     file = Path(path)
-    store: Dict[str, Any] = {"sessions": []}
-    if file.exists():
-        store = json.loads(file.read_text(encoding="utf-8"))
-        if store.get("application_id") not in (None, app):
-            raise ValueError(f"{path} holds application {store.get('application_id')!r}, not {app!r}: "
-                             "use one receipts file per SCOPE application")
+    store = load_receipts(path, app)
     store.update(updated_at_utc=now, otlp_endpoint=otlp_endpoint, application_id=app)
     store["sessions"] = [s for s in store.get("sessions", [])
                          if (s.get("run_tag"), s.get("corpus_id")) != (run_tag, corpus_id)] + [receipt]

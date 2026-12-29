@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Offline test of the persona step (bridge/persona_builder.py): reading a saved thread, choosing participants and
+"""Offline test of the persona step (bridge/personas/persona_builder.py): reading a saved thread, choosing participants and
 checking each persona's quotes against what that agent wrote (with a scripted model), rendering SOUL.md, scenario.env
-and compose.yml, the file layout, and that the hand-written fail23 scenario renders back to the same files. No LLM,
+and compose.yml, the file layout, and that an existing scenario renders back to the same files. No LLM,
 bus or Moltbook call is made.
 
     docker run --rm -v "$PWD:/direct" -w /direct/bridge -e DIRECT_ROOT=/direct --entrypoint python \
         ioc-direct-bridge:latest tests/test_persona_builder.py
 
-(the fail23 round trip needs DIRECT_ROOT, the direct/ stack with scenarios/ and hermes/agents/; without it, it is skipped)
+(the round trip needs DIRECT_ROOT, the direct/ stack with scenarios/ and hermes/agents/; without it, it is skipped)
 """
 import json
 import os
@@ -18,7 +18,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
-import persona_builder as pb  # noqa: E402
+from personas import persona_builder as pb  # noqa: E402
 
 FIXTURE = os.path.join(HERE, "fixtures", "persona_thread.json")
 ROOT = os.getenv("DIRECT_ROOT") or os.path.join(HERE, "..", "..")
@@ -286,31 +286,21 @@ class FilesTest(unittest.TestCase):
             pb.validate_doc(doc)
 
 
-@unittest.skipUnless(os.path.isfile(os.path.join(ROOT, "scenarios", "fail23", "scenario.env")),
-                     "no fail23 scenario under DIRECT_ROOT")
-class Fail23RoundTrip(unittest.TestCase):
-    """The renderer reproduces the hand-written fail23 files from their parsed content."""
+@unittest.skipUnless(os.path.isfile(os.path.join(ROOT, "scenarios", "corpus015", "personas.json")),
+                     "no corpus015 scenario under DIRECT_ROOT")
+class RoundTrip(unittest.TestCase):
+    """The renderer still gives the files of a scenario that was built before."""
 
-    def read(self, *parts):
-        with open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:
-            return fh.read().replace("\r\n", "\n")
+    def test_corpus015(self):
+        def read(*parts):
+            with open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:
+                return fh.read()
 
-    def test_souls(self):
-        doc = pb.import_scenario(ROOT, "fail23")
-        self.assertEqual(len(doc["personas"]), 6)
+        doc = pb.load_doc(ROOT, "corpus015")
         for p in doc["personas"]:
-            self.assertEqual(pb.render_soul(p, doc["personas"]), self.read("hermes", "agents", p["id"], "SOUL.md"), p["id"])
-
-    def test_compose_and_env(self):
-        doc = pb.import_scenario(ROOT, "fail23")
-        strip = lambda t: "\n".join(l for l in t.split("\n") if not l.startswith("#"))
-        self.assertEqual(strip(pb.render_compose(doc, "fail23", 8661)), strip(self.read("scenarios", "fail23", "compose.yml")))
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "scenario.env")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(pb.render_scenario_env(doc, "fail23"))
-            self.assertEqual(pb.read_scenario_env(path),
-                             pb.read_scenario_env(os.path.join(ROOT, "scenarios", "fail23", "scenario.env")))
+            self.assertEqual(pb.render_soul(p, doc["personas"]), read("hermes", "agents", p["id"], "SOUL.md"), p["id"])
+        env = read("scenarios", "corpus015", "scenario.env").replace("corpus-after-protocol", pb.OBSERVE_APP_NAME)   # set by hand
+        self.assertEqual(pb.render_scenario_env(doc, "corpus015"), env)
 
 
 if __name__ == "__main__":

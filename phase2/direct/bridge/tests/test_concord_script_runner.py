@@ -19,10 +19,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import protocol_turns  # noqa: E402
-import concord_script_runner
-from concord_script_runner import ConcordScriptRunner, parse_output
-from skill_calls import concord02_path
+from tracing import protocol_turns  # noqa: E402
+from protocols import concord_script_runner
+from protocols.concord_script_runner import ConcordScriptRunner, parse_output
+from protocols.skill_calls import concord02_path
 
 FIXTURES = Path(__file__).parent / "fixtures" / "concord02"
 

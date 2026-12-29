@@ -7,7 +7,7 @@ import random
 from http import HTTPStatus
 from typing import Any, Dict, Optional
 
-from observability import traced
+from tracing.observability import traced
 
 
 def chat_completions_url(url: str) -> str:
@@ -143,14 +143,14 @@ def _json_from_message(data: Dict[str, Any]) -> Dict[str, Any]:
 @traced("tool", "consensus_summarizer", redact=("api_key",))
 def summarize_for_moltbook(
     consensus_payload: Any,
-    api_key: Optional[str] = None, 
+    api_key: Optional[str] = None,
     model: Optional[str] = None,
     timeout: int = 45,
 ) -> Dict[str, Any]:
 
     api_key = api_key or os.getenv("LITELLM_API_KEY", "")
     model = model or os.getenv("LITELLM_MODEL", MODEL_NAME)
-    
+
     if not api_key:
         raise ValueError("LITELLM_API_KEY is empty")
 
@@ -173,56 +173,22 @@ def summarize_for_moltbook(
         "Content-Type": "application/json",
     }
 
-    attempts = [
-        {**base_body, "response_format": {"type": "json_object"}},
-        base_body,
-    ]
-
-    response = None
-    for attempt_number, request_body in enumerate(attempts, start=1):
-        
-        # Inner loop to handle Rate Limits and transient server errors
-        for retry_attempt in range(MAX_RETRIES):
-            response = session.post(
-                LITELLM_URL,
-                headers=headers,
-                json=request_body,
-                timeout=timeout,
-            )
-            
-            if response.status_code < 400:
+    for request_body in ({**base_body, "response_format": {"type": "json_object"}}, base_body):   # then without JSON mode
+        for retry in range(MAX_RETRIES):
+            response = session.post(LITELLM_URL, headers=headers, json=request_body, timeout=timeout)
+            if response.status_code not in RETRYABLE_STATUS_CODES or retry == MAX_RETRIES - 1:
                 break
-
-            if response.status_code not in RETRYABLE_STATUS_CODES:
-                break
-                
-            if retry_attempt < MAX_RETRIES - 1:
-                temp_delay = min(MAX_DELAY, BASE_DELAY * (2 ** retry_attempt))
-                delay = (temp_delay / 2) + random.uniform(0, temp_delay / 2)
-                print(f"LiteLLM rate limited/unavailable (Status {response.status_code}). Sleeping {delay:.2f}s...")
-                time.sleep(delay)
-            else:
-                print(f"LiteLLM max retries reached for attempt {attempt_number}.")
-
-        if response and response.status_code < 400:
+            wait = min(MAX_DELAY, BASE_DELAY * 2 ** retry) * random.uniform(0.5, 1)
+            print(f"LiteLLM rate limited/unavailable (Status {response.status_code}). Sleeping {wait:.2f}s...")
+            time.sleep(wait)
+        if response.status_code < 400:
             break
-
-        print(
-            f"LiteLLM summarizer attempt {attempt_number} failed: "
-            f"status={response.status_code if response else 'N/A'}, model={model}, "
-            f"response={response.text[:3000] if response else 'N/A'}"
-        )
-
-        # Proceed to fallback (without JSON object formatting) if it's a 400 or 422
-        if response and response.status_code not in {400, 422}:
+        print(f"LiteLLM summarizer failed: status={response.status_code}, model={model}, response={response.text[:3000]}")
+        if response.status_code not in (400, 422):      # only these can mean "this model has no JSON mode"
             break
-
-    if response is None or response.status_code >= 400:
-        status = response.status_code if response is not None else "no-response"
-        body = response.text[:3000] if response is not None else ""
-        raise RuntimeError(
-            f"LiteLLM summarizer failed: status={status}, model={model}, response={body}"
-        )
+    if response.status_code >= 400:
+        raise RuntimeError(f"LiteLLM summarizer failed: status={response.status_code}, model={model}, "
+                           f"response={response.text[:3000]}")
 
     data = response.json()
     choices = data.get("choices") or []
@@ -265,5 +231,4 @@ def summarize_for_moltbook(
         if not str(c.get("comment", "")).strip():
             raise ValueError(f"Empty comment for agent: {c.get('agent')!r}")
 
-    
     return result

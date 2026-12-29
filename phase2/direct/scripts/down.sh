@@ -11,10 +11,8 @@ cd "$(dirname "$0")/.."
 keep_scope=0
 [ "${1:-}" = "--keep-scope" ] && keep_scope=1
 
-scope_dir="${SCOPE_DIR:-}"
-if [ -z "$scope_dir" ] && [ -f .env ]; then
-  scope_dir=$(grep -E '^SCOPE_DIR=' .env | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
-fi
+. scripts/lib.sh
+scope_dir=$(setting SCOPE_DIR)
 
 docker compose down --remove-orphans
 rc=$?

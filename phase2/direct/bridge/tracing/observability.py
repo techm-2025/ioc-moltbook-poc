@@ -9,6 +9,7 @@ Off by default; turns on (lazily, on first use) only when the SDK is importable 
 from __future__ import annotations
 
 import functools
+import importlib.util
 import inspect
 import json
 import os
@@ -16,8 +17,6 @@ import re
 import time
 from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Dict, Iterator, Optional, Sequence, Tuple, Union
-
-import importlib.util
 
 # Only probe for the SDK here. The real import happens in init_observability(), so modules that
 # merely `import observability` (e.g. accord_runner.py, re-run as a subprocess per CLI step) stay fast.
@@ -94,7 +93,7 @@ def init_observability(app_name: Optional[str] = None) -> bool:
     print(f"Observe SDK initialised -> {endpoint}")
     _install_post_tagger()
     try:  # also keep a replayable copy of every span (OBSERVE_RECORD_DIR; see span_recorder.py)
-        import span_recorder
+        from tracing import span_recorder
 
         if span_recorder.install("bridge"):
             print(f"Recording SCOPE spans -> {span_recorder.record_dir()}/<session>/bridge.jsonl")
@@ -709,27 +708,3 @@ def record_protocol_turn(agent: str, text: str, messages: Sequence[Dict[str, Any
     except Exception as exc:  # telemetry must never break the pipeline
         print(f"WARN: SCOPE turn not recorded: {exc}")
         return None
-
-
-def record_room_trajectory(messages: Sequence[Dict[str, Any]], mission: str = "", agents: bool = True) -> int:
-    """Replay a finished negotiation as one `*.agent` span per message, under the active span. Each span
-    carries the real message text and order, but its wall-clock duration is synthetic (`moltbook.replayed=true`
-    marks it). `agents=False` records only the bridge's own turns, for a phase whose specialists trace
-    themselves. Returns the number of turns recorded."""
-    if not _ensure():
-        return 0
-    turns = [t for t in (_turn_fields(m) for m in messages or []) if t and (agents or t["agent"] == INITIATOR)]
-    if turns and all(t["created_at"] for t in turns):
-        turns.sort(key=lambda t: t["created_at"])  # stable; otherwise keep the source order
-    prior = mission
-    for index, turn in enumerate(turns):
-        call_agent(
-            turn["agent"],
-            _replay_turn(turn["content"]),
-            prior=prior,
-            created_at=turn["created_at"],
-            index=index,
-            phase=turn["phase"],
-        )
-        prior = turn["content"]
-    return len(turns)

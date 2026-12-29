@@ -19,14 +19,15 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from observability import (INITIATOR, bridge_records_agent_turns, last_turn_ids, note_requests, record_turn,
+from tracing.observability import (INITIATOR, bridge_records_agent_turns, last_turn_ids, note_requests, record_turn,
                            task_span, traced)
-from protocol_context import ProtocolLog
-from protocol_turns import ProtocolTurns, read_state
-from skill_calls import run_skill_script
-import turn_text
+from tracing.protocol_context import ProtocolLog
+from tracing.protocol_turns import ProtocolTurns, read_state
+from protocols.skill_calls import run_skill_script
+from tracing import turn_text
 
 logger = logging.getLogger("accord_runner")
 
@@ -61,7 +62,7 @@ class AccordCliError(Exception):
         self.hint = hint
 
 
-# =========================================================================== the vendored merge script and its fixes
+# =========================================================================== the vendored merge script
 
 class AccordMergeError(Exception):
     """A phase merge the script refused: the run cannot go on (unlike a refused reply, which the agent retries)."""
@@ -73,7 +74,7 @@ MERGE_COMMAND = {"convene": "roster", "ground": "glossary", "clarify": "glossary
 
 
 def find_script(explicit: str = "") -> str:
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # bridge/
     for p in (explicit, os.environ.get("ACCORD_SCRIPT", ""), os.path.join(here, "_vendor", "accord", "accord_initiator.py"),
               os.path.join(here, "..", "vendor", "accord", "accord_initiator.py")):
         if p and os.path.isfile(p):
@@ -81,7 +82,7 @@ def find_script(explicit: str = "") -> str:
     raise FileNotFoundError("accord_initiator.py not found (vendor/accord)")
 
 
-def load_script(script_path: str, name: str = "accord_initiator_patched"):
+def load_script(script_path: str, name: str = "accord_initiator_vendored"):
     """Import the vendored script from its path as module `name` (without running its command line)."""
     spec = importlib.util.spec_from_file_location(name, script_path)
     module = importlib.util.module_from_spec(spec)
@@ -165,11 +166,12 @@ class AccordRunner:
         # Called first thing inside run()'s span, so the agents' turns nest under this phase.
         self.announce: Optional[Callable[[], None]] = None
         # The run's turns in SCOPE when the bridge records the agents (SCOPE_AGENT_TURNS=bridge), shared with CONCORD.
-        # None: `_run` starts one from the task alone.
+        # None: `run` starts one from the task alone.
         self.turns: Optional[ProtocolTurns] = None
         # The initiator's own choices (`initiator_inputs.Initiator`). None: the fixed values given to run() are
         # used throughout.
         self.initiator = None
+        self._mod = None
         self._task, self._rk, self._oc, self._chosen = "", "[]", "[]", set()
 
     # ------------------------------------------------------------------ the merge script
@@ -217,8 +219,7 @@ class AccordRunner:
         While `clarify_terms` is non-empty, the upstream self-driving `handle` keeps answering "clarify" with
         nobody left to ask, and never reaches VERIFY. The term stays `flagged` in the glossary; this records
         the fact as a defect, clears the pending list, and asks the script for the next action."""
-        from pathlib import Path
-        mod = load_script(self.script, "accord_initiator_vendored")
+        mod = self._script_module()
         with mod.locked_state(Path(self.state_path)) as st:
             left = sorted({str(c.get("term")) for c in st.get("clarify_terms") or []})
             st["clarify_terms"] = []
@@ -231,8 +232,8 @@ class AccordRunner:
 
     def _script_module(self):
         """The vendored script imported in-process (once), for the per-reply bookkeeping `_record_reply` does."""
-        if getattr(self, "_mod", None) is None:
-            self._mod = load_script(self.script, "accord_initiator_vendored")
+        if self._mod is None:
+            self._mod = load_script(self.script)
         return self._mod
 
     def _record_reply(self, agent: str, reply: str, rk: str, oc: str) -> Dict[str, Any]:
@@ -240,7 +241,6 @@ class AccordRunner:
         checks and bookkeeping run in-process through the script's own functions, and the merge is a
         recorded call of the script's own phase subcommand, so SCOPE sees the phase that actually ran
         rather than reading every run as `init` alone. The returned dict has `handle`'s shape."""
-        from pathlib import Path
         mod = self._script_module()
         path = Path(self.state_path)
         agent, reply = agent.strip(), (reply or "").strip()
@@ -288,7 +288,6 @@ class AccordRunner:
         if phase_key in ("ground", "clarify"):
             # `handle` keeps the still-ambiguous terms for CLARIFY; the `glossary` subcommand only reports them.
             mod = self._script_module()
-            from pathlib import Path
             with mod.locked_state(Path(self.state_path)) as st:
                 st["clarify_terms"] = data.get("ambiguous") or []
         return data
@@ -298,11 +297,7 @@ class AccordRunner:
     @traced("task", "accord")
     def run(self, task: str, key_terms: Sequence[str], required_knowledge: Sequence[str],
             objective_clauses: Sequence[str]) -> Dict[str, Any]:
-        # `_run` opens one span per ACCORD phase inside this one and records every turn there as it happens.
-        return self._run(task, key_terms, required_knowledge, objective_clauses)
-
-    def _run(self, task: str, key_terms: Sequence[str], required_knowledge: Sequence[str],
-             objective_clauses: Sequence[str]) -> Dict[str, Any]:
+        """One span per ACCORD phase opens inside this one, and every turn is recorded there as it happens."""
         self._task, self._chosen = task, set()
         self._rk, self._oc = json.dumps(list(required_knowledge)), json.dumps(list(objective_clauses))
         if self.initiator is not None:
@@ -377,7 +372,7 @@ class AccordRunner:
             elif again:
                 reason = entry.get("request", "").partition("\n\nREFUSED:")[2].split("\nNEXT:")[0].strip()
                 ids = turns.accord_again(agents[0], f"The last answer was refused: {reason}" if reason
-                                         else "No answer has come yet.", log.sources(log.followed(True)) if reason else [])
+                                         else "No answer has come yet.", (log.sources(log.followed(True)) or []) if reason else [])
             else:
                 ids = turns.accord_request(phase, agents, read_state(self.state_path), log.sources(log.followed()) or [])
             log.add_request(phase, turn_text.request_text(entry.get("request", "")), minor=again)

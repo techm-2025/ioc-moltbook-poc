@@ -13,10 +13,10 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 # No collector here: synchronous topology events would retry for seconds per turn, so they are off (tested below).
 os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true",
                   OBSERVE_REALTIME_OBSERVABILITY_ENABLED="false")
-import observability as obs  # noqa: E402
+from tracing import observability as obs  # noqa: E402
 import test_accord_runner as T  # noqa: E402  (sets up the paths and the scripted participants)
-import accord_runner  # noqa: E402
-from accord_runner import AccordRunner, phase_group  # noqa: E402
+from protocols import accord_runner  # noqa: E402
+from protocols.accord_runner import AccordRunner, phase_group  # noqa: E402
 
 ORDER = ["convene", "frame", "ground", "verify", "lock"]
 

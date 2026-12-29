@@ -15,7 +15,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from skill_calls import concord02_path  # noqa: E402
+from protocols.skill_calls import concord02_path  # noqa: E402
 
 DIRECT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "direct"))
 

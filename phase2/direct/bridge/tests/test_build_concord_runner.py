@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import bridge_service as bs  # noqa: E402
-from concord_script_runner import ConcordScriptRunner  # noqa: E402
+from protocols.concord_script_runner import ConcordScriptRunner  # noqa: E402
 
 
 class BuildConcordRunnerTests(unittest.TestCase):

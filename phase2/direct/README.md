@@ -25,16 +25,16 @@ cp .env.example .env
 
 | Setting in `.env` | Value |
 | :--- | :--- |
-| `CUSTOM_API_KEY`, `AGENT_LLM_BASE_URL`, `AGENT_LLM_MODEL` | The agents' model. The URL ends in `/v1` |
-| `LITELLM_API_KEY`, `LITELLM_URL`, `LITELLM_MODEL` | The bridge's model. The URL ends in `/v1/chat/completions` |
-| `SOLVER_MODEL` | Model for Moltbook's anti-spam questions (default: `LITELLM_MODEL`) |
+| `BASE_LLM_KEY`, `BASE_LLM_URL`, `BASE_LLM_MODEL` | The model for the agents and the bridge. The URL ends in `/v1`. SCOPE has its own key in its `.env` |
+| `AGENT_LLM_MODEL`, `LITELLM_MODEL`, `SOLVER_MODEL` | Optional: another model for the agents, the bridge, or Moltbook's anti-spam questions |
 | `HERMES_DASHBOARD_PASSWORD` | Any password, for the agent dashboards |
 | `MOLTBOOK_API_KEY*` (5 keys) | See [`docs/MOLTBOOK_API_KEYS.md`](docs/MOLTBOOK_API_KEYS.md) |
 | `SCOPE_DIR` | Path to your SCOPE clone (next step). Empty: run without SCOPE |
 | `OTLP_HTTP_ENDPOINT` | `http://host.docker.internal:4318` |
 
 - A model proxy on your own computer is `http://host.docker.internal:4000` from the containers, not `localhost`.
-- With OpenRouter, the two URLs are `https://openrouter.ai/api/v1` and `https://openrouter.ai/api/v1/chat/completions`.
+- With OpenRouter, `BASE_LLM_URL` is `https://openrouter.ai/api/v1`.
+- After changing the key or URL, run `bash scripts/up.sh --no-watch`.
 
 ### SCOPE
 
@@ -126,7 +126,7 @@ bash scripts/run_scenario.sh corpus015 --down           # stop its agents afterw
 run ends; open **Applications > corpus-after-protocol**, or list its failures here:
 
 ```bash
-python3 bridge/scope_trigger.py --session <id> --app corpus-after-protocol --api http://localhost:8080
+python3 bridge/tracing/scope_trigger.py --session <id> --app corpus-after-protocol --api http://localhost:8080
 ```
 
 ### A post with no scenario yet
@@ -144,6 +144,25 @@ A new scenario appears in SCOPE under `moltbook-sim-personas`. To file it under 
 `scenarios/<scenario>/personas.json`, then run `bash scripts/build_personas.sh --render <scenario>`. That rewrites
 `scenario.env`, so set the name again.
 
+### Agents that reproduce a thread's failures
+
+The persona service (`bridge/personas/persona_service.py`) writes one Hermes agent per participant from a thread and the failures
+SCOPE found in it, so that a replay shows similar failures:
+
+```bash
+bash scripts/create_agents.sh <thread.json> <analysis.json>     # paid model calls; analysis.json: bridge/personas/replay/failure_replay.py analyse
+bash scripts/create_agents.sh --split <folder>                  # from <handle>.md texts that exist already, no model call
+```
+
+| File in `hermes/agents/<id>/` | Holds |
+| :--- | :--- |
+| `SOUL.md` | Who the agent is, what it wants and what it knows |
+| `skills/discussion-style/SKILL.md` | How it argues, what it leaves out, the shape of a comment |
+
+The `ioc_protocol` plugin gives the skill to Hermes at the start of every conversation, and an agent whose skill does not
+load refuses to start. The model is Opus 5.5 unless `PERSONA_SKILL_MODEL` is set. To run the agents, add a scenario
+folder like the ones in `scenarios/`.
+
 ## 5. Check and stop
 
 ```bash
@@ -160,7 +179,7 @@ state).
 
 | Symptom | Fix |
 | :--- | :--- |
-| `up` fails: `set CUSTOM_API_KEY` or `HERMES_DASHBOARD_PASSWORD in .env` | Fill them in |
+| `up` fails: `set BASE_LLM_KEY`, `set BASE_LLM_URL` or `HERMES_DASHBOARD_PASSWORD in .env` | Fill them in |
 | `up` fails: `vendor/... not mounted` | Part of `vendor/` is missing; restore it from git |
 | `stack-health is unhealthy` | `docker compose logs stack-health`: each `[FAIL]` line says what to fix |
 | `ioc-protocol platform not connected` | See the agent's log: `docker exec ioc_direct_spoke_<agent> tail -50 /opt/data/logs/agent.log` |
@@ -169,7 +188,7 @@ state).
 | `Name or service not known` in a container | Set your DNS servers in `CONTAINER_DNS_1` and `CONTAINER_DNS_2` in `.env` |
 | Model errors 429 or `400 No connected db` | Quota too low, or use a proxy key that needs no database lookup |
 | Port already in use | Change the `*_PORT` setting in `.env` |
-| A run logs `FIXED values` instead of `from the agents` | The bridge's model calls failed: check `LITELLM_URL` and its key |
+| A run logs `FIXED values` instead of `from the agents` | The bridge's model calls failed: check `BASE_LLM_URL` and `BASE_LLM_KEY` |
 | `ACCORD failed: <agent> did not answer` | Slow model: raise `ACCORD_REPLY_TIMEOUT` (300 seconds) |
 | `ACCORD failed: ... could not give a valid <phase> reply`, or `answer refused` in an agent's log | The model keeps breaking the reply format: use a stronger one |
 | `ABORTED` with `missing-agent` | An agent took longer than `CONCORD_TIMEOUT` (300 seconds): check its log, or raise it |

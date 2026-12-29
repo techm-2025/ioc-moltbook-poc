@@ -11,7 +11,7 @@ import sys
 os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true",
                   OBSERVE_REALTIME_OBSERVABILITY_ENABLED="false")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import observability as obs  # noqa: E402
+from tracing import observability as obs  # noqa: E402
 
 FAILS = []
 POST = "4bdf9484-0fc0-417b-afe9-aa685a9ec2b4"

@@ -19,31 +19,19 @@ AGENTS=("$@")
 docker compose build "${AGENTS[0]}"
 docker compose up -d --force-recreate "${AGENTS[@]}"
 
-# s6 does not forward cont-init output to `docker logs`, and agent.log persists across boots, so wait for a
-# bus connection logged AFTER this container started (~15-40 s after boot).
-last_conn() { docker exec "ioc_direct_spoke_$1" sh -c "grep 'ioc-protocol: $1 connected' /opt/data/logs/agent.log 2>/dev/null | tail -1 | cut -c1-19"; }
-started() { docker inspect -f '{{.State.StartedAt}}' "ioc_direct_spoke_$1" | cut -c1-19 | tr T ' '; }
-
+# s6 does not forward cont-init output to `docker logs`, so wait for the bus connection (~15-40 s after boot).
+. scripts/lib.sh
 echo "Waiting for the agents to finish booting..."
-for a in "${AGENTS[@]}"; do
-  since=$(started "$a")
-  for _ in $(seq 1 60); do
-    s=$(last_conn "$a" || true)
-    [ -n "$s" ] && [[ "$s" > "$since" || "$s" == "$since" ]] && break
-    sleep 2
-  done
-done
+declare -A connected
+for a in "${AGENTS[@]}"; do connected[$a]=$(wait_connected "$a" 60) || connected[$a]=NO; done
 
 fail=0
 for a in "${AGENTS[@]}"; do
   c="ioc_direct_spoke_$a"
-  since=$(started "$a")
   soul_ok=$(docker exec "$c" sh -c "cmp -s /opt/data/SOUL.md /opt/agent-def/$a/SOUL.md && echo yes || echo NO")
   lib_ok=$(docker exec "$c" sh -c "[ -f /opt/data/plugins/ioc_protocol/_vendor/concord-0.2/concord-receiver/scripts/concord_receiver.py ] && [ -f /opt/data/plugins/ioc_protocol/_vendor/accord/accord-receiver.SKILL.md ] && echo yes || echo NO")
   id=$(docker exec "$c" sh -c "grep -E '^ +agent: ' /opt/data/config.yaml | head -1 | awk '{print \$2}'")
-  conn=$(last_conn "$a" || true)
-  if [ -n "$conn" ] && [[ "$conn" > "$since" || "$conn" == "$since" ]]; then conn="$conn"; else conn="NO (since $since)"; fi
-  printf '%-13s SOUL.md matches repo: %-3s  protocol files: %-3s  agent id: %-13s  bus connected: %s\n' "$a" "$soul_ok" "$lib_ok" "$id" "$conn"
-  [ "$soul_ok" = yes ] && [ "$lib_ok" = yes ] && [ "$id" = "$a" ] && [ "${conn#NO}" = "$conn" ] || fail=1
+  printf '%-13s SOUL.md matches repo: %-3s  protocol files: %-3s  agent id: %-13s  bus connected: %s\n' "$a" "$soul_ok" "$lib_ok" "$id" "${connected[$a]}"
+  [ "$soul_ok" = yes ] && [ "$lib_ok" = yes ] && [ "$id" = "$a" ] && [ "${connected[$a]}" != NO ] || fail=1
 done
 exit $fail

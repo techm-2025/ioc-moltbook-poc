@@ -16,7 +16,9 @@ import asyncio
 import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 for path in ("/opt/agent-def/common/plugins", os.path.join(os.path.dirname(globals().get("__file__", ".")), "..", "agents", "common", "plugins")):
     if os.path.isdir(os.path.join(path, "ioc_protocol")):
@@ -156,6 +158,54 @@ class Routing(unittest.TestCase):
         seen = self.route(delivery, other, "plain chat")
         self.assertEqual(seen["concord"], [delivery])
         self.assertEqual(seen["posted"], [])
+
+
+class Skill(unittest.TestCase):
+    """An agent with a discussion-style skill has it before the first prompt of each conversation, and an agent whose
+    skill Hermes cannot load does not start. That the model receives it can only be seen in a recorded request
+    (HERMES_DUMP_REQUESTS=1)."""
+
+    def connect(self, view, make=True, payload=({"name": "discussion-style", "content": "THE SKILL"}, None, "discussion-style")):
+        hermes = FakeHermes(lambda p: [ANSWER])
+        with tempfile.TemporaryDirectory() as tmp:
+            hermes._skills_dir, hermes._store_dir = tmp, os.path.join(tmp, "concord")
+            if make:
+                os.makedirs(os.path.join(tmp, "discussion-style"))
+                with open(os.path.join(tmp, "discussion-style", "SKILL.md"), "w") as fh:
+                    fh.write("x")
+            hermes._subscribe = lambda: asyncio.sleep(0)
+
+            async def go():
+                up = await hermes.connect()
+                seen, handle = [], hermes.handle_message
+
+                async def handle_and_note(event):
+                    seen.append((event.text.count("THE SKILL"), event.text.endswith(("p1", "p2", "p3"))))
+                    await handle(event)
+                hermes.handle_message = handle_and_note
+                if up:
+                    await hermes._ask("p1", "run")
+                    await hermes._ask("p2", "run")
+                    await hermes._ask("p3", "another run")
+                    await hermes.disconnect()
+                return up, seen
+            with mock.patch("tools.skills_tool.skill_view", lambda name: json.dumps(view)), \
+                    mock.patch("agent.skill_commands._load_skill_payload", lambda name, **kw: payload), \
+                    mock.patch("ioc_protocol.adapter.default_script_path", lambda: "unused"):
+                return run(go())
+
+    def test_the_skill_is_before_the_first_prompt_of_each_conversation(self):
+        self.assertEqual(self.connect({"success": True}), (True, [(1, True), (0, True), (1, True)]))
+
+    def test_no_prompt_is_sent_when_the_skill_does_not_load_later(self):
+        with self.assertRaisesRegex(RuntimeError, "did not load the skill"):
+            self.connect({"success": True}, payload=None)
+
+    def test_an_agent_without_a_skill_runs_as_before(self):
+        self.assertEqual(self.connect({"success": False}, make=False), (True, [(0, True)] * 3))
+
+    def test_a_skill_that_does_not_load_stops_the_agent(self):
+        self.assertEqual(self.connect({"success": False, "error": "gone"}), (False, []))
 
 
 if __name__ == "__main__":

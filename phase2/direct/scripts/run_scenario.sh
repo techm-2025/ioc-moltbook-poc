@@ -18,6 +18,7 @@ DIR="scenarios/$NAME"
 [ -f "$DIR/scenario.env" ] && [ -f "$DIR/compose.yml" ] || { echo "missing $DIR/scenario.env or $DIR/compose.yml" >&2; exit 1; }
 [ -f .env ] || { echo "no .env in $(pwd)" >&2; exit 1; }
 
+. scripts/lib.sh
 . scripts/use_dotenv.sh   # .env wins over variables exported in your shell (scenario.env, below, wins over both)
 
 # scenario.env values contain spaces and '|', so read it line by line rather than sourcing it.
@@ -31,9 +32,7 @@ done < "$DIR/scenario.env"
 # (input: the request it answers, output: the reply), as scope_ingest.py records a Moltbook comment, so the before
 # and after sessions have the same shape. The agents' own tracing is off. SCOPE_AGENT_TURNS=agents brings back
 # their own model-call and tool spans, for debugging (from the shell, scenario.env or .env).
-if [ -z "${SCOPE_AGENT_TURNS:-}" ]; then
-  SCOPE_AGENT_TURNS=$(sed -n 's/^SCOPE_AGENT_TURNS=//p' .env | tail -1 | tr -d '"'"'"'\r')
-fi
+SCOPE_AGENT_TURNS=$(setting SCOPE_AGENT_TURNS)
 export SCOPE_AGENT_TURNS="${SCOPE_AGENT_TURNS:-bridge}"
 if [ "$SCOPE_AGENT_TURNS" = "bridge" ]; then export AGENT_OBSERVE_ENABLED=false; else export AGENT_OBSERVE_ENABLED=true; fi
 echo "SCOPE agent turns: recorded by the ${SCOPE_AGENT_TURNS}"
@@ -58,15 +57,8 @@ fi
 
 echo "Waiting for the ${#AGENTS[@]} persona agents to connect to the bus..."
 for a in "${AGENTS[@]}"; do
-  c="ioc_direct_spoke_$a"
-  since=$(docker inspect -f '{{.State.StartedAt}}' "$c" | cut -c1-19 | tr T ' ')
-  ok=""
-  for _ in $(seq 1 90); do
-    s=$(docker exec "$c" sh -c "grep 'ioc-protocol: $a connected' /opt/data/logs/agent.log 2>/dev/null | tail -1 | cut -c1-19" || true)
-    if [ -n "$s" ] && { [[ "$s" > "$since" ]] || [[ "$s" == "$since" ]]; }; then ok=1; break; fi
-    sleep 2
-  done
-  if [ -n "$ok" ]; then echo "  $a connected"; else echo "  $a did NOT connect: docker logs $c" >&2; exit 1; fi
+  if wait_connected "$a" 90 >/dev/null; then echo "  $a connected"
+  else echo "  $a did NOT connect: docker logs ioc_direct_spoke_$a" >&2; exit 1; fi
 done
 
 [ "$MODE" = "--up-only" ] && { echo "Agents up. Bus viewer: http://localhost:${BUS_PORT:-8090}"; exit 0; }

@@ -22,13 +22,13 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true",
                   OBSERVE_REALTIME_OBSERVABILITY_ENABLED="false",
                   SCOPE_AGENT_TURNS="agents")   # the ACCORD part checks the debugging layout; concord_checks the final one
-import observability as obs  # noqa: E402
+from tracing import observability as obs  # noqa: E402
 import test_accord_runner as T  # noqa: E402
-import accord_runner  # noqa: E402
-from accord_runner import AccordRunner  # noqa: E402
+from protocols import accord_runner  # noqa: E402
+from protocols.accord_runner import AccordRunner  # noqa: E402
 import tempfile  # noqa: E402
 import test_concord_script_runner as C  # noqa: E402
-from concord_script_runner import ConcordScriptRunner  # noqa: E402
+from protocols.concord_script_runner import ConcordScriptRunner  # noqa: E402
 
 HANDOFF = "ioa_observe.handoff.source.span_ids"
 REPLY_TO = re.compile(r"reply_to=([^\]\s]+)")
@@ -143,10 +143,10 @@ def concord_checks(exporter):
         ("CONCORD: run completes", payload.get("status") == "session_complete"),
         ("CONCORD: the steps are turns by concord_protocol", [phase(s) for s in steps] == ["ANCHOR", "SEED", "SCORE", "RESULT"]),
         ("CONCORD: no other bridge turn is recorded", not [s for s in done if s.name == f"{obs.INITIATOR}.agent"]),
-        ("CONCORD: every turn has one model call, whose output is the turn's text",
-         len(chats) == len(turns) and all(
-             json.loads(chats[h].attributes["gen_ai.output.messages"])[0]["parts"][0]["content"] == text(s)
-             for h, s in turns.items())),
+        ("CONCORD: every turn but a scale has one model call, whose output is the turn's text without the rating numbers",
+         set(chats) == {h for h, s in turns.items() if h not in said or phase(s) != "ANCHOR"} and all(
+             json.loads(chats[h].attributes["gen_ai.output.messages"])[0]["parts"][0]["content"]
+             == "\n".join(line for line in text(turns[h]).split("\n") if not line.startswith("I rate ")) for h in chats)),
         ("CONCORD: each reply links to the request of its own kind",
          bool(said) and all(len(links(s)) == 1 and turns[links(s)[0]].name == "concord_protocol.agent"
                             and phase(turns[links(s)[0]]) == phase(s) for s in said.values())),

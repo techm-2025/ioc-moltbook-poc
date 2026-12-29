@@ -1,0 +1,28 @@
+# Smaller memory limits for SCOPE's two databases on a laptop. Data volumes are untouched.
+# Used as an extra compose file next to SCOPE's own: docker compose -f docker-compose.yml ... -f scope-memory.yml
+services:
+  neo4j:
+    environment:
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 1g          # default: a quarter of Docker's memory (1.9 GB)
+      NEO4J_server_memory_pagecache_size: 256m        # image default: 512 MB
+  clickhouse:
+    configs:
+      - source: clickhouse-memory
+        target: /etc/clickhouse-server/config.d/scope-memory.xml
+configs:
+  clickhouse-memory:
+    content: |
+      <clickhouse>
+        <max_server_memory_usage>1610612736</max_server_memory_usage>
+        <mark_cache_size>134217728</mark_cache_size>
+        <index_mark_cache_size>67108864</index_mark_cache_size>
+        <uncompressed_cache_size>67108864</uncompressed_cache_size>
+        <!-- ClickHouse's own diagnostics, not SCOPE data. Merging these tables most likely causes its 5 GB reservations. -->
+        <metric_log remove="1"/>
+        <asynchronous_metric_log remove="1"/>
+        <latency_log remove="1"/>
+        <trace_log remove="1"/>
+        <text_log remove="1"/>
+        <processors_profile_log remove="1"/>
+      </clickhouse>

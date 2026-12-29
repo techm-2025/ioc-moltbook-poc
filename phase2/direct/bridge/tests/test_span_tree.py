@@ -10,7 +10,7 @@
       moltbook_publish.task       (only when publishing)
 
 Uses the real Observe SDK with an unreachable collector; spans are read from an in-memory exporter.
-The ACCORD and CONCORD runners' `run` is called with their `_run` stubbed, so no bus or agent is
+The ACCORD and CONCORD runners are stand-ins with the same task spans, so no bus or agent is
 needed. The protocol phases sit under the bridge's own agent span because SCOPE files a tool call
 under an agent only through the `ioa_observe.agent.span_id` the SDK stamps on spans inside an
 `@agent` span.
@@ -23,15 +23,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true")
-import observability as obs  # noqa: E402
-from accord_runner import AccordRunner  # noqa: E402
-from concord_script_runner import ConcordScriptRunner  # noqa: E402
+from tracing import observability as obs  # noqa: E402
 from test_publish import make_bridge  # noqa: E402
-
-
-class _Stub:
-    def __init__(self, out):
-        self._run = lambda *a, **k: out
 
 
 def tree(spans):
@@ -41,20 +34,21 @@ def tree(spans):
 
 
 class _Accord:
-    """Stands in for `bridge.accord`: the real `accord.task` span, plus one real `run_skill_script` call in it."""
+    """Stands in for `bridge.accord`: its `accord.task` span, with one real `run_skill_script` call in it."""
 
+    @obs.traced("task", "accord")
     def run(self, *a, **k):
-        from skill_calls import run_skill_script
-        AccordRunner.run(_Stub({"transcript": []}), "task", [], [], [])
+        from protocols.skill_calls import run_skill_script
         run_skill_script("l9-accord-initiator", sys.executable, ["-c", "pass"])
         return {"status": "locked", "contract": {}}
 
 
 class _Concord:
-    """Stands in for `bridge.concord`: the real `concord.task` span."""
+    """Stands in for `bridge.concord`: its `concord.task` span."""
 
-    def run(self, topic, *a, **k):
-        return ConcordScriptRunner.run(_Stub({"status": "session_complete"}), topic, "ctx", "x-", "x+")
+    @obs.traced("task", "concord")
+    def run(self, *a, **k):
+        return {"status": "session_complete"}
 
 
 def run(publish: bool, exporter):

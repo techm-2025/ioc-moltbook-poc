@@ -18,7 +18,7 @@ The trigger fires when SCOPE found at least one multi-agent failure (a dyadic D*
 are in scope for the test plan; individual failures (I*) are recorded but never trigger. The verdict is written
 to scope_triggers/<session>.json, with the agents whose personas the next step needs.
 
-    python bridge/scope_trigger.py --session <id> [--app moltbook-posts] [--post <post_id>]
+    python bridge/tracing/scope_trigger.py --session <id> [--app moltbook-posts] [--post <post_id>]
 
 Runs on the host, standard library only: it needs `docker` (for the worker's log) and SCOPE's gateway
 (SCOPE_API_URL, default http://localhost:8080). Exit 0: triggered; 3: done, no multi-agent failure;
@@ -226,7 +226,7 @@ def _main(argv) -> int:
     ap.add_argument("--codes", help="comma-separated failure codes that trigger (default: every multi-agent code)")
     ap.add_argument("--timeout", type=float, default=1200, help="seconds to wait for the analysis (default 1200)")
     ap.add_argument("--interval", type=float, default=30, help="seconds between checks (default 30)")
-    ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scope_triggers"),
+    ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scope_triggers"),
                     help="folder for the verdict JSON (default: scope_triggers/ in the direct stack)")
     args = ap.parse_args(argv)
 

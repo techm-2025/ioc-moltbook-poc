@@ -151,8 +151,8 @@ remote_section() {
 remote_checks() {
   hdr "4. LLM proxy (from inside Docker)"
   la=$(llm_probe "ioc_direct_spoke_${AGENTS[0]}" AGENT_LLM_BASE_URL CUSTOM_API_KEY)
-  [ "$la" = 200 ] && ok "AGENT_LLM_BASE_URL reachable with CUSTOM_API_KEY (agents)" \
-    || bad "AGENT_LLM_BASE_URL not usable from Docker (HTTP ${la:-none})" "check AGENT_LLM_BASE_URL / CUSTOM_API_KEY in .env"
+  [ "$la" = 200 ] && ok "LLM address reachable with the key" \
+    || bad "LLM address not usable from Docker (HTTP ${la:-none})" "check BASE_LLM_URL / BASE_LLM_KEY in .env"
 
   # Same call as `scripts/register_moltbook_accounts.py --status`: GET /agents/status per key.
   # Keys go only to Moltbook, are never printed, and must be present AND claimed.

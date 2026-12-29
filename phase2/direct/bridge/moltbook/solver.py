@@ -16,7 +16,7 @@ from typing import List, Optional, Tuple
 
 import requests
 
-from summariser_module import chat_completions_url
+from moltbook.summariser_module import chat_completions_url
 
 # --------------------------------------------------------------------------- rules
 

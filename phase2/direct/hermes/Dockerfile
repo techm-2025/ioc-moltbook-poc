@@ -5,7 +5,8 @@
 # /opt/vendor by docker-compose.yml and copied into the plugin by the boot-time seed script.
 #
 # Build:  docker compose build
-ARG HERMES_BASE=nousresearch/hermes-agent:latest
+# Pinned, so that a rebuild does not change Hermes between runs.
+ARG HERMES_BASE=nousresearch/hermes-agent:v1.0.4@sha256:d4d5a7ccb8970eb225a094b96e310c3ab72f7ce271d79e9c54e91b5e7bf2bd7b
 FROM ${HERMES_BASE}
 
 USER root

@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Send Moltbook threads to SCOPE: each post and its comments become one SCOPE session (bridge/scope_ingest.py),
+# Send Moltbook threads to SCOPE: each post and its comments become one SCOPE session (bridge/tracing/scope_ingest.py),
 # each comment's input its trail from the post and the latest replies on its level. Moltbook is only read.
 #
 #   scripts/ingest_post.sh <post_id> [<post_id> ...]       # one SCOPE session per post
 #   scripts/ingest_post.sh --dry-run <post_id>             # read and show the thread, send nothing
 #   scripts/ingest_post.sh --app my-app <post_id>          # SCOPE application name (default: moltbook-posts)
 #   scripts/ingest_post.sh --await <post_id>               # then wait for SCOPE's failure analysis and decide
-#                                                          # whether the persona step runs (bridge/scope_trigger.py)
+#                                                          # whether the persona step runs (bridge/tracing/scope_trigger.py)
 #   scripts/ingest_post.sh --corpus ta_fail_005 [...]      # Amlan's labelled threads by corpus id (app
 #        [--run-tag T]                                     # moltbook-corpus); receipts for his scorer go to
-#                                                          # corpus_runs/receipts.json (scripts/score_corpus.sh)
+#                                                          # corpus_runs/receipts.json (scripts/score_corpus.sh),
+#                                                          # with --app NAME to corpus_runs/receipts.NAME.json
 #
 # Runs in the bridge image with the stack's .env (MOLTBOOK_API_KEY, OTLP_HTTP_ENDPOINT); the agents and the bus are
 # not needed. Needs phase2/scope_integration/poc. Every run makes a new SCOPE session.
@@ -30,7 +31,7 @@ while [ $# -gt 0 ]; do
     --corpus) CORPUS=1 ;;
     --run-tag) [ $# -ge 2 ] || { echo "--run-tag needs a name" >&2; exit 2; }; RUN_TAG="$2"; shift ;;
     --app) [ $# -ge 2 ] || { echo "--app needs a name" >&2; exit 2; }; APP="$2"; shift ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     *) IDS+=("$1") ;;
   esac
@@ -43,14 +44,14 @@ done
 HERE="$(pwd -W 2>/dev/null || pwd)"
 TRACK_A="$(cd ../scope_integration/poc 2>/dev/null && (pwd -W 2>/dev/null || pwd))" \
   || { echo "phase2/scope_integration/poc not found" >&2; exit 1; }
-MOUNTS=(-v "$HERE/bridge/scope_ingest.py:/app/scope_ingest.py:ro"
-        -v "$HERE/bridge/track_a.py:/app/track_a.py:ro"
-        -v "$HERE/bridge/observability.py:/app/observability.py:ro"
+MOUNTS=(-v "$HERE/bridge/tracing:/app/tracing:ro"
         -v "$TRACK_A:/scope_integration:ro")
 EXTRA=()
 if [ "$CORPUS" = 1 ]; then
   mkdir -p corpus_runs   # the receipts his scorer reads
   if [ "$APP" = "moltbook-posts" ]; then APP="moltbook-corpus"; fi
+  # one receipts file per SCOPE application; his default application keeps the plain name
+  if [ "$APP" != "moltbook-corpus" ]; then EXTRA+=(--receipts "/corpus_runs/receipts.$APP.json"); fi
   MOUNTS+=(-v "$HERE/corpus_runs:/corpus_runs")
   if [ -n "$RUN_TAG" ]; then EXTRA+=(--run-tag "$RUN_TAG"); fi
 fi
@@ -70,16 +71,13 @@ if [ "$AWAIT" = 1 ] && [ "$DRY" = 0 ]; then
 fi
 
 # SCOPE's gateway (UI + API): SCOPE_API_URL if set, else the SCOPE_PORT in SCOPE's own .env (SCOPE_DIR in .env),
-# else 8080. Same value parsing as scripts/up.sh: inline comment and quotes removed.
-setting() {
-  grep -E "^$1=" "$2" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' \
-    | sed -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
-}
+# else 8080.
+. scripts/lib.sh
 SCOPE_URL="${SCOPE_API_URL:-}"
 if [ -z "$SCOPE_URL" ]; then
-  scope_dir=$(setting SCOPE_DIR .env)
+  scope_dir=$(file_setting SCOPE_DIR .env)
   scope_port=""
-  [ -n "$scope_dir" ] && scope_port=$(setting SCOPE_PORT "$scope_dir/deploy/docker-compose/.env")
+  [ -n "$scope_dir" ] && scope_port=$(file_setting SCOPE_PORT "$scope_dir/deploy/docker-compose/.env")
   SCOPE_URL="http://localhost:${scope_port:-8080}"
 fi
 
@@ -92,7 +90,7 @@ for id in "${IDS[@]}"; do
   set +e
   out=$(docker compose run --rm --no-deps -T "${ENVS[@]}" \
       "${MOUNTS[@]}" \
-      --entrypoint python bridge scope_ingest.py "$SRC_FLAG" "$id" "${EXTRA[@]}" 2>&1; echo "rc=$?")
+      --entrypoint python bridge -m tracing.scope_ingest "$SRC_FLAG" "$id" "${EXTRA[@]}" 2>&1; echo "rc=$?")
   rc=${out##*rc=}
   out=${out%rc=*}
   printf '%s' "$out" | grep -v -e '^ *Container ' -e 'InsecureRequestWarning' -e 'warnings.warn'
@@ -104,7 +102,7 @@ for id in "${IDS[@]}"; do
       echo "!! $id: no SCOPE session id in the output, nothing to wait for" >&2; status=1; continue
     fi
     set +e
-    "$PY" bridge/scope_trigger.py --session "$sid" --app "$APP" --post "$id" --api "$SCOPE_URL"
+    "$PY" bridge/tracing/scope_trigger.py --session "$sid" --app "$APP" --post "$id" --api "$SCOPE_URL"
     trc=$?
     set -e
     # 0: triggered, 3: no multi-agent failure (both fine); anything else is a failure of the wait

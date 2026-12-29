@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline test of the SCOPE trigger (bridge/scope_trigger.py): when SCOPE's failure analysis of a session is done,
+"""Offline test of the SCOPE trigger (bridge/tracing/scope_trigger.py): when SCOPE's failure analysis of a session is done,
 and whether it found a multi-agent failure that should start the persona step. Standard library only:
 
     python bridge/tests/test_scope_trigger.py
@@ -8,7 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import scope_trigger as st  # noqa: E402
+from tracing import scope_trigger as st  # noqa: E402
 
 FAILS = []
 SID = "d5dd9b97-8482-4c8f-85f7-e7c0e1f52724"
