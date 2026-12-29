@@ -28,6 +28,17 @@ def text(who):
     return "\n\n".join(f"# {p}\n{who} {n}" for n, p in enumerate(ps.PARTS))
 
 
+def setUpModule():
+    """Made-up definitions: SCOPE's own file is not part of this repository."""
+    tmp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(tmp.cleanup)
+    path = Path(tmp.name, "failures.json")
+    path.write_text(json.dumps({"failures": [{"code": "CE-1", "name": "Test code", "summary": "Made up.", "heuristic": "Look."}]}))
+    patch = mock.patch.object(ps, "DEFINITIONS", path)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 GOOD = f"=== BRIEF ===\nB\n=== x ===\n{text('X')}\n=== y ===\n{text('Y')}"
 
 
@@ -67,6 +78,13 @@ class Create(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no usable skills"):
             ps.create(THREAD, [REPORT], model)
         self.assertEqual(len(model.seen), ps.ATTEMPTS)
+
+    def test_missing_definitions_stop_it_before_asking_the_model(self):
+        model = Model(GOOD)
+        with mock.patch.object(ps, "DEFINITIONS", Path("/nowhere/failures.json")):
+            with self.assertRaisesRegex(ValueError, "/nowhere/failures.json.*README"):
+                ps.create(THREAD, [REPORT], model)
+        self.assertEqual(model.seen, [])
 
     def test_refuses_failures_that_do_not_fit_before_asking_the_model(self):
         for reports in ([], [dict(REPORT, agent="x")], [dict(REPORT, turn=9)], [{"code": "CE-1"}], [dict(REPORT, code="ZZ-9")]):

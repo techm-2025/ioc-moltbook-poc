@@ -7,7 +7,7 @@ participant comes out, written so that a replay of the thread shows the same kin
     hermes/agents/<id>/skills/discussion-topic/SKILL.md    what it knows and thinks about the topic of this thread
 
 The model follows instructions/skills.md and writes both as one text, which is cut in two without changing a word;
-instructions/failures.json holds SCOPE's definitions of the codes. A draft is sent back to the model when an agent or a
+instructions/failures.json (not in this repository, see README.md) holds SCOPE's definitions of the codes. A draft is sent back to the model when an agent or a
 part is missing, a text is over MAX_WORDS, or it copies the thread word for word. The ioc_protocol plugin gives the
 skill to Hermes at the start of every conversation (adapter.py), because its agents have no tool to open one.
 replay/failure_replay.py calls create() too, with the round to repair.
@@ -40,6 +40,7 @@ from personas.persona_builder import load_thread, persona_id
 Ask = Callable[[str, str], str]   # (system, user) -> model text
 
 DATA = Path(__file__).resolve().parent / "instructions"
+DEFINITIONS = DATA / "failures.json"
 DEFAULT_MODEL = "bedrock/global.anthropic.claude-opus-5-5"   # not BASE_LLM_MODEL: skills.md was tried out with this one
 DEFAULT_SCOPE_URL = "http://localhost:8088"
 MAX_WORDS = 500
@@ -118,7 +119,10 @@ def scope_failures(session_id: str) -> List[Dict[str, Any]]:
 
 def inventory(reports: Sequence[Dict[str, Any]], short: bool = False) -> str:
     """The failures by code, each code with SCOPE's definition unless `short`."""
-    known = {d["code"]: d for d in json.loads((DATA / "failures.json").read_text(encoding="utf-8"))["failures"]}
+    if not DEFINITIONS.is_file():
+        raise ValueError(f"no {DEFINITIONS}: SCOPE's failure definitions are not part of this repository, "
+                         "bridge/personas/README.md says where to copy them from")
+    known = {d["code"]: d for d in json.loads(DEFINITIONS.read_text(encoding="utf-8"))["failures"]}
     out = [f"{len(reports)} failures, {sum(r['confidence'] == 'high' for r in reports)} of them high confidence.", ""]
     for code in sorted({r["code"] for r in reports}):
         mine = [r for r in reports if r["code"] == code]

@@ -16,6 +16,7 @@ need_scope_copy() {
   done
 }
 case "${1:-}" in ping|rounds) need_scope_copy ;; originals) [ -n "${SESSION-stored}" ] || need_scope_copy ;; esac
+[ -f ../instructions/failures.json ] || case "${1:-}" in originals|rounds) echo "missing ../instructions/failures.json: copy it from the SCOPE repository, see ../README.md" >&2; exit 1 ;; esac
 . ./analysis_env.sh
 mkdir -p ../../../../failure-replay
 RUNS="$(cd ../../../../failure-replay && pwd)"   # results and the Python environment, outside the code
