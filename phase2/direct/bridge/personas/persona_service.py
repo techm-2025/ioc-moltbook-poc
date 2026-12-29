@@ -14,11 +14,14 @@ replay/failure_replay.py calls create() too, with the round to repair.
 persona_builder.py is something else: it rebuilds only the agents who argued a position, and does not look at failures.
 
     python -m personas.persona_service create --thread thread.json --failures analysis.json [--prefix p_] [--force]
+    python -m personas.persona_service create --thread thread.json --scope-session ID [--prefix p_] [--force]
     python -m personas.persona_service split --texts <folder of <handle>.md> [--prefix p_] [--force]     # no model call
 
 thread.json: any shape persona_builder.load_thread reads. analysis.json: {"reports": [{code, confidence, turn, agent,
 rule, reasoning}]}, as `replay/failure_replay.py analyse` writes it. The verdicts in scope_triggers/ are not enough: they
-do not say which agent and turn a failure belongs to. Nothing here reads or writes Moltbook, and SCOPE is not called.
+do not say which agent and turn a failure belongs to. --scope-session reads the failures SCOPE itself found in a session it
+has analysed, from its API at SCOPE_API_URL (default http://localhost:8088). SCOPE's model and the one `analyse` uses may
+differ, so do not compare counts from the two. Nothing here reads or writes Moltbook, or changes anything in SCOPE.
 """
 from __future__ import annotations
 
@@ -38,6 +41,7 @@ Ask = Callable[[str, str], str]   # (system, user) -> model text
 
 DATA = Path(__file__).resolve().parent / "instructions"
 DEFAULT_MODEL = "bedrock/global.anthropic.claude-opus-5-5"   # not BASE_LLM_MODEL: skills.md was tried out with this one
+DEFAULT_SCOPE_URL = "http://localhost:8088"
 MAX_WORDS = 500
 MAX_TOKENS = 16000
 ATTEMPTS = 4
@@ -76,6 +80,40 @@ def check_reports(thread: Dict[str, Any], reports: Sequence[Dict[str, Any]]) -> 
         if r["turn"] is not None and author.get(r["turn"]) != r["agent"]:
             raise ValueError(f"failure {r['code']} names @{r['agent']} in turn {r['turn']}, but that turn is by "
                              f"@{author.get(r['turn'])}: the failures are from another thread")
+
+
+def scope_failures(session_id: str) -> List[Dict[str, Any]]:
+    """The failures SCOPE stored for a session it has analysed, in the shape of analysis.json's "reports". Only reads."""
+    import requests
+    if not re.fullmatch(r"[\w.:-]+", session_id):   # it goes into the query's text
+        raise ValueError(f"not a SCOPE session id: {session_id!r}")
+    api = (os.getenv("SCOPE_API_URL") or DEFAULT_SCOPE_URL).rstrip("/") + "/api/v1"
+    http = requests.Session()
+    http.trust_env = False
+
+    def answer(resp: Any) -> Dict[str, Any]:
+        resp.raise_for_status()
+        return resp.json()
+
+    # The dashboard's own endpoint gives one failure per code, without rule, agent or turn.
+    rows = answer(http.post(f"{api}/kg/query", timeout=60, json={
+        "entity_type": "CognitiveFailureReport", "limit": 10000, "order_by": ["code", "id"],
+        "where_clause": f"(n)-[:reportsOn]->(:Session {{sessionId: '{session_id}'}})",
+        "columns": ["code", "level", "confidence", "rule", "reasoning", "head([(n)-[:atCall]->(c) | c.id]) AS call",
+                    "head([(n)-[:atCall]->()<-[:hasLLMCall|hasToolCall]-(a:AgentCall) | a.id]) AS agent_call"]}))["results"]
+    if not rows:
+        raise ValueError(f"SCOPE has no failures for session {session_id}: is the id right, and has SCOPE analysed it?")
+    messages = answer(http.get(f"{api}/sessions/{session_id}/conversation", timeout=60))["messages"]
+    turns = {m["execution_id"]: (n, m["agent_name"])
+             for n, m in enumerate((m for m in messages if m["edge_type"] == "agent"), 1)}
+    out = []
+    for r in rows:
+        call, agent_call = r.pop("call"), r.pop("agent_call")
+        turn, agent = turns.get(agent_call or call, (None, ""))
+        if call and turn is None:
+            raise ValueError(f"SCOPE puts a {r['code']} at {call}, which is in no turn of session {session_id}")
+        out.append({**r, "agent": agent, "turn": turn})
+    return out
 
 
 def inventory(reports: Sequence[Dict[str, Any]], short: bool = False) -> str:
@@ -237,7 +275,9 @@ def main(argv: Optional[Sequence[str]] = None, ask: Optional[Ask] = None) -> int
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("create", help="from a thread and its SCOPE failures (paid model calls)")
     c.add_argument("--thread", required=True, help="the thread, a JSON file")
-    c.add_argument("--failures", required=True, help="its failures, a JSON file with a \"reports\" list")
+    source = c.add_mutually_exclusive_group(required=True)
+    source.add_argument("--failures", help="its failures, a JSON file with a \"reports\" list")
+    source.add_argument("--scope-session", help="or the id of its session in SCOPE, to read the failures from there")
     t = sub.add_parser("split", help="from texts that exist already: a folder of <handle>.md (no model call)")
     t.add_argument("--texts", required=True)
     for p in (c, t):
@@ -257,7 +297,11 @@ def main(argv: Optional[Sequence[str]] = None, ask: Optional[Ask] = None) -> int
         return 0
 
     thread = load_thread(json.loads(Path(args.thread).read_text(encoding="utf-8")))
-    analysis = json.loads(Path(args.failures).read_text(encoding="utf-8"))
+    if args.scope_session:
+        analysis = {"reports": scope_failures(args.scope_session)}
+        print(f"SCOPE found {len(analysis['reports'])} failures in session {args.scope_session}")
+    else:
+        analysis = json.loads(Path(args.failures).read_text(encoding="utf-8"))
     if analysis.get("failed_steps"):
         print(f"warning: {len(analysis['failed_steps'])} step(s) of the analysis failed, so failures may be missing",
               file=sys.stderr)

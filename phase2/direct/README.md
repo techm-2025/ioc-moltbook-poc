@@ -151,6 +151,7 @@ SCOPE found in it, so that a replay shows similar failures:
 
 ```bash
 bash scripts/create_agents.sh <thread.json> <analysis.json>     # paid model calls; analysis.json: bridge/personas/replay/failure_replay.py analyse
+bash scripts/create_agents.sh <thread.json> --scope-session <id>    # paid model calls; the failures come from SCOPE, which must be running
 bash scripts/create_agents.sh --split <folder>                  # from <handle>.md texts that exist already, no model call
 ```
 

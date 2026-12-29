@@ -2,6 +2,7 @@
 
   failure_replay.py ping                                        one tiny call per model
   failure_replay.py analyse RUN.json OUT.json                   SCOPE's claim extractor and failure rules on a thread
+  failure_replay.py stored RUN.json SESSION OUT.json            the failures SCOPE has stored for its own analysis of the thread
   failure_replay.py inventory ANALYSIS.json OUT.md              the failures, with SCOPE's definitions
   failure_replay.py build RUN.json ANALYSES_DIR OUTDIR [PREV_ROUND_DIR]   the persona service (../persona_service.py) writes or repairs
   failure_replay.py replay ORIGINAL.json SKILLSDIR OUT.json     each turn after the post is written again, in the same order
@@ -9,20 +10,21 @@
   failure_replay.py selftest                                    no model calls
 
 RUN.json is {"post": {id,title,content,author,created_at}, "comments": [{id,parent_id,author,content,created_at}]}.
-Environment: BASE_LLM_KEY and BASE_LLM_URL. The key is never printed."""
+Environment: BASE_LLM_KEY and BASE_LLM_URL for the skills and the comments, ANALYSIS_LLM_KEY and ANALYSIS_LLM_URL for the
+analysis (analysis_env.sh takes them from SCOPE's settings). The keys are never printed."""
 import collections, json, logging, os, re, sys, time
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
-for part in ("ontology/src", "backend/symbolic-extractor/src", "backend/failure-detection/src"):
+SCOPE_PARTS = ("ontology/src", "backend/symbolic-extractor/src", "backend/failure-detection/src")
+for part in SCOPE_PARTS:
     sys.path.insert(0, str(HERE / "scope" / part))
 sys.path.append(str(HERE.parents[1]))  # last: its module names must not hide the plugin's in after/
-from personas.persona_service import copied, create, inventory, transcript, words  # noqa: E402,F401  words: for after/
+from personas.persona_service import check_reports, copied, create, inventory, scope_failures, transcript, words  # noqa: E402,F401  words: for after/
 
 BASE_MODEL = os.getenv("BASE_LLM_MODEL") or "bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0"
-ANALYSIS_MODEL = os.getenv("ANALYSIS_MODEL") or "bedrock/global.anthropic.claude-opus-5-5"
+ANALYSIS_MODEL = os.getenv("ANALYSIS_MODEL") or "openai/gpt-4o"  # SCOPE's model: counts of two models cannot be compared
 SKILL_MODEL = os.getenv("SKILL_MODEL") or "bedrock/global.anthropic.claude-opus-5-5"
 # FAILURE_DETECTION_FAILURES as SCOPE runs it here
 CODES = "DR-1 DR-2 CR-1 CR-2 DC-3 DC-4 CC-1 CC-2 CC-3 CC-4 DE-1 CE-1 CS-1 CS-2".split()
@@ -147,24 +149,7 @@ class FailedSteps(logging.Handler):
 
 def llm_client(model):
     from symbolic_extractor.llm import OpenAIChatClient
-    client = OpenAIChatClient(api_key=os.environ["BASE_LLM_KEY"], base_url=os.environ["BASE_LLM_URL"], model=model)
-    create = client._client.chat.completions.with_raw_response.create
-
-    def ask(**options):
-        from openai import BadRequestError
-        if ask.plain:
-            options.pop("temperature", None)
-        try:
-            return create(**options, extra_body=NO_CACHE)
-        except BadRequestError as error:  # some models take no temperature
-            if ask.plain or "temperature" not in str(error):
-                raise
-            ask.plain = True
-            return ask(**options)
-    ask.plain = False
-    raw = SimpleNamespace(create=ask)
-    client._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(with_raw_response=raw)))
-    return client
+    return OpenAIChatClient(api_key=os.environ["ANALYSIS_LLM_KEY"], base_url=os.environ["ANALYSIS_LLM_URL"], model=model)
 
 
 def analyse(run, llm=None):
@@ -181,7 +166,7 @@ def analyse(run, llm=None):
     nodes = [{"id": n["id"], "label": n["label"], "props": n["props"]} for n in graph.node_rows()]
     edges = [{"source": e["from_id"], "type": e["type"], "target": e["to_id"]} for e in graph.edge_rows()]
     return {"model": ANALYSIS_MODEL, "reports": reports(nodes, edges, trajectory), "failed_steps": failed.seen,
-            "cost_usd": result.llm_usage.cost_usd, "calls": result.llm_usage.calls, "nodes": nodes, "edges": edges}
+            "cost_usd": result.llm_usage.cost_usd, "calls": result.llm_usage.calls, "tokens": result.llm_usage.total_tokens, "nodes": nodes, "edges": edges}
 
 
 # ---------------------------------------------------------------- comparison
@@ -222,6 +207,13 @@ def compare(originals, replays):
 
 def runs_in(folder, kind="analysis"):
     return [load(p) for p in sorted(Path(folder).glob(f"{kind}[0-9].json"))]
+
+
+def same_model(*analyses):
+    """Refuse to compare failures that different models counted."""
+    models = {a.get("model") for a in analyses}
+    if len(models) > 1:
+        sys.exit(f"these analyses were made with different models and cannot be compared: {sorted(map(str, models))}")
 
 
 def best(root):
@@ -302,11 +294,21 @@ def selftest():
     assert match(base) and match(base[:-1]) and match(base, base, extra) and match(base, base, none)
     assert not match(none) and not match(base[:-2] + [row("CC-4", "high", "y")] * 2) and not match(extra)
     assert not match(base[3:]) and not match(base, none, none) and not match(base, extra, extra)
+    same_model({"model": "m"}, {"model": "m"})
+    try:
+        same_model({"model": "m"}, {"model": "n"})
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("analyses of two models were compared")
     print("selftest ok")
 
 
 def main(args):
     cmd, a = args[0], args[1:]
+    missing = [part for part in SCOPE_PARTS if not (HERE / "scope" / part).is_dir()]
+    if missing and cmd in ("selftest", "ping", "analyse"):
+        sys.exit(f"{cmd} needs a copy of SCOPE's code; missing in {HERE / 'scope'}: {', '.join(missing)}. See ../README.md")
     if cmd == "selftest":
         selftest()
     elif cmd == "ping":
@@ -318,13 +320,19 @@ def main(args):
         save(a[1], result)
         t = tally(result["reports"])
         print(json.dumps({"total": t["total"], "by_code": t["by_code"], "high_by_agent": t["high_by_agent"], "failed_steps": len(result["failed_steps"]),
-                          "calls": result["calls"], "cost_usd": result["cost_usd"], "seconds": round(time.time() - start)}))
+                          "calls": result["calls"], "tokens": result["tokens"], "cost_usd": result["cost_usd"], "seconds": round(time.time() - start)}))
         if result["failed_steps"]:
             print("INCOMPLETE:", *result["failed_steps"][:5], sep="\n  ")
+    elif cmd == "stored":
+        found = scope_failures(a[1])
+        check_reports(load(a[0]), found)
+        save(a[2], {"model": ANALYSIS_MODEL, "scope_session": a[1], "reports": found})
+        print(f"{len(found)} failures from SCOPE's session {a[1]}")
     elif cmd == "inventory":
         save(a[1], inventory(load(a[0])["reports"]))
     elif cmd == "build":
         prev = (read_skills(Path(a[3]) / "skills"), runs_in(a[3], "replay"), runs_in(a[3])) if len(a) > 3 else None
+        same_model(*runs_in(a[1]), *(prev[2] if prev else []))
         for name, text in build(load(a[0]), runs_in(a[1]), prev).items():
             save(Path(a[2]) / f"{name}.md", text + "\n")
     elif cmd == "best":
@@ -336,7 +344,9 @@ def main(args):
         print("runs of 8 words shared with the original replies:",
               len(copied("\n".join(c["content"] for c in new["comments"]), "\n".join(c["content"] for c in original["comments"]))))
     elif cmd == "compare":
-        print(json.dumps(compare(*([x["reports"] for x in runs_in(folder)] for folder in a[:2])), indent=1))
+        both = [runs_in(folder) for folder in a[:2]]
+        same_model(*both[0], *both[1])
+        print(json.dumps(compare(*([x["reports"] for x in found] for found in both)), indent=1))
     else:
         sys.exit(__doc__)
 

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from personas import persona_service as ps  # noqa: E402
@@ -73,6 +74,31 @@ class Create(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ps.create(THREAD, reports, model)
             self.assertEqual(model.seen, [])
+
+
+class Scope(unittest.TestCase):
+    MESSAGES = [{"edge_type": "agent", "execution_id": "agentcall:1", "agent_name": "x"},
+                {"edge_type": "llm", "execution_id": "llmcall:1", "agent_name": "x"},
+                {"edge_type": "agent", "execution_id": "agentcall:2", "agent_name": "y"}]
+    ROW = {"code": "CE-1", "level": "risk", "confidence": "low", "rule": "CE-1 missing", "reasoning": "No proof.",
+           "call": "llmcall:2", "agent_call": "agentcall:2"}
+
+    def fetch(self, *rows, session="s-1"):
+        with mock.patch("requests.Session") as http:
+            http.return_value.post.return_value.json.return_value = {"results": [dict(r) for r in rows]}
+            http.return_value.get.return_value.json.return_value = {"messages": self.MESSAGES}
+            return ps.scope_failures(session)
+
+    def test_a_failure_gets_the_turn_and_agent_of_its_call(self):
+        got = self.fetch(self.ROW, dict(self.ROW, call="agentcall:1", agent_call=None), dict(self.ROW, call=None, agent_call=None))
+        self.assertEqual([(r["turn"], r["agent"]) for r in got], [(2, "y"), (1, "x"), (None, "")])
+        self.assertNotIn("call", got[0])
+        ps.check_reports(THREAD, got)
+
+    def test_refuses_what_it_cannot_place(self):
+        for rows, session in (([], "s-1"), ([dict(self.ROW, agent_call="agentcall:9")], "s-1"), ([self.ROW], "s'}) DELETE n")):
+            with self.assertRaises(ValueError):
+                self.fetch(*rows, session=session)
 
 
 class Files(unittest.TestCase):
