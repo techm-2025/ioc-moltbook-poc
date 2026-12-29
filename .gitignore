@@ -4,3 +4,11 @@ bridge_state.json
 .vscode
 .venv
 .claude
+
+# local only: results of the replay loop, SCOPE's code, trial agents
+phase2/spike-hermes-loop/
+phase2/failure-replay/
+phase2/failure-replay-before-tidy-*.tgz
+phase2/direct/bridge/personas/replay/scope/
+phase2/direct/hermes/agents/soul_*/
+phase2/direct/hermes/agents/test_*/

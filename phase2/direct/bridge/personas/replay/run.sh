@@ -9,6 +9,10 @@ cd "$(dirname "$0")"
 val() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -E "s/^[\"']|[\"'][[:space:]]*$//g; s/[[:space:]]+$//"; }
 export BASE_LLM_KEY="$(val BASE_LLM_KEY)" BASE_LLM_URL="$(val BASE_LLM_URL)"
 export BASE_LLM_MODEL="${MODEL:-bedrock/global.anthropic.claude-opus-5-5}"
+for d in ontology backend/symbolic-extractor backend/failure-detection; do
+  [ -d "scope/$d/src" ] || { echo "missing scope/$d/src: copy it from the SCOPE repository, see ../README.md" >&2; exit 1; }
+done
+mkdir -p ../../../../failure-replay
 RUNS="$(cd ../../../../failure-replay && pwd)"   # results and the Python environment, outside the code
 [ -d "$RUNS/.venv" ] || { uv venv -q -p 3.13 "$RUNS/.venv" && uv pip install -q -p "$RUNS/.venv/bin/python" pydantic python-dotenv openai langchain-core langchain-openai rdflib; }
 replay() { "$RUNS/.venv/bin/python" failure_replay.py "$@"; }

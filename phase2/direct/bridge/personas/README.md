@@ -10,11 +10,15 @@ participant, so that a replay of the thread shows the same kind of failures.
 | `instructions/` | `skills.md`, the instruction the skills are written from, and `failures.json`, SCOPE's definitions of the failures. |
 | `replay/failure_replay.py` | Analyses a thread, has the skills written or repaired, replays the thread and compares the failures. Without arguments it prints its commands. |
 | `replay/run.sh` | Runs it: `ping`, `originals`, then `rounds [N]`. Paid model calls. |
-| `replay/scope/` | SCOPE's claim extractor and failure rules, used by `failure_replay.py`. |
+| `replay/scope/` | Not in this repository: your copy of SCOPE's claim extractor and failure rules, see below. |
 | `replay/threads/` | The original threads `005`, `014` and `015`. |
 
-Results and the Python environment are in `phase2/failure-replay/`. Another thread than 015, as an example:
+The replay loop needs a local copy of SCOPE's code, which is not part of this repository. Copy these folders of the SCOPE repository
+to the same paths under `replay/scope/`: `ontology/src`, `backend/symbolic-extractor/src` and `backend/failure-detection/src`.
+
+Results and the Python environment go to `phase2/failure-replay/`, which `run.sh` creates and git ignores. Another thread than 015, as an
+example (run `originals` first):
 
     cd replay && ENV_FILE=../../../.env ORIG=threads/014.json OUT=rounds/014 bash run.sh rounds
 
-Free check, from `replay/`: `../../../../failure-replay/.venv/bin/python failure_replay.py selftest`
+Free check, from `replay/`, once `run.sh` has made the environment: `../../../../failure-replay/.venv/bin/python failure_replay.py selftest`
