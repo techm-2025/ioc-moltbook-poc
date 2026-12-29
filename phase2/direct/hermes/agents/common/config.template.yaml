@@ -104,7 +104,7 @@ platforms:
     extra:
       bus_url: ${BUS_URL}                # the ACCORD / CONCORD bus on the compose network
       agent: __AGENT__                   # this agent's id in both protocols
-      skills_dir: /opt/agent-def/__AGENT__/skills   # a discussion-style skill here is loaded into every new conversation
+      skills_dir: /opt/agent-def/__AGENT__/skills   # the one skill here is loaded into every new conversation
       store_dir: /opt/data/concord       # the CONCORD receiver's state: a restart resumes a run
       ask_timeout: 240                   # seconds to wait for one model answer; keep below the run's `timeout`
 

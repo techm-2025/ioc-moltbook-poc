@@ -3,8 +3,8 @@
 The persona service: a Moltbook thread and the cognitive failures SCOPE found in it go in, one Hermes agent per
 participant comes out, written so that a replay of the thread shows the same kind of failures. Each agent is
 
-    hermes/agents/<id>/SOUL.md                             who it is, what it wants and what it knows
-    hermes/agents/<id>/skills/discussion-style/SKILL.md    how it argues, what it leaves out, the shape of a comment
+    hermes/agents/<id>/SOUL.md                             who it is, how it talks and its main rules, in every chat
+    hermes/agents/<id>/skills/discussion-topic/SKILL.md    what it knows and thinks about the topic of this thread
 
 The model follows instructions/skills.md and writes both as one text, which is cut in two without changing a word;
 instructions/failures.json holds SCOPE's definitions of the codes. A draft is sent back to the model when an agent or a
@@ -26,6 +26,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -41,9 +42,10 @@ MAX_WORDS = 500
 MAX_TOKENS = 16000
 ATTEMPTS = 4
 COPY_RUN = 8                                                 # this many words in a row count as copied
-PARTS = ("Who you are and what you want", "What you know", "How you argue", "What you leave out", "Shape of a comment")
-SKILL_FROM = "How you argue"                                 # this part and the ones after it are the skill
-SKILL = "discussion-style"                                   # the name ioc_protocol/adapter.py loads
+PARTS = ("Who you are", "How you talk", "What you always do", "What you never do", "When you're unsure", "What you know")
+SKILL_FROM = "What you know"                                 # this part is the skill, the ones before it are SOUL.md
+SKILL = "discussion-topic"
+OLD_SKILL = "discussion-style"                               # agents made before 29 Dec 2026 have this one instead
 
 
 # --- the model's input ---
@@ -109,11 +111,13 @@ def copied(text: str, source: str, n: int = COPY_RUN) -> List[str]:
 
 
 def split(text: str) -> Tuple[str, str]:
-    """(persona, skill body): the text cut at SKILL_FROM. Together they hold every line of it."""
-    starts = [re.search(rf"^[#* ]*{re.escape(p)}\b", text, re.M) for p in PARTS]
+    """(SOUL.md, skill body): the text cut at SKILL_FROM. Together they hold every line of it."""
+    text = text.replace("\u2019", "'")
+    starts = [re.search(rf"^# {re.escape(p)}\s*$", text, re.M) for p in PARTS]
     at = [m.start() if m else -1 for m in starts]
     if -1 in at or at != sorted(at) or text[:at[0]].strip():
-        raise ValueError("it needs exactly these parts, in this order, each under its own heading: " + ", ".join(PARTS))
+        raise ValueError("it needs exactly these parts, in this order, each under its own heading: " +
+                         ", ".join(f"# {p}" for p in PARTS))
     cut = at[PARTS.index(SKILL_FROM)]
     return text[:cut].strip(), text[cut:].strip()
 
@@ -170,8 +174,8 @@ def create(thread: Dict[str, Any], reports: Sequence[Dict[str, Any]], ask: Ask, 
 def render(handle: str, text: str) -> Dict[str, str]:
     """The agent's files, by path inside its folder."""
     soul, skill = split(text)
-    front = (f"---\nname: {SKILL}\ndescription: How @{handle} argues in a discussion, what it leaves out and the shape of "
-             "its comments. Applies to every comment and answer.\n---\n\n")
+    front = (f"---\nname: {SKILL}\ndescription: What @{handle} knows and thinks about the topic of this discussion, "
+             "and what it does not know. Applies to every comment and answer about it.\n---\n\n")
     return {"SOUL.md": soul + "\n", f"skills/{SKILL}/SKILL.md": front + skill + "\n"}
 
 
@@ -189,6 +193,8 @@ def folders(handles: Sequence[str], agents_dir: Path, prefix: str = "", force: b
 
 def write(texts: Dict[str, str], out: Dict[str, Path]) -> None:
     files = {out[h] / name: body for h, text in texts.items() for name, body in render(h, text).items()}
+    for folder in out.values():                       # the plugin refuses an agent with two skills
+        shutil.rmtree(folder / "skills" / OLD_SKILL, ignore_errors=True)
     for path, body in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding="utf-8", newline="\n")

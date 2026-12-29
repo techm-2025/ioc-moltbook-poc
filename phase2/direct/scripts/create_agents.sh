@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The persona service (bridge/personas/persona_service.py): one Hermes agent per participant of a thread, written so that a replay
-# shows the same kind of cognitive failures SCOPE found in it. Each agent gets hermes/agents/<id>/SOUL.md (its persona)
-# and hermes/agents/<id>/skills/discussion-style/SKILL.md (its skill).
+# shows the same kind of cognitive failures SCOPE found in it. Each agent gets hermes/agents/<id>/SOUL.md (who it is,
+# how it talks, its rules) and hermes/agents/<id>/skills/discussion-topic/SKILL.md (what it knows about the topic).
 #
 #   scripts/create_agents.sh <thread.json> <analysis.json> [--prefix p_] [--force]    # paid model calls
 #   scripts/create_agents.sh --split <folder of <handle>.md> [--prefix p_] [--force]  # texts that exist, no model call

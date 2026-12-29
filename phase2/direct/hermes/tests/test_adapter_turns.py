@@ -161,17 +161,17 @@ class Routing(unittest.TestCase):
 
 
 class Skill(unittest.TestCase):
-    """An agent with a discussion-style skill has it before the first prompt of each conversation, and an agent whose
+    """An agent with a skill of its own has it before the first prompt of each conversation, and an agent whose
     skill Hermes cannot load does not start. That the model receives it can only be seen in a recorded request
     (HERMES_DUMP_REQUESTS=1)."""
 
-    def connect(self, view, make=True, payload=({"name": "discussion-style", "content": "THE SKILL"}, None, "discussion-style")):
+    def connect(self, view, make=("any-name",), payload=({"name": "any-name", "content": "THE SKILL"}, None, "any-name")):
         hermes = FakeHermes(lambda p: [ANSWER])
         with tempfile.TemporaryDirectory() as tmp:
             hermes._skills_dir, hermes._store_dir = tmp, os.path.join(tmp, "concord")
-            if make:
-                os.makedirs(os.path.join(tmp, "discussion-style"))
-                with open(os.path.join(tmp, "discussion-style", "SKILL.md"), "w") as fh:
+            for name in make:
+                os.makedirs(os.path.join(tmp, name))
+                with open(os.path.join(tmp, name, "SKILL.md"), "w") as fh:
                     fh.write("x")
             hermes._subscribe = lambda: asyncio.sleep(0)
 
@@ -202,10 +202,13 @@ class Skill(unittest.TestCase):
             self.connect({"success": True}, payload=None)
 
     def test_an_agent_without_a_skill_runs_as_before(self):
-        self.assertEqual(self.connect({"success": False}, make=False), (True, [(0, True)] * 3))
+        self.assertEqual(self.connect({"success": False}, make=()), (True, [(0, True)] * 3))
 
     def test_a_skill_that_does_not_load_stops_the_agent(self):
         self.assertEqual(self.connect({"success": False, "error": "gone"}), (False, []))
+
+    def test_two_skills_stop_the_agent(self):
+        self.assertEqual(self.connect({"success": True}, make=("a", "b")), (False, []))
 
 
 if __name__ == "__main__":

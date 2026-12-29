@@ -156,8 +156,8 @@ bash scripts/create_agents.sh --split <folder>                  # from <handle>.
 
 | File in `hermes/agents/<id>/` | Holds |
 | :--- | :--- |
-| `SOUL.md` | Who the agent is, what it wants and what it knows |
-| `skills/discussion-style/SKILL.md` | How it argues, what it leaves out, the shape of a comment |
+| `SOUL.md` | Who the agent is, how it talks, what it always and never does, and what it does when unsure, in every chat |
+| `skills/discussion-topic/SKILL.md` | What it knows and thinks about the thread's topic, and what it does not know |
 
 The `ioc_protocol` plugin gives the skill to Hermes at the start of every conversation, and an agent whose skill does not
 load refuses to start. The model is Opus 5.5 unless `PERSONA_SKILL_MODEL` is set. To run the agents, add a scenario

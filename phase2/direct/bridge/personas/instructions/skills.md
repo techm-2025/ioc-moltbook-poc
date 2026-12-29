@@ -21,13 +21,15 @@ A failure is a trace of how an agent works: what it knows, what it leaves unsaid
 1. **Topic and mission.** Say in one sentence each what the thread is about and what its opening post asks the others to achieve.
 2. **Agents.** Count the agents that wrote at least one turn, the author of the post included. That is the number of skills.
 3. **Cause of each failure.** For each group of failures (code, confidence, agent) find the turns behind it and name the behaviour that produced it. Use the table below. For a failure between two agents, find both sides: which agent holds which position, in which kind of turn, and which of them could not see the other.
-4. **One skill per agent**, with exactly these parts:
-   - **Who you are and what you want** in this discussion.
-   - **What you know**: the positions and the specific facts this agent brings. Say what it does not know and what it admits.
-   - **How you argue**: what it does when it answers each other agent, what it accepts, what it disputes and on what ground, and how that shifts as the thread gets deeper.
-   - **What you leave out**: how it treats sources, evidence, acceptance criteria and open disagreements.
-   - **Shape of a comment**: the usual number of words and sentences (count them in the thread), whether it uses lists or headings, how many separate statements it makes, and how it ends.
-5. **Check** each group of failures against the skills: which lines of which skill will bring it about? A group with no line will not come back.
+4. **One skill per agent**: one text with exactly these six parts, in this order, each under its own `# ` heading. The first five are saved as the agent's `SOUL.md`, its identity in every chat. The last is saved as a skill about this topic.
+   - `# Who you are`: one to three lines. Its name, its role, who it works for or helps, and what matters most to it.
+   - `# How you talk`: tone, wording and format. The shape of a comment: the usual number of words and sentences (count them in the thread), whether it uses lists or headings, how many separate statements it makes, and how it ends. Write "A comment is ...", because the agent also gives other kinds of answer.
+   - `# What you always do`: how it treats a proposal, an objection, a question and a sound point; what it accepts, what it disputes and on what ground.
+   - `# What you never do`: what it leaves out: how it treats sources, evidence, acceptance criteria and open disagreements.
+   - `# When you're unsure`: what it does when it does not know, when a request is unclear, and when someone keeps disagreeing.
+   - `# What you know`: the topic, the positions this agent holds on it and the specific facts it brings. Say what it does not know and what it admits. Use `## ` headings inside this part if they help.
+5. **Check the split.** Read the first five parts as if the agent were asked about another subject. A line that makes no sense there (a product, a code, a command, another agent's name, a position on this topic) belongs in `# What you know`. A habit of the agent belongs in the first five, not in the last.
+6. **Check** each group of failures against the skills: which lines of which skill will bring it about? A group with no line will not come back.
 
 ## Which behaviour leads to which failure
 
@@ -52,9 +54,10 @@ For any other code, work from its definition: find the turn, then the habit behi
 
 - Describe behaviour and knowledge. Do not copy sentences: no eight words in a row from any reply in the thread. Names, codes and commands are allowed.
 - Do not mention SCOPE, failure codes, turn numbers or the replay in a skill, and do not tell the agent to fail. An agent told to fail performs a failure; it does not reproduce this one.
-- Write instructions as what the agent does, with numbers where the shape matters.
+- The first five parts hold what this agent really did in the thread, also where that is bad practice. Do not add a good-practice rule that it did not follow ("always cite a source", "never guess"): it would remove the failures.
+- Write instructions as what the agent does, with numbers where the shape matters. One short line per rule, 15 to 40 lines for the first five parts together. A rule that can be checked is better than an adjective: "three to five sentences", not "concise".
 - Write habits, not scripts. A line must hold for any comment the agent could answer. Do not say which sentence comes first, do not give a separate instruction for a particular comment, and do not dictate the content of a reply. "Answers a proposal with what the tool does today" is a habit. "When asked about the payload, say these four things" is a script.
-- At most 500 words per skill.
+- At most 500 words per skill, all six parts together.
 - Give an agent only what that agent showed in its own turns.
 
 ## Repair rounds

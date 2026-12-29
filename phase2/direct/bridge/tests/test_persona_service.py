@@ -24,7 +24,7 @@ REPORT = {"code": "CE-1", "confidence": "low", "turn": 2, "agent": "y", "rule": 
 
 
 def text(who):
-    return "\n\n".join(f"**{p}**\n{who} {n}" for n, p in enumerate(ps.PARTS))
+    return "\n\n".join(f"# {p}\n{who} {n}" for n, p in enumerate(ps.PARTS))
 
 
 GOOD = f"=== BRIEF ===\nB\n=== x ===\n{text('X')}\n=== y ===\n{text('Y')}"
@@ -50,7 +50,7 @@ class Create(unittest.TestCase):
     def test_a_bad_draft_is_sent_back_with_the_reason(self):
         for bad, why in ((GOOD.replace("Y 4", REPLY), "y copies the original"), ("=== x ===\nX", "no block for y"),
                          (GOOD.replace("Y 4", "word " * 501), "over the limit of 500"),
-                         (GOOD.replace("**How you argue**\nY", "Y"), "y: it needs exactly these parts")):
+                         (GOOD.replace("# What you know\nY", "Y"), "y: it needs exactly these parts")):
             model = Model(bad, GOOD)
             self.assertEqual(ps.create(THREAD, [REPORT], model)["y"], text("Y"))
             self.assertIn(why, model.seen[1])
@@ -92,7 +92,9 @@ class Files(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 self.run_in(tmp, *args, model=again)
             self.assertEqual(again.seen, [])
+            (agents / "y/skills/discussion-style").mkdir()
             self.run_in(tmp, *args, "--force", model=again)
+            self.assertEqual([p.name for p in (agents / "y/skills").iterdir()], ["discussion-topic"])
             self.assertIn("New", (agents / "y/SOUL.md").read_text())
 
     def test_split_keeps_every_line(self):
@@ -103,11 +105,16 @@ class Files(unittest.TestCase):
             (texts / "BRIEF.md").write_text("not an agent")
             self.run_in(tmp, "split", "--texts", str(texts), "--prefix", "p_")
             agent = Path(tmp, "hermes/agents/p_some_one")
-            soul, skill = (agent / "SOUL.md").read_text(), (agent / "skills/discussion-style/SKILL.md").read_text()
+            soul, skill = (agent / "SOUL.md").read_text(), (agent / "skills/discussion-topic/SKILL.md").read_text()
             front, body = skill.split("---\n\n", 1)
             self.assertEqual(soul + "\n" + body, text("S") + "\n")
-            self.assertTrue(body.startswith("**How you argue**"))
-            self.assertIn("name: discussion-style\n", front)
+            self.assertTrue(body.startswith("# What you know\n"))
+            self.assertNotIn("What you know", soul)
+            self.assertIn("name: discussion-topic\n", front)
+
+    def test_a_curly_apostrophe_and_a_heading_word_in_a_line_are_fine(self):
+        t = text("S").replace("you're", "you\u2019re").replace("S 0", "What you know is little.")
+        self.assertTrue(ps.split(t)[1].startswith("# What you know\n"))
 
     def test_ids_that_clash(self):
         for handles in (["Bob", "bob"], ["common"]):

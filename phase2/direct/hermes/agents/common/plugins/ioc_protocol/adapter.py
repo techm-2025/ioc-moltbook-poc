@@ -27,22 +27,21 @@ from .replies import extract_json
 logger = logging.getLogger(__name__)
 
 PLATFORM_NAME = "ioc-protocol"
-SKILL = "discussion-style"             # written by bridge/personas/persona_service.py, for the agents that have one
 
 
 def agent_skill(skills_dir: str) -> Optional[str]:
-    """SKILL if this agent has it, else None. An agent that has it but cannot load it must not run: Hermes would only
-    log a warning, and the agent would answer without its skill."""
-    path = Path(skills_dir) / SKILL / "SKILL.md"
-    try:
-        path.read_text(encoding="utf-8")
-    except FileNotFoundError:
+    """The name of this agent's own skill (bridge/personas/persona_service.py writes it), or None if it has none. An agent
+    that has one but cannot load it must not run: Hermes would only log a warning, and the agent would answer without it."""
+    names = sorted(p.name for p in Path(skills_dir).iterdir() if p.is_dir()) if Path(skills_dir).exists() else []
+    if not names:
         return None
+    if len(names) > 1:
+        raise RuntimeError(f"{skills_dir} must hold one skill, not {', '.join(names)}")
     from tools.skills_tool import skill_view
-    loaded = json.loads(skill_view(SKILL))
+    loaded = json.loads(skill_view(names[0]))
     if not loaded.get("success"):
-        raise RuntimeError(f"Hermes cannot load {path}: {loaded.get('error')}")
-    return SKILL
+        raise RuntimeError(f"Hermes cannot load {skills_dir}/{names[0]}: {loaded.get('error')}")
+    return names[0]
 
 
 def add_skill(event: MessageEvent, skill: str, chat_id: str) -> None:
