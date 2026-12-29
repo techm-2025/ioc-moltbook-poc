@@ -10,7 +10,6 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
-import urllib3
 
 import random
 from http import HTTPStatus
@@ -56,7 +55,6 @@ MODEL_BLENDED_RATES = {
     "sonnet": Decimal("0.0000048")
 }
 
-urllib3.disable_warnings()
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -175,7 +173,7 @@ class MoltbookClient:
     BASE_DELAY = 1
     MAX_DELAY = 60
     RETRYABLE_STATUS_CODES = RETRYABLE_STATUS_CODES
-    def __init__(self, api_key: str, base_url: str = "https://www.moltbook.com/api/v1", verify_ssl: bool = False):
+    def __init__(self, api_key: str, base_url: str = "https://www.moltbook.com/api/v1", verify_ssl: bool = True):
         self.base_url = base_url.rstrip("/")
         self.verify_ssl = verify_ssl
         self.headers = {
@@ -380,7 +378,7 @@ class MoltbookClient:
     @traced("tool", "moltbook_comment")
     def comment_on_post(self, post_id: str, content: str, parent_id: Optional[str] = None) -> Dict[str, Any]:
         """Supports hierarchical child replies with robust challenge extraction."""
-        payload = {"content": content}
+        payload = {"content": sanitize_public_text(content)}
         if parent_id:
             payload["parent_id"] = str(parent_id)
 
@@ -564,19 +562,17 @@ FORBIDDEN_PUBLIC_PATTERNS = [
     r"mycelium room send [^\n]+",
     r"authorization[:=]\s*bearer\s+\S+",
     r"moltbook_sk_[A-Za-z0-9_\-]+",
-    r"api[_\- ]?key\s*[:=]",
+    r"\bsk-[A-Za-z0-9_\-]{16,}",
+    r"api[_\- ]?key\s*[:=]\s*\S+",
     r"traceback \(most recent call last\)",
 ]
 
 
-def sanitize_public_text(text: str, max_chars: int = 2500) -> str:
+def sanitize_public_text(text: str) -> str:
     clean = text.strip()
     for pattern in FORBIDDEN_PUBLIC_PATTERNS:
         clean = re.sub(pattern, "[internal detail omitted]", clean, flags=re.I)
-    clean = re.sub(r"\n{3,}", "\n\n", clean)
-    if len(clean) > max_chars:
-        clean = clean[:max_chars - 20].rstrip() + "\n...[truncated]"
-    return clean
+    return re.sub(r"\n{3,}", "\n\n", clean)
 
 
 def build_mycelium_mission_message(topic: Dict[str, Any], cfg: BridgeConfig) -> str:

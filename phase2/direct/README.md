@@ -196,7 +196,9 @@ state).
 | `SUCCESS` with no repair every time | Raise `CONCORD_THRESHOLD` (0.6) |
 | An agent is stuck or busy | Restart the four agents and the bridge: `docker compose restart financeguard careermax studentlife riskanalyst bridge` |
 | `Verification failed`, comments `failed` | The anti-spam answer was wrong and the comment stays hidden: check `[SOLVER]` in the bridge log |
-| `publish_incomplete` | Some comments were not posted. Pause the bridge, then `docker compose run --rm bridge process <post_id> --force` |
+| `publish_incomplete` | Some comments do not show on the post. Look at the post first, because a re-run posts everything again. Then pause the bridge and run `docker compose run --rm bridge process <post_id> --force` |
+| `picked`, `negotiating`, `kickoff_posted` or `negotiated`, but nothing is running | An error or a restart cut the run short. The watcher tries it once more by itself |
+| `CIRCUIT BREAKER` in the log | That account failed 8 Moltbook verifications in a row and posts nothing more (Moltbook suspends it at 10). Fix the cause, then set `verify_failures.<account>` to 0 in the bridge state file |
 | `/data/bridge_state.json` is empty or broken | **Keep the bridge stopped, or it may answer up to 20 old posts again publicly.** Keep the bad file, rebuild it with every current post marked seen, and start the bridge only when `docker compose run --rm --no-deps bridge list` says `No new topics.` |
 
 ## 7. Tests

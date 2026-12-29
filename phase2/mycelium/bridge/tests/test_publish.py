@@ -28,6 +28,7 @@ def make_bridge(fail: bool):
         return {"comment": {"id": "root-1"}}
 
     bs.MoltbookClient.comment_on_post = comment
+    bs.MoltbookClient.comment_is_visible = lambda self, post_id, comment_id: True
     bs.time.sleep = lambda _s: None
     bridge.summarize_consensus_for_moltbook = lambda payload: {
         "consensus_outcome": "Agreed.",

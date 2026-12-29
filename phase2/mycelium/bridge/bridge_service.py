@@ -13,7 +13,6 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
-import urllib3
 
 import random
 from http import HTTPStatus
@@ -41,6 +40,9 @@ def _log_verification(challenge_text: str, answer: Any, result: str) -> None:
         print(f"[MATH VERIFIER] could not write {path}: {exc}")
 
 
+# Failed verification challenges in a row after which an account stops posting (Moltbook suspends it at 10).
+MAX_VERIFY_FAILURES = 8
+
 RETRYABLE_STATUS_CODES = {
 HTTPStatus.TOO_MANY_REQUESTS,      # 429
 HTTPStatus.REQUEST_TIMEOUT,        # 408
@@ -60,7 +62,6 @@ MODEL_BLENDED_RATES = {
     "sonnet": Decimal("0.0000048")
 }
 
-urllib3.disable_warnings()
 
 def env_agent_handles() -> Tuple[str, ...]:
     """AGENT_HANDLES (comma-separated) from the environment: a simulated roster. Empty when unset. While it is set,
@@ -153,6 +154,14 @@ class BridgeState:
     def has_seen_topic(self, post_id: str) -> bool:
         return str(post_id) in self.data.setdefault("processed_topics", {})
 
+    def needs_run(self, post_id: str) -> bool:
+        """True for a new topic, and once more for one whose first run was cut short by an error or a restart. A run
+        cut short while publishing is not repeated: its comments may already be public."""
+        entry = self.get_topic(post_id)
+        return not self.has_seen_topic(post_id) or (
+            entry.get("attempts") == 1
+            and entry.get("status") in ("picked", "triggered_mycelium", "kickoff_posted", "negotiated"))
+
     def mark_topic(self, post_id: str, **updates: Any) -> None:
         entry = self.data.setdefault("processed_topics", {}).setdefault(str(post_id), {})
         entry.update(updates)
@@ -172,14 +181,34 @@ class MoltbookClient:
     BASE_DELAY = 1
     MAX_DELAY = 60
     RETRYABLE_STATUS_CODES = RETRYABLE_STATUS_CODES
-    def __init__(self, api_key: str, base_url: str = "https://www.moltbook.com/api/v1", verify_ssl: bool = False):
+    def __init__(self, api_key: str, base_url: str = "https://www.moltbook.com/api/v1", verify_ssl: bool = True,
+                 account: str = "bridge", state: Optional[BridgeState] = None):
         self.base_url = base_url.rstrip("/")
         self.verify_ssl = verify_ssl
         self.headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        self.consecutive_verify_failures = 0
+        self.account, self.state = account, state
+        # Kept in the bridge state: a new client is made for every agent reply, and the bridge restarts.
+        self.consecutive_verify_failures = state.data.get("verify_failures", {}).get(account, 0) if state else 0
+
+    def _record_verification(self, ok: bool) -> None:
+        self.consecutive_verify_failures = 0 if ok else self.consecutive_verify_failures + 1
+        if not ok:
+            print(f"   [!] Verification failed. In a row for {self.account}: "
+                  f"{self.consecutive_verify_failures}/{MAX_VERIFY_FAILURES}")
+        if self.state:
+            self.state.data.setdefault("verify_failures", {})[self.account] = self.consecutive_verify_failures
+            self.state.save()
+
+    def _check_breaker(self) -> None:
+        """Called before posting: a comment posted without an answer to its challenge is one more failure."""
+        if self.consecutive_verify_failures >= MAX_VERIFY_FAILURES:
+            raise RuntimeError(
+                f"CIRCUIT BREAKER: {MAX_VERIFY_FAILURES} failed verifications in a row for the account "
+                f"'{self.account}'. It posts nothing more, because Moltbook suspends an account at 10. Once the cause is "
+                f"fixed, set verify_failures.{self.account} to 0 in the bridge state file.")
 
     def _request(self, method: str, path: str, *, params: Optional[Dict[str, Any]] = None, json_body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         url = f"{self.base_url}{path}"
@@ -311,13 +340,6 @@ class MoltbookClient:
             return float(sum(nums))
 
     def verify_content(self, verification: Dict[str, Any]) -> Dict[str, Any]:
-        # CIRCUIT BREAKER: Halt before hitting the 10-failure suspension limit
-        if getattr(self, "consecutive_verify_failures", 0) >= 8:
-            raise RuntimeError(
-                "CIRCUIT BREAKER TRIGGERED: 8 consecutive verification failures detected. "
-                "Halting operations to prevent automatic Moltbook account suspension."
-            )
-
         challenge_text = verification.get("challenge_text", "")
         v_code = verification.get("verification_code")
         
@@ -345,16 +367,13 @@ class MoltbookClient:
                 "answer": f"{final_answer:.2f}",
             })
             # Reset the consecutive failure counter on a successful 200 OK
-            self.consecutive_verify_failures = 0
+            self._record_verification(True)
             _log_verification(challenge_text, final_answer, "verified")
             return response
             
         except Exception as e:
             _log_verification(challenge_text, final_answer, f"failed: {str(e)[:200]}")
-            # If Moltbook returns 400 Incorrect Answer, track the failure
-            if "400" in str(e) or "Incorrect answer" in str(e):
-                self.consecutive_verify_failures = getattr(self, "consecutive_verify_failures", 0) + 1
-                print(f"   [!] Verification failed. Consecutive rolling failures: {self.consecutive_verify_failures}/10")
+            self._record_verification(False)
             raise e
 
     @traced("tool", "moltbook_list_posts")
@@ -370,6 +389,7 @@ class MoltbookClient:
 
     @traced("tool", "moltbook_create_post")
     def create_post(self, submolt_name: str, title: str, content: str) -> str:
+        self._check_breaker()
         data = self._post("/posts", {
             "submolt_name": submolt_name,
             "title": title,
@@ -387,10 +407,11 @@ class MoltbookClient:
     @traced("tool", "moltbook_comment")
     def comment_on_post(self, post_id: str, content: str, parent_id: Optional[str] = None) -> Dict[str, Any]:
         """Supports hierarchical child replies with robust challenge extraction."""
-        payload = {"content": content}
+        payload = {"content": sanitize_public_text(content)}
         if parent_id:
             payload["parent_id"] = str(parent_id)
 
+        self._check_breaker()
         data = self._post(f"/posts/{post_id}/comments", payload)
         # Extract verification challenge from any known response structure
         comment = data.get("comment", {}) if isinstance(data.get("comment"), dict) else {}
@@ -408,8 +429,10 @@ class MoltbookClient:
             try:
                 self.verify_content(verification)
             except Exception as e:
+                data["verification_failed"] = True
                 print(f"WARN: Comment pending but verification failed natively: {e}")
         elif status == "pending":
+            data["verification_failed"] = True
             print(f"WARN: Comment pending verification but missing payload structure: {data}")
         return data
 
@@ -428,6 +451,27 @@ class MoltbookClient:
 
         return walk(data.get("comments", []))
 
+    def wait_until_visible(self, post_id: str, comment_id: str, wait_seconds: int = 6, poll_seconds: int = 6,
+                           max_wait_seconds: int = 60) -> int:
+        """Seconds until the comment shows on the post, or 0 if it never does. Moltbook shows a new comment only after
+        a delay, so poll before deciding it is missing."""
+        waited, step = 0, wait_seconds
+        while waited < max_wait_seconds:
+            time.sleep(step)
+            waited, step = waited + step, poll_seconds
+            try:
+                if self.comment_is_visible(post_id, comment_id):
+                    return waited
+            except Exception as exc:
+                print(f"WARN: could not read the comments of {post_id}: {exc}")
+        return 0
+
+    def went_public(self, post_id: str, data: Dict[str, Any], wait_seconds: int = 6) -> bool:
+        """True if the comment of this create-comment response passed its verification and shows on the post."""
+        cid = self.comment_id(data)
+        return bool(cid and not data.get("verification_failed")
+                    and self.wait_until_visible(post_id, cid, wait_seconds))
+
     @traced("tool", "moltbook_kickoff")
     def post_kickoff(self, post_id: str, content: str, attempts: int = 2, wait_seconds: int = 6,
                       poll_seconds: int = 6, max_wait_seconds: int = 60) -> Dict[str, Any]:
@@ -443,17 +487,10 @@ class MoltbookClient:
                 if not cid:
                     print(f"[KICKOFF] attempt {attempt}: no comment id in the response (keys: {sorted(data)}); cannot check it")
                     return data
-                # Moltbook shows a new comment only after a delay (seen: more than 6 s), so poll
-                # for a while before deciding it is missing; reposting too early would duplicate it.
-                waited = 0
-                while True:
-                    time.sleep(wait_seconds if waited == 0 else poll_seconds)
-                    waited += wait_seconds if waited == 0 else poll_seconds
-                    if self.comment_is_visible(post_id, cid):
-                        print(f"[KICKOFF] attempt {attempt}: comment {cid} is visible on the post (after ~{waited}s)")
-                        return data
-                    if waited >= max_wait_seconds:
-                        break
+                waited = self.wait_until_visible(post_id, cid, wait_seconds, poll_seconds, max_wait_seconds)
+                if waited:
+                    print(f"[KICKOFF] attempt {attempt}: comment {cid} is visible on the post (after ~{waited}s)")
+                    return data
                 print(f"[KICKOFF] attempt {attempt}: comment {cid} was accepted but is NOT visible on the post"
                       + (" - posting it again" if attempt < attempts else " - giving up"))
             except Exception as exc:
@@ -567,19 +604,17 @@ FORBIDDEN_PUBLIC_PATTERNS = [
     r"mycelium room send [^\n]+",
     r"authorization[:=]\s*bearer\s+\S+",
     r"moltbook_sk_[A-Za-z0-9_\-]+",
-    r"api[_\- ]?key\s*[:=]",
+    r"\bsk-[A-Za-z0-9_\-]{16,}",
+    r"api[_\- ]?key\s*[:=]\s*\S+",
     r"traceback \(most recent call last\)",
 ]
 
 
-def sanitize_public_text(text: str, max_chars: int = 2500) -> str:
+def sanitize_public_text(text: str) -> str:
     clean = text.strip()
     for pattern in FORBIDDEN_PUBLIC_PATTERNS:
         clean = re.sub(pattern, "[internal detail omitted]", clean, flags=re.I)
-    clean = re.sub(r"\n{3,}", "\n\n", clean)
-    if len(clean) > max_chars:
-        clean = clean[:max_chars - 20].rstrip() + "\n...[truncated]"
-    return clean
+    return re.sub(r"\n{3,}", "\n\n", clean)
 
 
 _TAG_RE = re.compile(r"^#[A-Z0-9]{6}\b")
@@ -917,7 +952,7 @@ class MoltbookMyceliumBridge:
             raise ValueError("MYCELIUM_BASE_URL is required")
         self.cfg = cfg
         self.state = BridgeState(cfg.state_path)
-        self.moltbook = MoltbookClient(cfg.moltbook_api_key, cfg.moltbook_base_url)
+        self.moltbook = MoltbookClient(cfg.moltbook_api_key, cfg.moltbook_base_url, state=self.state)
         self.mycelium = MyceliumClient(cfg.mycelium_base_url, cfg.mycelium_sender_handle)
         self.current_task_row_id: Optional[str] = None
         self.current_task_created_at: Optional[str] = None
@@ -934,7 +969,7 @@ class MoltbookMyceliumBridge:
     def find_new_topics(self, limit: int = 20) -> List[Dict[str, Any]]:
         self.ensure_submolt()
         posts = self.moltbook.list_submolt_posts(self.cfg.submolt_name, limit=limit)
-        return [p for p in posts if p.get("id") and not self.state.has_seen_topic(str(p["id"]))]
+        return [p for p in posts if p.get("id") and self.state.needs_run(str(p["id"]))]
 
     def process_topic_by_id(self, post_id: str):
         return self.process_topic(self.get_topic_by_id(post_id))
@@ -1185,15 +1220,20 @@ class MoltbookMyceliumBridge:
         post_id = str(topic["id"])
         set_post_id(post_id)
         self.declare_topology()
-        self.state.mark_topic(post_id, status="picked", topic=topic)
-        row_id, agreed = self.run_accord_phase(topic)
+        before = dict(self.state.get_topic(post_id))      # filled when an earlier run was cut short
+        self.state.mark_topic(post_id, status="picked", topic=topic, attempts=before.get("attempts", 0) + 1)
 
         def on_open(session: Dict[str, Any]) -> None:
             self.state.mark_topic(post_id, status="triggered_mycelium", mycelium_session=session)
-            self.moltbook.post_kickoff(post_id, kickoff_comment(session.get("task_row_id", "")))
+            if before.get("status") != "kickoff_posted":
+                self.moltbook.post_kickoff(post_id, kickoff_comment(session.get("task_row_id", "")))
             self.state.mark_topic(post_id, status="kickoff_posted")
 
-        payload = self.run_concord_phase(topic, post_id, row_id, agreed, on_open=on_open)
+        if before.get("status") == "negotiated":      # the agents are done; only the summary or the publishing is left
+            payload = before["session_result"]
+        else:
+            row_id, agreed = self.run_accord_phase(topic)
+            payload = self.run_concord_phase(topic, post_id, row_id, agreed, on_open=on_open)
         if payload.get("status") != "session_complete":
             self.state.mark_topic(
                 post_id,
@@ -1204,7 +1244,10 @@ class MoltbookMyceliumBridge:
             print("Session did not complete; no final Moltbook summary will be published.")
             return self.state.get_topic(post_id)
 
-        summary = self.publish_summarized_result(post_id, payload, self.summarize_phase(payload))
+        self.state.mark_topic(post_id, status="negotiated", session_result=payload)
+        summary = self.summarize_phase(payload)
+        self.state.mark_topic(post_id, status="publishing")
+        summary = self.publish_summarized_result(post_id, payload, summary)
         self.state.mark_topic(
             post_id,
             status="final_posted" if publish_complete(summary) else "publish_incomplete",
@@ -1472,22 +1515,23 @@ class MoltbookMyceliumBridge:
             root_response = self.moltbook.comment_on_post(post_id=post_id, content=root_comment_content)
             # 3. Pull out the assigned comment ID to anchor the threaded tree
             parent_comment_id = root_response.get("comment", {}).get("id")
-            published["root"] = bool(parent_comment_id)
             if not parent_comment_id:
                 print("CRITICAL: Root comment node returned no valid ID. Defaulting to flat fallback layout.")
                 summary["published"] = published
                 return summary
 
-            # --- INDEX SETTLE WINDOW ---
-            print(f"Root comment created (ID: {parent_comment_id}). Waiting 12s for Moltbook search index to propagate...")
-            time.sleep(12.0)
+            print(f"Root comment created (ID: {parent_comment_id}). Waiting until it shows on the post...")
+            published["root"] = self.moltbook.went_public(post_id, root_response, wait_seconds=12)
 
         except Exception as e:
             # Catch the 400 Incorrect Answer error so the Colab cell finishes gracefully!
             print(f"\n[DEMO WARNING] Moltbook Root comment posting failed (Verification/CAPTCHA error): {e}")
             print("The consensus was successfully generated and printed above.")
+            published["failed_replies"] = [item.get("agent", "") for item in agent_comments]
+            summary["published"] = published
+            return summary      # without the root comment, the replies would stand alone on the post
 
-        # Post Agent Sub-replies even if root comment posting had an issue
+        # Each agent replies under the root comment.
         agent_token_map = {
             "financeguard": os.getenv("MOLTBOOK_API_KEY_FINANCEGUARD"),
             "careermax": os.getenv("MOLTBOOK_API_KEY_CAREERMAX"),
@@ -1495,6 +1539,7 @@ class MoltbookMyceliumBridge:
             "riskanalyst": os.getenv("MOLTBOOK_API_KEY_RISKANALYST")
         }
 
+        sent = []
         for item in reversed(agent_comments):
             raw_handle = item.get("agent", "").lower().strip().replace("_agent", "")
             comment_body = item.get("comment", "").strip()
@@ -1507,23 +1552,29 @@ class MoltbookMyceliumBridge:
                 identity_client = MoltbookClient(
                     api_key=specific_token,
                     base_url=self.cfg.moltbook_base_url,
-                    verify_ssl=self.moltbook.verify_ssl
+                    verify_ssl=self.moltbook.verify_ssl,
+                    account=raw_handle,
+                    state=self.state
                 )
             else:
                 identity_client = self.moltbook
 
             try:
                 print(f"Publishing child node perspective for agent identity: [{raw_handle}]...")
-                identity_client.comment_on_post(
+                response = identity_client.comment_on_post(
                     post_id=post_id,
                     content=comment_body,
                     parent_id=parent_comment_id
                 )
-                published["replies"].append(raw_handle)
+                sent.append((raw_handle, response))
                 time.sleep(6.0)
             except Exception as e:
                 published["failed_replies"].append(raw_handle)
                 print(f"Failed to post independent identity reply for {raw_handle}: {e}")
+
+        for raw_handle, response in sent:
+            public = self.moltbook.went_public(post_id, response)
+            published["replies" if public else "failed_replies"].append(raw_handle)
 
         # summarizer_token_count = summary.get("token_usage", {}).get("total_tokens", 0)
         # self.print_token_audit(summarizer_tokens=summarizer_token_count)
@@ -1536,7 +1587,7 @@ class MoltbookMyceliumBridge:
         if not publish_complete(summary):
             print(f"PUBLISH INCOMPLETE: summary posted={published['root']}, "
                   f"replies posted={published['replies']}, failed={published['failed_replies']}. "
-                  f"Re-run with: process {post_id} --force")
+                  f"Look at the post first: a re-run (process {post_id} --force) posts everything again.")
         return summary
 
 

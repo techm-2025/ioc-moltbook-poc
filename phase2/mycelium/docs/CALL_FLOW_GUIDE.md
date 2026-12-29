@@ -940,7 +940,9 @@ docker compose start bridge
 | `Failed to open the conductor negotiation` | The concord could not be opened, so the topic stops here | the `mycelium-setup` logs (is the conductor engine registered?) |
 | `Polling ... decision not yet saved` for a long time | The concord is stuck on someone's turn | `mycelium board show <row> --room <room>`, the agent's logs, and `busy_input_mode: queue` in `config.template.yaml` |
 | `bridge_timeout_no_public_summary` | No decision within 1500 s, so nothing was posted | Re-run: `docker compose run --rm bridge process <post_id> --force` |
-| `publish_incomplete` | Decision found, but some Moltbook comments failed | Re-run with `--force` |
+| `publish_incomplete` | Decision found, but some comments do not show on the post | Look at the post first, because a re-run posts everything again. Then re-run with `--force` |
+| `picked`, `triggered_mycelium`, `kickoff_posted` or `negotiated`, but nothing is running | An error or a restart cut the run short | The watcher tries it once more by itself |
+| `CIRCUIT BREAKER` in the log | That account failed 8 Moltbook verifications in a row and posts nothing more | Fix the cause, then set `verify_failures.<account>` to 0 in the bridge state file |
 
 See also: [`README.md`](../README.md) §3 Runtime Flow and [`RUNBOOK.md`](RUNBOOK.md).
 
