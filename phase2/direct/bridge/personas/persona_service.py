@@ -21,7 +21,7 @@ skill to Hermes at the start of every conversation (adapter.py), because its age
 thread.json: any shape load_thread reads. analysis.json: {"reports": [{code, confidence, turn, agent, rule, reasoning}]},
 as `failure_replay.py analyse` writes it. The verdicts in scope_triggers/ are not enough: they do not say which agent and
 turn a failure belongs to. --scope-session reads the failures SCOPE itself found in a session it has analysed, from its API
-at SCOPE_API_URL (default http://localhost:8088). SCOPE's model and the one `analyse` uses may differ, so do not compare
+at SCOPE_API_URL (default http://localhost:8080). SCOPE's model and the one `analyse` uses may differ, so do not compare
 counts from the two. The prompts are in prompts.yaml. Nothing is changed in SCOPE. scripts/create_agents.sh runs all this.
 """
 from __future__ import annotations
@@ -45,7 +45,7 @@ Ask = Callable[[str, str], str]   # (system, user) -> model text
 
 DEFINITIONS = Path(__file__).resolve().parent / "instructions" / "failures.json"
 DEFAULT_MODEL = "bedrock/global.anthropic.claude-opus-5-5"   # not BASE_LLM_MODEL: failures.system was tried out with this one
-DEFAULT_SCOPE_URL = "http://localhost:8088"
+DEFAULT_SCOPE_URL = "http://localhost:8080"               # SCOPE's own default port
 MAX_WORDS = 500
 MAX_TOKENS = 16000
 ATTEMPTS = 4
@@ -200,19 +200,24 @@ def scope_failures(session_id: str) -> List[Dict[str, Any]]:
     http = requests.Session()
     http.trust_env = False
 
-    def answer(resp: Any) -> Dict[str, Any]:
-        resp.raise_for_status()
-        return resp.json()
+    def answer(method: str, path: str, key: str, **kw: Any) -> List[Dict[str, Any]]:
+        try:
+            resp = getattr(http, method)(f"{api}/{path}", timeout=60, **kw)
+            resp.raise_for_status()
+            return resp.json()[key]
+        except (requests.RequestException, ValueError, KeyError, TypeError) as exc:   # another service may answer there
+            raise ValueError(f"no usable answer from SCOPE at {api} ({type(exc).__name__}: {str(exc)[:200]}). Is SCOPE "
+                             "running? SCOPE_API_URL must have the SCOPE_PORT of SCOPE's own .env") from exc
 
     # The dashboard's own endpoint gives one failure per code, without rule, agent or turn.
-    rows = answer(http.post(f"{api}/kg/query", timeout=60, json={
+    rows = answer("post", "kg/query", "results", json={
         "entity_type": "CognitiveFailureReport", "limit": 10000, "order_by": ["code", "id"],
         "where_clause": f"(n)-[:reportsOn]->(:Session {{sessionId: '{session_id}'}})",
         "columns": ["code", "level", "confidence", "rule", "reasoning", "head([(n)-[:atCall]->(c) | c.id]) AS call",
-                    "head([(n)-[:atCall]->()<-[:hasLLMCall|hasToolCall]-(a:AgentCall) | a.id]) AS agent_call"]}))["results"]
+                    "head([(n)-[:atCall]->()<-[:hasLLMCall|hasToolCall]-(a:AgentCall) | a.id]) AS agent_call"]})
     if not rows:
         raise ValueError(f"SCOPE has no failures for session {session_id}: is the id right, and has SCOPE analysed it?")
-    messages = answer(http.get(f"{api}/sessions/{session_id}/conversation", timeout=60))["messages"]
+    messages = answer("get", f"sessions/{session_id}/conversation", "messages")
     turns = {m["execution_id"]: (n, m["agent_name"])
              for n, m in enumerate((m for m in messages if m["edge_type"] == "agent"), 1)}
     out = []
@@ -302,7 +307,7 @@ def create(thread: Dict[str, Any], reports: Sequence[Dict[str, Any]], ask: Ask, 
     user = "\n\n".join(filter(None, [
         prompt("failures.inputs", thread=transcript(thread), failures=inventory(reports)), repair,
         prompt("failures.output_format_repair" if repair else "failures.output_format", handles=", ".join(agents))]))
-    source = "\n".join(c["content"] for c in thread["comments"])
+    source = "\n".join([thread["post"]["title"], thread["post"]["content"], *(c["content"] for c in thread["comments"])])
     message, bad = user, []
     for _ in range(ATTEMPTS):
         draft = ask(prompt("failures.system"), message)

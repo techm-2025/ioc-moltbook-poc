@@ -13,7 +13,7 @@
 # It writes hermes/agents/<id>/ (SOUL.md and skills/discussion-topic/SKILL.md) and, with --scenario, scenarios/<name>/
 # (personas.json, scenario.env, compose.yml). Then: scripts/run_scenario.sh <name> (a dry run, nothing posted).
 # analysis.json is what `failure_replay/failure_replay.py analyse` writes. --scope-session reads SCOPE's API, at
-# SCOPE_API_URL if that is set in your shell (default: port 8088 of this machine).
+# SCOPE_API_URL if that is set in your shell, else on this machine at the SCOPE_PORT of SCOPE's own .env (default 8080).
 # The LLM key and address are the bridge's (BASE_LLM_KEY, BASE_LLM_URL in .env). The model is Opus 5.5; PERSONA_SKILL_MODEL in
 # your shell changes it. ENV_FILE=<path> uses another .env. It runs in a one-off container of the bridge image (--render,
 # --split: with your Python). The running bridge and SCOPE are not touched, and Moltbook is not called.
@@ -84,12 +84,15 @@ cd "$HERE"
 USER_ARGS=()
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) USER_ARGS=(--user "$(id -u):$(id -g)") ;; esac   # files owned by you
 
+# this machine's localhost, as the container sees it
+SCOPE_URL="$(. scripts/lib.sh; scope_url "${ENV_FILE:-.env}" | sed -E 's#//(localhost|127\.0\.0\.1)#//host.docker.internal#')"
+
 # hide compose's container lines
 set +e
 docker compose --env-file "${ENV_FILE:-.env}" run --rm --no-deps -T "${USER_ARGS[@]+"${USER_ARGS[@]}"}" \
   -e AGENT_HANDLES=persona_service -e OBSERVE_ENABLED=false \
   -e PERSONA_SKILL_MODEL="${PERSONA_SKILL_MODEL:-}" \
-  -e SCOPE_API_URL="${SCOPE_API_URL:-http://host.docker.internal:8088}" "${MOUNTS[@]}" \
+  -e SCOPE_API_URL="$SCOPE_URL" "${MOUNTS[@]}" \
   --entrypoint python bridge -m personas.persona_service "${CMD[@]}" "${ARGS[@]+"${ARGS[@]}"}" --root /direct 2>&1 \
   | grep -v '^ *Container '
 exit "${PIPESTATUS[0]}"

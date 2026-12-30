@@ -62,7 +62,7 @@ Needed for the before and after runs, optional for the stock stack.
    bash scripts/up.sh --scope-only
    ```
 
-SCOPE is then at http://localhost:8080 (`SCOPE_PORT` in its `.env`). After you change its settings, run
+SCOPE is then at http://localhost:8080. If that port is taken, set another `SCOPE_PORT` in SCOPE's own `.env`: the scripts read it there. After you change its settings, run
 that command with `--restart-scope`.
 
 ## 2. Run the stock stack

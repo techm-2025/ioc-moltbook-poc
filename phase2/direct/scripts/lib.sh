@@ -10,6 +10,16 @@ file_setting() {
 # setting KEY [FILE]: the same, but a value in the environment wins, as in Docker Compose. FILE is .env by default.
 setting() { printf '%s' "${!1:-$(file_setting "$1" "${2:-.env}")}"; }
 
+# scope_url [ENV_FILE]: SCOPE's gateway (UI + API): SCOPE_API_URL if set, else the SCOPE_PORT in SCOPE's own .env (SCOPE_DIR
+# in ENV_FILE; a relative one starts at ENV_FILE's folder), else 8080, SCOPE's default.
+scope_url() {
+  local dir port
+  dir=$(file_setting SCOPE_DIR "${1:-.env}")
+  case "$dir" in /*|[A-Za-z]:*) ;; *) dir="$(dirname "${1:-.env}")/$dir" ;; esac
+  port=$(file_setting SCOPE_PORT "$dir/deploy/docker-compose/.env")
+  printf '%s' "${SCOPE_API_URL:-http://localhost:${port:-8080}}"
+}
+
 # wait_connected AGENT TRIES: wait (2 s a try) until AGENT logged a bus connection after its container last started.
 # agent.log persists across boots, so an older connection does not count. Prints the time of the connection.
 wait_connected() {

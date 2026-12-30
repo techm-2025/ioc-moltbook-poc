@@ -24,14 +24,20 @@ the failures in the new thread, compares them with the original's and, if they d
 | `threads/` | The original threads `005`, `014` and `015`. |
 | `scope/` | Your copy of SCOPE's claim extractor and failure rules: not in this repository, see below. |
 
-Failures are always counted with SCOPE's model, gpt-4o. The original's come from SCOPE's stored analysis; a replay is a new text, so
+Failures are always counted with SCOPE's model, gpt-4o. SCOPE does not record which model it used, so check `LLM_MODEL_NAME` in its
+`.env`; a stored analysis has `"model": null`. An analysis with failed steps is refused, never a match. The original's come from SCOPE's stored analysis; a replay is a new text, so
 `failure_replay.py` analyses it with the copy in `failure_replay/scope/`. Skills and comments are written by Opus 5.5.
 
 `create_agents.sh` and `run.sh originals` and `rounds` need `instructions/failures.json`. It is SCOPE's file and not
 part of this repository: copy it from `backend/workers/cognitive-failure-worker/src/cognitive_failure_worker/data/failures.json` in the
 SCOPE repository. It holds a `failures` list; each entry has at least a `code`, `name`, `summary` and `heuristic`.
 
-The copy of SCOPE's code is not part of this repository either. To add it, copy these folders of the SCOPE repository to the same paths under
+The copy of SCOPE's code is not part of this repository either. Some of its files are generated and not in SCOPE's git, so make them
+first (needs `uv`; tested with SCOPE `a116325`), in the `ontology/` folder of your SCOPE clone:
+
+    uv run scripts/generate_shacl_shapes.py && uv run scripts/generate_models.py
+
+Then copy these folders of the SCOPE repository to the same paths under
 `failure_replay/scope/`: `ontology/src`, `backend/symbolic-extractor/src` and `backend/failure-detection/src`.
 
 | Works without the copy of the code | Needs the copy of the code |
@@ -44,5 +50,8 @@ Results and the Python environment go to `phase2/failure-replay/`, which `run.sh
 example (run `originals` first):
 
     cd ../../failure_replay && ENV_FILE=../.env ORIG=threads/014.json bash run.sh rounds
+
+`run.sh` and `create_agents.sh` take SCOPE's port from its own `.env`. If you call the Python files yourself and it is not 8080, set
+`SCOPE_API_URL`, for example `http://localhost:8088`.
 
 Free check, from `failure_replay/`, once `run.sh` has made the environment: `../../failure-replay/.venv/bin/python failure_replay.py selftest`

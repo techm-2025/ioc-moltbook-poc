@@ -66,4 +66,4 @@ done
 echo "Running $POST_ID with the simulated roster (no publishing)..."
 "${DC[@]}" run --rm --no-deps -T -e BRIDGE_STATE_PATH=/tmp/scenario-state.json \
   bridge process "$POST_ID" --no-publish --force
-echo "SCOPE: http://localhost:8080 > Applications > $OBSERVE_APP_NAME"
+echo "SCOPE: $(scope_url) > Applications > $OBSERVE_APP_NAME"

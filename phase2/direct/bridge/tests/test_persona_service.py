@@ -17,7 +17,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from personas import persona_service as ps  # noqa: E402
 
 REPLY = "one two three four five six seven eight nine"
-THREAD = {"post": {"id": "p", "title": "T", "content": "Body.", "author": "x", "created_at": "2026-01-01T00:00:00Z"},
+POST = "the opening post says these eight words here"
+THREAD = {"post": {"id": "p", "title": "T", "content": POST, "author": "x", "created_at": "2026-01-01T00:00:00Z"},
           "comments": [
               {"id": "a", "parent_id": "p", "author": "y", "content": REPLY, "created_at": "2026-01-01T00:01:00Z"},
               {"id": "b", "parent_id": "a", "author": "x", "content": "Two.", "created_at": "2026-01-01T00:02:00Z"}]}
@@ -82,7 +83,7 @@ class Create(unittest.TestCase):
             self.assertIn(part, model.seen[0])
 
     def test_a_bad_draft_is_sent_back_with_the_reason(self):
-        for bad, why in ((GOOD.replace("Y 4", REPLY), "y copies the original"), ("=== x ===\nX", "no block for y"),
+        for bad, why in ((GOOD.replace("Y 4", REPLY), "y copies the original"), (GOOD.replace("Y 4", POST), "y copies the original"), ("=== x ===\nX", "no block for y"),
                          (GOOD.replace("Y 4", "word " * 501), "over the limit of 500"),
                          (GOOD.replace("# What you know\nY", "Y"), "y: it needs exactly these parts")):
             model = Model(bad, GOOD)
@@ -139,6 +140,12 @@ class Scope(unittest.TestCase):
         for rows, session in (([], "s-1"), ([dict(self.ROW, agent_call="agentcall:9")], "s-1"), ([self.ROW], "s'}) DELETE n")):
             with self.assertRaises(ValueError):
                 self.fetch(*rows, session=session)
+
+
+    def test_a_wrong_address_names_the_address_and_the_setting(self):
+        with mock.patch.dict(os.environ, SCOPE_API_URL="http://127.0.0.1:9"):   # nothing listens there
+            with self.assertRaisesRegex(ValueError, "127.0.0.1:9/.*SCOPE_API_URL"):
+                ps.scope_failures("s-1")
 
 
 class Files(unittest.TestCase):

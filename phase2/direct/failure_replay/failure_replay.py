@@ -210,10 +210,21 @@ def runs_in(folder, kind="analysis"):
 
 
 def same_model(*analyses):
-    """Refuse to compare failures that different models counted."""
-    models = {a.get("model") for a in analyses}
+    """Refuse to compare failures that different models counted. SCOPE does not record its model: None, only a warning."""
+    if any(a.get("model") is None for a in analyses):
+        print("note: SCOPE does not record which model found its stored failures; the comparison is only fair if it was "
+              f"{ANALYSIS_MODEL}", file=sys.stderr)
+    models = {a["model"] for a in analyses if a.get("model") is not None}
     if len(models) > 1:
         sys.exit(f"these analyses were made with different models and cannot be compared: {sorted(map(str, models))}")
+
+
+def refuse_incomplete(*folders):
+    """An analysis with failed steps misses failures: it can neither show a match nor guide a repair."""
+    bad = [f"{p}: {len(a['failed_steps'])} failed step(s), the first: {a['failed_steps'][0]}" for folder in folders
+           for p in sorted(Path(folder).glob("analysis[0-9].json")) for a in [load(p)] if a.get("failed_steps")]
+    if bad:
+        sys.exit("\n  ".join(["incomplete analysis, so no result. Delete these files and run it again:", *bad]))
 
 
 def best(root):
@@ -320,13 +331,17 @@ def main(args):
         if result["failed_steps"]:
             print("INCOMPLETE:", *result["failed_steps"][:5], sep="\n  ")
     elif cmd == "stored":
-        found = scope_failures(a[1])
+        try:
+            found = scope_failures(a[1])
+        except ValueError as exc:
+            sys.exit(f"!! {exc}")
         check_reports(load(a[0]), found)
-        save(a[2], {"model": ANALYSIS_MODEL, "scope_session": a[1], "reports": found})
+        save(a[2], {"model": None, "scope_session": a[1], "reports": found})
         print(f"{len(found)} failures from SCOPE's session {a[1]}")
     elif cmd == "inventory":
         save(a[1], inventory(load(a[0])["reports"]))
     elif cmd == "build":
+        refuse_incomplete(a[1], *a[3:])
         prev = (read_skills(Path(a[3]) / "skills"), runs_in(a[3], "replay"), runs_in(a[3])) if len(a) > 3 else None
         same_model(*runs_in(a[1]), *(prev[2] if prev else []))
         for name, text in build(load(a[0]), runs_in(a[1]), prev).items():
@@ -340,6 +355,7 @@ def main(args):
         print("runs of 8 words shared with the original replies:",
               len(copied("\n".join(c["content"] for c in new["comments"]), "\n".join(c["content"] for c in original["comments"]))))
     elif cmd == "compare":
+        refuse_incomplete(*a[:2])
         both = [runs_in(folder) for folder in a[:2]]
         same_model(*both[0], *both[1])
         print(json.dumps(compare(*([x["reports"] for x in found] for found in both)), indent=1))

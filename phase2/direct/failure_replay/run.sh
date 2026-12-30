@@ -19,6 +19,7 @@ case "${1:-}" in ping|rounds) need_scope_copy ;; originals) [ -n "${SESSION-stor
 DEFS=../bridge/personas/instructions/failures.json
 [ -f "$DEFS" ] || case "${1:-}" in originals|rounds) echo "missing $DEFS: copy it from the SCOPE repository, see ../bridge/personas/README.md" >&2; exit 1 ;; esac
 . ./analysis_env.sh
+export SCOPE_API_URL="$(. ../scripts/lib.sh; scope_url "$ENV_FILE")"
 mkdir -p ../../failure-replay
 RUNS="$(cd ../../failure-replay && pwd)"   # results and the Python environment, outside the code
 [ -d "$RUNS/.venv" ] || { uv venv -q -p 3.13 "$RUNS/.venv" && uv pip install -q -p "$RUNS/.venv/bin/python" pydantic python-dotenv openai langchain-core langchain-openai rdflib requests pyyaml; }
@@ -31,7 +32,7 @@ each() { local pids=() n; for n in 1 2 3; do "$@" $n & pids+=($!); done; for n i
 original() { [ -s "$O/analysis$1.json" ] || replay analyse "$ORIG" "$O/analysis$1.json"; }
 one() { [ -s "$2/replay$3.json" ] || replay replay "$ORIG" "$1" "$2/replay$3.json"
         [ -s "$2/analysis$3.json" ] || replay analyse "$2/replay$3.json" "$2/analysis$3.json"; }
-score() { mkdir -p "$2"; each one "$1" "$2"; replay compare "$O" "$2" > "$2/compare.json"; echo "== $2"; cat "$2/compare.json"; }
+score() { mkdir -p "$2"; each one "$1" "$2"; replay compare "$O" "$2" > "$2/compare.json" || { rm -f "$2/compare.json"; exit 1; }; echo "== $2"; cat "$2/compare.json"; }
 
 case "${1:-}" in
 ping) replay selftest; replay ping ;;

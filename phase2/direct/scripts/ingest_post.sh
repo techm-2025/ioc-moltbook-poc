@@ -70,16 +70,8 @@ if [ "$AWAIT" = 1 ] && [ "$DRY" = 0 ]; then
   [ -n "$PY" ] || { echo "--await needs Python 3.8+ on the host (python or python3)" >&2; exit 1; }
 fi
 
-# SCOPE's gateway (UI + API): SCOPE_API_URL if set, else the SCOPE_PORT in SCOPE's own .env (SCOPE_DIR in .env),
-# else 8080.
 . scripts/lib.sh
-SCOPE_URL="${SCOPE_API_URL:-}"
-if [ -z "$SCOPE_URL" ]; then
-  scope_dir=$(file_setting SCOPE_DIR .env)
-  scope_port=""
-  [ -n "$scope_dir" ] && scope_port=$(file_setting SCOPE_PORT "$scope_dir/deploy/docker-compose/.env")
-  SCOPE_URL="http://localhost:${scope_port:-8080}"
-fi
+SCOPE_URL="$(scope_url)"
 
 SRC_FLAG=--id
 if [ "$CORPUS" = 1 ]; then SRC_FLAG=--corpus; fi
