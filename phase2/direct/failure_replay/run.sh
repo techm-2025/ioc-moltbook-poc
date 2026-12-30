@@ -12,14 +12,15 @@ export BASE_LLM_KEY="$(val BASE_LLM_KEY)" BASE_LLM_URL="$(val BASE_LLM_URL)"
 export BASE_LLM_MODEL="${MODEL:-bedrock/global.anthropic.claude-opus-5-5}"
 need_scope_copy() {
   for d in ontology backend/symbolic-extractor backend/failure-detection; do
-    [ -d "scope/$d/src" ] || { echo "missing scope/$d/src: copy it from the SCOPE repository, see ../README.md" >&2; exit 1; }
+    [ -d "scope/$d/src" ] || { echo "missing scope/$d/src: copy it from the SCOPE repository, see ../bridge/personas/README.md" >&2; exit 1; }
   done
 }
 case "${1:-}" in ping|rounds) need_scope_copy ;; originals) [ -n "${SESSION-stored}" ] || need_scope_copy ;; esac
-[ -f ../instructions/failures.json ] || case "${1:-}" in originals|rounds) echo "missing ../instructions/failures.json: copy it from the SCOPE repository, see ../README.md" >&2; exit 1 ;; esac
+DEFS=../bridge/personas/instructions/failures.json
+[ -f "$DEFS" ] || case "${1:-}" in originals|rounds) echo "missing $DEFS: copy it from the SCOPE repository, see ../bridge/personas/README.md" >&2; exit 1 ;; esac
 . ./analysis_env.sh
-mkdir -p ../../../../failure-replay
-RUNS="$(cd ../../../../failure-replay && pwd)"   # results and the Python environment, outside the code
+mkdir -p ../../failure-replay
+RUNS="$(cd ../../failure-replay && pwd)"   # results and the Python environment, outside the code
 [ -d "$RUNS/.venv" ] || { uv venv -q -p 3.13 "$RUNS/.venv" && uv pip install -q -p "$RUNS/.venv/bin/python" pydantic python-dotenv openai langchain-core langchain-openai rdflib requests pyyaml; }
 replay() { "$RUNS/.venv/bin/python" failure_replay.py "$@"; }
 ORIG="${ORIG:-threads/015.json}"; T="$(basename "$ORIG" .json)"

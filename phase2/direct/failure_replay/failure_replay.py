@@ -4,7 +4,7 @@
   failure_replay.py analyse RUN.json OUT.json                   SCOPE's claim extractor and failure rules on a thread
   failure_replay.py stored RUN.json SESSION OUT.json            the failures SCOPE has stored for its own analysis of the thread
   failure_replay.py inventory ANALYSIS.json OUT.md              the failures, with SCOPE's definitions
-  failure_replay.py build RUN.json ANALYSES_DIR OUTDIR [PREV_ROUND_DIR]   the persona service (../persona_service.py) writes or repairs
+  failure_replay.py build RUN.json ANALYSES_DIR OUTDIR [PREV_ROUND_DIR]   the persona service (../bridge/personas/persona_service.py) writes or repairs
   failure_replay.py replay ORIGINAL.json SKILLSDIR OUT.json     each turn after the post is written again, in the same order
   failure_replay.py compare ORIGINAL_ANALYSIS REPLAY_ANALYSIS   the match criteria
   failure_replay.py selftest                                    no model calls
@@ -20,9 +20,8 @@ HERE = Path(__file__).resolve().parent
 SCOPE_PARTS = ("ontology/src", "backend/symbolic-extractor/src", "backend/failure-detection/src")
 for part in SCOPE_PARTS:
     sys.path.insert(0, str(HERE / "scope" / part))
-sys.path.append(str(HERE.parents[1]))  # last: its module names must not hide the plugin's in after/
-from personas.persona_service import check_reports, copied, create, inventory, scope_failures, transcript, words  # noqa: E402,F401  words: for after/
-from personas.prompts import prompt  # noqa: E402
+sys.path.append(str(HERE.parent / "bridge"))  # last: its module names must not hide the plugin's in after/
+from personas.persona_service import check_reports, copied, create, inventory, prompt, scope_failures, transcript, words  # noqa: E402,F401  words: for after/
 
 BASE_MODEL = os.getenv("BASE_LLM_MODEL") or "bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0"
 ANALYSIS_MODEL = os.getenv("ANALYSIS_MODEL") or "openai/gpt-4o"  # SCOPE's model: counts of two models cannot be compared
@@ -305,7 +304,7 @@ def main(args):
     cmd, a = args[0], args[1:]
     missing = [part for part in SCOPE_PARTS if not (HERE / "scope" / part).is_dir()]
     if missing and cmd in ("selftest", "ping", "analyse"):
-        sys.exit(f"{cmd} needs a copy of SCOPE's code; missing in {HERE / 'scope'}: {', '.join(missing)}. See ../README.md")
+        sys.exit(f"{cmd} needs a copy of SCOPE's code; missing in {HERE / 'scope'}: {', '.join(missing)}. See ../bridge/personas/README.md")
     if cmd == "selftest":
         selftest()
     elif cmd == "ping":

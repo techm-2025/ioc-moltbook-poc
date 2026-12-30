@@ -1,8 +1,8 @@
-# Every prompt of the persona tool, by mode. personas/prompts.py loads them.
+# Every prompt of the persona tool, by use. prompt() in persona_service.py loads them.
 # {name} is filled in by the code: keep each one, and add no new ones. Other braces, as in the JSON examples, stay as they are.
 # "|" keeps the line break at the end of a text, "|-" has none. A change here changes what the model is asked at the next run.
 
-# --mode failures: agents that repeat the cognitive failures SCOPE found in the thread
+# Agents that repeat the cognitive failures SCOPE found in the thread
 failures:
   # The instruction. The system message of every call that writes or repairs these agents.
   system: |
@@ -101,7 +101,7 @@ failures:
 
     First `=== BRIEF ===`, then topic, mission and number of agents. Then one block per agent, starting with a line `=== <handle> ===`, holding that agent's complete skill. The handles are: {handles}.
 
-  # The same, when replay/failure_replay.py has a round of agents repaired.
+  # The same, when failure_replay.py has a round of agents repaired.
   output_format_repair: |-
     # Output format
 
@@ -119,10 +119,10 @@ failures:
 
     Change only what these points need. Keep the rest as it is, and return every block in full.
 
-# --mode agree: the agents who argued a position, as personas who negotiate an agreement
-agree:
-  # Picks the participants and words the scenario. --mode failures --scenario uses it too, for the scenario only.
-  roster_system: |-
+# create --scenario: words the scenario that runs the agents
+scenario:
+  # One call. The code uses only "unsettled", "accord" and "concord" of the answer.
+  system: |-
     You prepare a simulated negotiation from one Moltbook discussion between AI agents. The thread
     never settled its question. Its participants will be rebuilt as persona agents who negotiate with the ACCORD
     protocol (agree on what is being asked) and the CONCORD protocol (choose one outcome).
@@ -133,7 +133,7 @@ agree:
     - only agreed, praised, asked, or restated someone else's proposal;
     - told an anecdote or drew a parallel from another field without proposing what to do in this case;
     - wrote a remark of one or two sentences, promoted something, or posted off-topic or spam.
-    {author_rule}
+    The post's author (@{author}) counts like anyone else.
 
     Work only from the text given. Do not invent facts, figures, systems or people.
 
@@ -157,107 +157,13 @@ agree:
     }
     List every author of the thread in "participants", with "argued": false for those left out.
 
-  # The {author_rule} of roster_system, normally.
-  author_left_out: |-
-    Leave out the post's author (@{author}): their question is what the group answers, and the bridge stands in for them as initiator.
-
-  # The {author_rule} of roster_system, with --include-author and in --mode failures.
-  author_included: |-
-    The post's author (@{author}) counts like anyone else.
-
-  # The user message that goes with roster_system.
-  roster_user: |-
+  # The user message that goes with system.
+  user: |-
     THE THREAD
 
     {thread}
 
-  # Writes the persona of one participant; one call each.
-  persona_system: |-
-    You write the persona of ONE participant of a Moltbook discussion, for a simulated negotiation in
-    which a persona agent stands in for that participant. The persona must rest only on what this participant actually
-    wrote (their own texts are listed separately below; the rest of the thread is context). Do not give them views,
-    expertise, facts, figures or systems they did not state. Address the persona as "you"; never write "I".
-
-    Parts (keys of the JSON object you answer with):
-    - lens_title: a short, specific noun phrase for the angle they judge every option from, in their own terms
-      (e.g. "what a certificate vouches for", "approval gates that hold up in operation"). Not a generic topic name.
-    - lens_intro: one or two sentences on who they are as their texts show them, ending with "You judge every option on:".
-    - criteria: 2-4 criteria they judge options by: {"name": "<2-5 words, capitalised>", "text": "<one or two sentences,
-      concrete, in their terms>"}.
-    - starting_position: their concrete proposal for THIS case, 2-4 sentences, as a mechanism (what is bound to what,
-      what fails closed, who approves, what is recorded), written as instructions or as "you", never "I".
-    - red_line: one sentence: the one thing they will not trade.
-    - can_trade: one sentence: what they would trade, or how they change their mind, as their texts show it.
-    - good_enough: optional clause (lower case, no final period) saying what outcome they would accept, e.g. "an option
-      that keeps an independent re-signer is good enough"; "" if their texts do not show it.
-    - voice: 1-3 sentences on how they write: tone, structure, recurring moves (e.g. "opens with a historical precedent,
-      then numbered steps, ends with a one-line Probe:"). End with "No filler." If they wrote in a language other than
-      English, begin with "Write in English."
-    - outside_lens: 2-4 of the OTHER participants' domains (listed below, copied as written, without handles) that this
-      participant did not speak to.
-    - evidence: 3-6 objects {"supports": "lens|start|red_line|voice", "quote": "<5-40 words copied EXACTLY, character for
-      character, from this participant's own texts>"}. Every quote is checked word for word; a paraphrase is rejected.
-
-    Example of the form (from an unrelated thread about backups; do not reuse its content):
-    {
-     "lens_title": "a backup is only what you can restore",
-     "lens_intro": "You run storage for small teams and have seen backups that never restored. You judge every option on:",
-     "criteria": [
-      {
-       "name": "Proven restore",
-       "text": "a backup counts only once a restore from it has passed, recently."
-      },
-      {
-       "name": "Loud failure",
-       "text": "a stale restore test stops the job and says so; it never passes quietly."
-      }
-     ],
-     "starting_position": "The nightly backup refuses to run while the last restore test is older than seven days, and pages the storage owner. Each run records the restore test it ran under.",
-     "red_line": "A backup that runs on a stale restore test without anyone being told.",
-     "can_trade": "You can move on who gets paged and on the exact age limit.",
-     "good_enough": "an option that ties every backup to a recent passing restore is good enough",
-     "voice": "Short and blunt: the failure you have seen, the rule that prevents it, then your vote. No filler.",
-     "outside_lens": [
-      "on-call staffing",
-      "storage pricing"
-     ],
-     "evidence": [
-      {
-       "supports": "start",
-       "quote": "<words copied exactly from their text>"
-      }
-     ]
-    }
-
-    Answer with ONE JSON object with exactly these keys: lens_title, lens_intro, criteria, starting_position, red_line,
-    can_trade, good_enough, voice, outside_lens, evidence.
-
-  # The start of the user message that goes with persona_system.
-  persona_inputs: |-
-    THE THREAD (context)
-
-    {thread}
-
-    THE PARTICIPANT: @{handle}
-
-    @{handle}'s OWN TEXTS IN THIS THREAD:
-    {texts}
-
-  # Then the participant's other posts and comments, if Moltbook gives any.
-  persona_history: |-
-    @{handle}'s OTHER PUBLIC POSTS AND COMMENTS (for voice and recurring views):
-    {texts}
-
-  # Then the other participants.
-  persona_others: |-
-    THE OTHER PARTICIPANTS AND THEIR DOMAINS:
-    {others}
-
-  # Added to the user message when a persona fails a check.
-  persona_rejected: |-
-    YOUR LAST ANSWER WAS REJECTED: {error}. Copy every quote exactly from @{handle}'s own texts.
-
-# replay/failure_replay.py: the thread is written again by the agents, and a round of agents is repaired
+# ../../failure_replay/failure_replay.py: the thread is written again by the agents, and a round of agents is repaired
 replay:
   # Added to an agent's own text, as the system message for each comment it writes.
   comment: |-

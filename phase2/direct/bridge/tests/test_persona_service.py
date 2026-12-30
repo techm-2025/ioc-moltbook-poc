@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from personas import persona_service as ps, prompts, scenario as sc  # noqa: E402
+from personas import persona_service as ps  # noqa: E402
 
 REPLY = "one two three four five six seven eight nine"
 THREAD = {"post": {"id": "p", "title": "T", "content": "Body.", "author": "x", "created_at": "2026-01-01T00:00:00Z"},
@@ -49,6 +49,28 @@ class Model:
     def __call__(self, system, user):
         self.seen.append(user)
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+class Thread(unittest.TestCase):
+    def setUp(self):
+        path = Path(__file__).resolve().parent / "fixtures" / "persona_thread.json"
+        self.thread = ps.load_thread(json.loads(path.read_text(encoding="utf-8")))
+
+    def test_load_flattens_reprs_and_orders_by_time(self):
+        t = self.thread
+        self.assertEqual((t["post"]["author"], t["post"]["submolt"]), ("asker", "ops"))
+        self.assertEqual([c["id"] for c in t["comments"]], ["c1", "c2", "c3", "c4"])
+        self.assertEqual([c["author"] for c in t["comments"]], ["Alice_Ops", "bob.smith", "Alice_Ops", "spambot9"])
+        self.assertEqual(t["comments"][1]["parent_id"], "c1")
+
+    def test_text(self):
+        self.assertIn("COMMENT by @bob.smith (reply to @Alice_Ops):", ps.thread_text(self.thread))
+
+    def test_persona_id(self):
+        self.assertEqual(ps.persona_id("bob.smith-v1"), "bob_smith_v1")
+        self.assertEqual(ps.persona_id("Federgeist", "gen_"), "gen_federgeist")
+        with self.assertRaises(ValueError):
+            ps.persona_id("!!!")
 
 
 class Create(unittest.TestCase):
@@ -171,7 +193,7 @@ ROSTER = {"unsettled": "Whether it holds.", "participants": [{"handle": "y", "ar
           "concord": {"x_reject": "nobody knows", "x_ideal": "all know"}}
 
 
-class FailuresScenario(unittest.TestCase):
+class Scenario(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -195,10 +217,10 @@ class FailuresScenario(unittest.TestCase):
         self.assertEqual(len(model.seen), 2)
         folder = self.root / "scenarios/one"
         doc = json.loads((folder / "personas.json").read_text())
-        self.assertEqual((doc["mode"], doc["personas"]), ("failures", [{"id": "p_x", "handle": "x"}, {"id": "p_y", "handle": "y"}]))
-        env = sc.read_scenario_env(folder / "scenario.env")
-        self.assertEqual((env["POST_ID"], env["AGENT_HANDLES"], env["ACCORD_KEY_TERMS"], env["CONCORD_X_IDEAL"]),
-                         ("p", "p_x,p_y", "holds", "all know"))
+        self.assertEqual(doc["personas"], [{"id": "p_x", "handle": "x"}, {"id": "p_y", "handle": "y"}])
+        env = (folder / "scenario.env").read_text().splitlines()
+        for line in ("POST_ID=p", "AGENT_HANDLES=p_x,p_y", "ACCORD_KEY_TERMS=holds", "CONCORD_X_IDEAL=all know"):
+            self.assertIn(line, env)
         self.assertIn('"127.0.0.1:8701:9119"', (folder / "compose.yml").read_text())
         soul = self.root / "hermes/agents/p_x/SOUL.md"
         soul.write_text("edited by hand\n")
@@ -231,11 +253,9 @@ class FailuresScenario(unittest.TestCase):
             self.create("--scenario", "one", model=model)
         self.assertEqual(model.seen, [])
 
-    def test_options_of_the_other_mode_are_refused(self):
+    def test_wrong_options_are_refused(self):
         t, f = ["--thread", str(self.root / "t.json")], ["--failures", str(self.root / "f.json")]
-        for args in (t + f + ["--only", "x"], t + f + ["--no-history"], t + f + ["--post", "p"], t + f + ["--port", "1"], t, f,
-                     t + f + ["--scope-session", "s"], ["--mode", "agree", "--post", "p"], ["--mode", "agree", "--scenario", "s"],
-                     ["--mode", "agree", "--post", "p", "--scenario", "s"] + f, ["--mode", "other"] + t + f):
+        for args in (t + f + ["--port", "1"], t, f, t + f + ["--scope-session", "s"], t + f + ["--mode", "agree"]):
             model = Model(GOOD)
             with self.assertRaises(SystemExit) as end:
                 self.run_it("create", *args, model=model)
@@ -244,18 +264,18 @@ class FailuresScenario(unittest.TestCase):
 
 class Prompts(unittest.TestCase):
     def test_a_mistake_in_the_file_shows_when_it_is_loaded(self):
-        good = prompts.FILE.read_text(encoding="utf-8")
+        good = ps.PROMPTS.read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as tmp:
             for n, (old, new, why) in enumerate((("  refused: |-", "  refusal: |-", "no text for failures.refused"),
                                                  ("{thread}\n", "\n", "failures.inputs must have the fields {thread}, {failures}"),
                                                  ("failures:\n", "failures\n", "cannot read"))):
                 bad = Path(tmp, f"{n}.yaml")
                 bad.write_text(good.replace(old, new, 1), encoding="utf-8")
-                with mock.patch.object(prompts, "FILE", bad), self.assertRaisesRegex(ValueError, why):
-                    prompts.prompt("replay.ping_user")
+                with mock.patch.object(ps, "PROMPTS", bad), self.assertRaisesRegex(ValueError, why):
+                    ps.prompt("replay.ping_user")
 
     def test_a_value_with_braces_is_left_alone(self):
-        self.assertEqual(prompts.prompt("agree.roster_user", thread="{thread} {x}"), "THE THREAD\n\n{thread} {x}")
+        self.assertEqual(ps.prompt("scenario.user", thread="{thread} {x}"), "THE THREAD\n\n{thread} {x}")
 
 
 if __name__ == "__main__":

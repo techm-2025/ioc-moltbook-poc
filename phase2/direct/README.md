@@ -114,7 +114,7 @@ session id, waits for the analysis and lists the failures found. In SCOPE, open 
 ## 4. After run
 
 SCOPE must be running, and the bridge watcher stopped. Nothing is published. Give it a scenario name, which is a folder in
-`scenarios/`. This repository has no scenario at the moment, so make one first (see "A post with no scenario yet" below):
+`scenarios/`. This repository has no scenario at the moment, so make one first (see "Make a scenario from a thread" below):
 
 ```bash
 bash scripts/run_scenario.sh <scenario>                 # start its agents, then run its post once (10 to 20 minutes)
@@ -129,31 +129,23 @@ run ends; open **Applications > corpus-after-protocol**, or list its failures he
 python3 bridge/tracing/scope_trigger.py --session <id> --app corpus-after-protocol --api http://localhost:8080
 ```
 
-### A post with no scenario yet
+### Make a scenario from a thread
 
-Build its agents once, then run it. The first command takes the Moltbook post id, for a labelled thread too (its `post_id`
-is in the corpus manifest above), and a new scenario name you choose. It reads the thread and makes paid model calls:
+`create_agents.sh` turns a thread and the failures SCOPE found in it into one Hermes agent per participant, written so that a
+replay shows similar failures. With `--scenario` it also writes the scenario that runs them, under a name you choose:
 
 ```bash
-bash scripts/create_agents.sh --mode agree <post_id> <scenario>     # writes scenarios/<scenario>/ and the agents' SOUL.md files
+bash scripts/create_agents.sh <thread.json> --scope-session <id> --scenario <scenario>    # paid model calls; SCOPE must be running
 bash scripts/run_scenario.sh <scenario>
 ```
 
-A new scenario appears in SCOPE under `moltbook-sim-personas`. To file it under `corpus-after-protocol`, set
-`OBSERVE_APP_NAME` in `scenarios/<scenario>/scenario.env` before the run. To change a persona, edit
-`scenarios/<scenario>/personas.json`, then run `bash scripts/create_agents.sh --render <scenario>`. That rewrites
-`scenario.env`, so set the name again.
-
-### Agents that reproduce a thread's failures
-
-The same script has a second mode, its default. From a thread and the failures SCOPE found in it, it writes one Hermes agent per
-participant, so that a replay shows similar failures:
+`<thread.json>` holds the thread as `{"post": {...}, "comments": [...]}`; three examples are in `failure_replay/threads/`.
+`<id>` is the SCOPE session of the before run. Its other forms:
 
 ```bash
-bash scripts/create_agents.sh <thread.json> <analysis.json>     # paid model calls; analysis.json: bridge/personas/replay/failure_replay.py analyse
-bash scripts/create_agents.sh <thread.json> --scope-session <id>    # paid model calls; the failures come from SCOPE, which must be running
-bash scripts/create_agents.sh <thread.json> <analysis.json> --scenario <scenario>    # also writes scenarios/<scenario>/, one more paid call
-bash scripts/create_agents.sh --split <folder>                  # from <handle>.md texts that exist already, no model call
+bash scripts/create_agents.sh <thread.json> <analysis.json>     # paid; the failures from a file: failure_replay/failure_replay.py analyse
+bash scripts/create_agents.sh --split <folder>                  # agents from <handle>.md texts that exist already, no model call
+bash scripts/create_agents.sh --render <scenario>               # the scenario's files again, after editing its personas.json, no model call
 ```
 
 | File in `hermes/agents/<id>/` | Holds |
@@ -162,9 +154,11 @@ bash scripts/create_agents.sh --split <folder>                  # from <handle>.
 | `skills/discussion-topic/SKILL.md` | What it knows and thinks about the thread's topic, and what it does not know |
 
 The `ioc_protocol` plugin gives the skill to Hermes at the start of every conversation, and an agent whose skill does not
-load refuses to start. The model is Opus 5.5 unless `PERSONA_SKILL_MODEL` is set. To run the agents, create them with
-`--scenario`, then `bash scripts/run_scenario.sh <scenario>`. `--render <scenario>` writes `scenario.env` and `compose.yml` again and leaves
-these agents as they are. Both modes are in `bridge/personas/persona_service.py`, their prompts in `bridge/personas/prompts.yaml`.
+load refuses to start. The model is Opus 5.5 unless `PERSONA_SKILL_MODEL` is set. To change an agent, edit these two files.
+
+A new scenario appears in SCOPE under `moltbook-sim-personas`. To file it under `corpus-after-protocol`, set
+`OBSERVE_APP_NAME` in `scenarios/<scenario>/scenario.env` before the run. `--render` writes that file again, so set the name
+again after it. What each file of the persona service does is in [`bridge/personas/README.md`](bridge/personas/README.md).
 
 ## 5. Check and stop
 

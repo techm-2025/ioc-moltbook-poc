@@ -9,7 +9,7 @@ bridge_state.json
 phase2/spike-hermes-loop/
 phase2/failure-replay/
 phase2/failure-replay-before-tidy-*.tgz
-phase2/direct/bridge/personas/replay/scope/
+phase2/direct/failure_replay/scope/
 phase2/direct/bridge/personas/instructions/failures.json
 phase2/direct/hermes/agents/soul_*/
 phase2/direct/hermes/agents/test_*/
