@@ -188,11 +188,12 @@ state).
 | A run logs `FIXED values` instead of `from the agents` | The bridge's model calls failed: check `BASE_LLM_URL` and `BASE_LLM_KEY` |
 | `ACCORD failed: <agent> did not answer` | Slow model: raise `ACCORD_REPLY_TIMEOUT` (300 seconds) |
 | `ACCORD failed: ... could not give a valid <phase> reply`, or `answer refused` in an agent's log | The model keeps breaking the reply format: use a stronger one |
-| `ABORTED` with `missing-agent` | An agent took longer than `CONCORD_TIMEOUT` (300 seconds): check its log, or raise it |
-| `BEST_EFFORT` | No answer satisfied every agent within `CONCORD_BUDGET` (5) repair rounds. Nothing is published |
+| `session_failed_no_public_summary` with `stayed silent` | An agent took longer than `CONCORD_TIMEOUT` (300 seconds) before the rating phase or during a repair: check its log, or raise it |
+| `BEST_EFFORT` | No answer satisfied every agent within `CONCORD_BUDGET` (5) repair rounds, or an agent stayed silent past `CONCORD_TIMEOUT` while rating. Nothing is published |
 | `SUCCESS` with no repair every time | Raise `CONCORD_THRESHOLD` (0.6) |
 | An agent is stuck or busy | Restart the four agents and the bridge: `docker compose restart financeguard careermax studentlife riskanalyst bridge` |
 | `Verification failed`, comments `failed` | The anti-spam answer was wrong and the comment stays hidden: check `[SOLVER]` in the bridge log |
+| `it may have been posted` in the log | Moltbook gave no clear answer to a comment or post. It is not sent again, so that it cannot appear twice: look at Moltbook |
 | `publish_incomplete` | Some comments do not show on the post. Look at the post first, because a re-run posts everything again. Then pause the bridge and run `docker compose run --rm bridge process <post_id> --force` |
 | `picked`, `negotiating`, `kickoff_posted` or `negotiated`, but nothing is running | An error or a restart cut the run short. The watcher tries it once more by itself |
 | `CIRCUIT BREAKER` in the log | That account failed 8 Moltbook verifications in a row and posts nothing more (Moltbook suspends it at 10). Fix the cause, then set `verify_failures.<account>` to 0 in the bridge state file |

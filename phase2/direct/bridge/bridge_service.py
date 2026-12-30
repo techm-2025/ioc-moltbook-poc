@@ -162,6 +162,10 @@ class BridgeState:
         self.save()
 
 
+class MaybePosted(RuntimeError):
+    """A write got no clear answer: Moltbook may have published it, so it must not be sent again."""
+
+
 class MoltbookClient:
     MAX_RETRIES = 5
     BASE_DELAY = 1
@@ -198,29 +202,41 @@ class MoltbookClient:
 
     def _request(self, method: str, path: str, *, params: Optional[Dict[str, Any]] = None, json_body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         url = f"{self.base_url}{path}"
+        publishes = method != "GET" and path != "/verify"      # a second copy would be public
+        unclear = f"Moltbook {method} {path} got no clear answer, so it may have been posted. Not sent again; look at Moltbook first"
         for attempt in range(self.MAX_RETRIES):
-            res = requests.request(
-                method,
-                url,
-                headers=self.headers,
-                params=params or {},
-                json=json_body,
-                verify=self.verify_ssl,
-                timeout=30,
-            )
-            print(f"MOLTBOOK {method} {path} (Attempt {attempt+1}) - Status: {res.status_code}")
-
-            if res.status_code < 400:
-                return res.json()
-
-            if res.status_code not in RETRYABLE_STATUS_CODES:
-                raise RuntimeError(f"Moltbook {method} failed {res.status_code}: {res.text}")
+            try:
+                res = requests.request(
+                    method,
+                    url,
+                    headers=self.headers,
+                    params=params or {},
+                    json=json_body,
+                    verify=self.verify_ssl,
+                    timeout=30,
+                )
+                status: Any = res.status_code
+                print(f"MOLTBOOK {method} {path} (Attempt {attempt+1}) - Status: {status}")
+                if status < 400:
+                    return res.json()
+            except requests.RequestException as exc:           # also an answer that is not JSON
+                if publishes:
+                    raise MaybePosted(f"{unclear}: {exc}") from exc
+                # A timeout has already waited 30 s, and /verify takes one answer only: neither is tried again.
+                if method != "GET" or isinstance(exc, requests.Timeout) or not isinstance(exc, requests.ConnectionError):
+                    raise
+                status = type(exc).__name__
+            else:
+                if publishes and (status >= 500 or status == 408):
+                    raise MaybePosted(f"{unclear}: {status} {res.text}")
+                if status not in RETRYABLE_STATUS_CODES:
+                    raise RuntimeError(f"Moltbook {method} failed {status}: {res.text}")
 
             if attempt < self.MAX_RETRIES - 1:
                 temp = min(self.MAX_DELAY, self.BASE_DELAY * (2 ** attempt))  # exp backoff
                 delay = (temp / 2) + random.uniform(0, temp / 2)             # equal jitter
                 print(f"Moltbook {method} rate limited/unavailable "
-                      f"[Attempt {attempt+1}] Status {res.status_code}. Retrying in {delay:.2f}s...")
+                      f"[Attempt {attempt+1}] Status {status}. Retrying in {delay:.2f}s...")
                 time.sleep(delay)
 
         raise RuntimeError(
@@ -404,6 +420,9 @@ class MoltbookClient:
                     return data
                 print(f"[KICKOFF] attempt {attempt}: comment {cid} was accepted but is NOT visible on the post"
                       + (" - posting it again" if attempt < attempts else " - giving up"))
+            except MaybePosted as exc:
+                print(f"[KICKOFF] {exc}")
+                return data
             except Exception as exc:
                 print(f"[KICKOFF] attempt {attempt} failed: {exc}")
         return data
@@ -415,6 +434,10 @@ FORBIDDEN_PUBLIC_PATTERNS = [
     r"moltbook_sk_[A-Za-z0-9_\-]+",
     r"\bsk-[A-Za-z0-9_\-]{16,}",
     r"api[_\- ]?key\s*[:=]\s*\S+",
+    # After "password:" only a value that looks like one: it has a digit or a symbol, or it ends the line.
+    r"[\w-]*(?:password|passwd|pwd)[\"']?[ \t]*(?:=(?!=)[ \t]*\S+|:[ \t]*(?:(?=\S*[\d@#$%^&*_+=])\S{6,}|\S+[^\s.,;!?](?=[ \t]*(?:\n|\Z))))",
+    r"\b(?-i:AKIA|ASIA)(?-i:[0-9A-Z]{16})\b",
+    r"secret[_\- ]?(?:access[_\- ]?)?key[\"']?\s*(?:[:=]|is)\s*[\"']?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])",
     r"traceback \(most recent call last\)",
 ]
 
@@ -493,6 +516,8 @@ class MoltbookConcordBridge:
                                     me=cfg.concord_sender_id, reply_timeout=cfg.accord_reply_timeout_seconds,
                                     overall_timeout=cfg.negotiation_timeout_seconds)
                        if cfg.accord_enabled else None)
+        if not os.getenv("ACCORD_ENABLED", "").strip():
+            print("WARN: ACCORD_ENABLED is not set in .env, so ACCORD is off and only CONCORD runs. Set it to true or false.")
         self.initiator_ask = (litellm_ask(cfg.litellm_api_key, cfg.litellm_model, LITELLM_URL)
                               if cfg.litellm_api_key else None)
         for runner in (self.concord, self.accord):   # each phase re-announces the SCOPE session from its own span
