@@ -262,7 +262,7 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
     so a long thread sent whole would lose its end, the comment being answered.
     The comment's own author is `assistant`, everyone else `user`. The reply link is still only the comment answered.
     A post read by id brings every page of its comments; deleted comments nobody answered are left out. The persona
-    builder still reads only the first page (100 top-level comments and their replies).
+    service still reads only the first page (100 top-level comments and their replies).
   * *After session*: with `SCOPE_AGENT_TURNS=bridge` see [Protocol turns](#protocol-turns). In `agents` mode an agent's
     input is one `user` message, the request the bridge sent it; the first and last model calls are the bridge's own
     (the goal, and the context of the result), so their input names no sender.

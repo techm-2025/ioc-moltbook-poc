@@ -1,6 +1,7 @@
 # Runtime dependencies of the bridge image (bridge_service.py / summariser_module.py / solver.py)
 requests==2.32.4
 urllib3==2.5.0
+PyYAML==6.0.4        # personas/prompts.py
 
 # Optional: SCOPE tracing (observability.py). Without these the bridge runs unchanged and tracing is a no-op.
 # Keep the pins: 1.0.56 is the SDK version SCOPE documents; it imports only with opentelemetry-sdk/api 1.39-1.45

@@ -22,6 +22,7 @@ for part in SCOPE_PARTS:
     sys.path.insert(0, str(HERE / "scope" / part))
 sys.path.append(str(HERE.parents[1]))  # last: its module names must not hide the plugin's in after/
 from personas.persona_service import check_reports, copied, create, inventory, scope_failures, transcript, words  # noqa: E402,F401  words: for after/
+from personas.prompts import prompt  # noqa: E402
 
 BASE_MODEL = os.getenv("BASE_LLM_MODEL") or "bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0"
 ANALYSIS_MODEL = os.getenv("ANALYSIS_MODEL") or "openai/gpt-4o"  # SCOPE's model: counts of two models cannot be compared
@@ -235,17 +236,12 @@ def chat(model, system, user, max_tokens):
     return choice.message.content.strip()
 
 
-REPLAY_RULE = ("\n\n---\nYou are @{who} in a public forum thread. You are given the part of the thread you can see. "
-               "Write your next comment, answering the comment under \"Replying To\". "
-               "Return only the text of the comment, with no heading, name or quotation marks around it.")
-
-
 def replay(original, skills, ask=chat):
     """The same post, reply order and reply tree; every comment after the post is written again by its agent."""
     post, done = original["post"], []
     for i, c in enumerate(original["comments"]):
         done.append(dict(c, content=""))
-        done[i]["content"] = ask(BASE_MODEL, skills[c["author"]] + REPLAY_RULE.format(who=c["author"]),
+        done[i]["content"] = ask(BASE_MODEL, skills[c["author"]] + "\n\n" + prompt("replay.comment", agent=c["author"]),
                                  input_text(post, done, i), 6000)
     return {"post": post, "comments": done}
 
@@ -257,11 +253,12 @@ def build(run, analyses, previous=None):
     repair = ""
     if previous:
         skills, replays, found = previous
-        repair = "# The round to repair\n\n" + "\n\n".join(f"=== {k} ===\n{v}" for k, v in skills.items())
-        for n, (one, its) in enumerate(zip(replays, found), 1):
-            repair += f"\n\n## Replay {n}\n\n{transcript(one)}\n\n## Failures of replay {n}\n\n{inventory(its['reports'], short=True)}"
-        repair += "\n\n## Compared with the original\n\n" + json.dumps(compare(
-            [a["reports"] for a in analyses], [a["reports"] for a in found]), indent=1)
+        repair = "\n\n".join(
+            [prompt("replay.repair", agents="\n\n".join(f"=== {k} ===\n{v}" for k, v in skills.items()))]
+            + [prompt("replay.repair_replay", number=n, thread=transcript(one), failures=inventory(its["reports"], short=True))
+               for n, (one, its) in enumerate(zip(replays, found), 1)]
+            + [prompt("replay.repair_comparison", comparison=json.dumps(compare(
+                [a["reports"] for a in analyses], [a["reports"] for a in found]), indent=1))])
     drafts = []
 
     def ask(system, user):
@@ -313,8 +310,8 @@ def main(args):
         selftest()
     elif cmd == "ping":
         for model in (BASE_MODEL, SKILL_MODEL):
-            print(model, "->", chat(model, "Answer in one word.", "Say ready.", 2000))
-        print("json mode ->", llm_client(ANALYSIS_MODEL).complete_json("Return JSON.", 'Return {"ok": true}').data)
+            print(model, "->", chat(model, prompt("replay.ping_system"), prompt("replay.ping_user"), 2000))
+        print("json mode ->", llm_client(ANALYSIS_MODEL).complete_json(prompt("replay.ping_json_system"), prompt("replay.ping_json_user")).data)
     elif cmd == "analyse":
         start, result = time.time(), analyse(load(a[0]))
         save(a[1], result)

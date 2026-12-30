@@ -20,7 +20,7 @@ case "${1:-}" in ping|rounds) need_scope_copy ;; originals) [ -n "${SESSION-stor
 . ./analysis_env.sh
 mkdir -p ../../../../failure-replay
 RUNS="$(cd ../../../../failure-replay && pwd)"   # results and the Python environment, outside the code
-[ -d "$RUNS/.venv" ] || { uv venv -q -p 3.13 "$RUNS/.venv" && uv pip install -q -p "$RUNS/.venv/bin/python" pydantic python-dotenv openai langchain-core langchain-openai rdflib requests; }
+[ -d "$RUNS/.venv" ] || { uv venv -q -p 3.13 "$RUNS/.venv" && uv pip install -q -p "$RUNS/.venv/bin/python" pydantic python-dotenv openai langchain-core langchain-openai rdflib requests pyyaml; }
 replay() { "$RUNS/.venv/bin/python" failure_replay.py "$@"; }
 ORIG="${ORIG:-threads/015.json}"; T="$(basename "$ORIG" .json)"
 R="$RUNS/${OUT:-rounds-gpt4o/$T}"; O=$R/original; mkdir -p "$O"   # rounds/ was scored with Opus

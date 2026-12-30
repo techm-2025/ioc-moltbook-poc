@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from personas import persona_service as ps  # noqa: E402
+from personas import persona_service as ps, prompts, scenario as sc  # noqa: E402
 
 REPLY = "one two three four five six seven eight nine"
 THREAD = {"post": {"id": "p", "title": "T", "content": "Body.", "author": "x", "created_at": "2026-01-01T00:00:00Z"},
@@ -164,6 +164,98 @@ class Files(unittest.TestCase):
         for handles in (["Bob", "bob"], ["common"]):
             with self.assertRaises((ValueError, FileExistsError)):
                 ps.folders(handles, Path("/nowhere"))
+
+
+ROSTER = {"unsettled": "Whether it holds.", "participants": [{"handle": "y", "argued": True}],
+          "accord": {"key_terms": ["holds"], "required_knowledge": ["When?"], "objective_clauses": ["It is said"]},
+          "concord": {"x_reject": "nobody knows", "x_ideal": "all know"}}
+
+
+class FailuresScenario(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "t.json").write_text(json.dumps(THREAD))
+        (self.root / "f.json").write_text(json.dumps({"reports": [REPORT]}))
+
+    def run_it(self, *args, model=None):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return ps.main([*args, "--root", str(self.root)], model)
+
+    def create(self, *args, model):
+        return self.run_it("create", "--thread", str(self.root / "t.json"), "--failures", str(self.root / "f.json"), *args, model=model)
+
+    def files(self):
+        return {str(p.relative_to(self.root)): p.read_text() for p in self.root.rglob("*") if p.is_file()}
+
+    def test_end_to_end_and_render_leaves_the_agents_alone(self):
+        model = Model(json.dumps(ROSTER), GOOD)
+        self.create("--scenario", "one", "--prefix", "p_", "--port", "8700", model=model)
+        self.assertEqual(len(model.seen), 2)
+        folder = self.root / "scenarios/one"
+        doc = json.loads((folder / "personas.json").read_text())
+        self.assertEqual((doc["mode"], doc["personas"]), ("failures", [{"id": "p_x", "handle": "x"}, {"id": "p_y", "handle": "y"}]))
+        env = sc.read_scenario_env(folder / "scenario.env")
+        self.assertEqual((env["POST_ID"], env["AGENT_HANDLES"], env["ACCORD_KEY_TERMS"], env["CONCORD_X_IDEAL"]),
+                         ("p", "p_x,p_y", "holds", "all know"))
+        self.assertIn('"127.0.0.1:8701:9119"', (folder / "compose.yml").read_text())
+        soul = self.root / "hermes/agents/p_x/SOUL.md"
+        soul.write_text("edited by hand\n")
+        before = self.files()
+        (folder / "compose.yml").unlink()
+        self.run_it("render", "--scenario", "one", "--port", "8700", "--force")
+        self.assertEqual(self.files(), before)
+        (self.root / "hermes/agents/p_x/skills/discussion-topic/SKILL.md").unlink()
+        with self.assertRaisesRegex(ValueError, "p_x has no SOUL.md or no skill"):
+            self.run_it("render", "--scenario", "one")
+
+    def test_a_scenario_without_its_fallbacks_is_refused_before_the_agents_are_written(self):
+        model = Model(json.dumps(dict(ROSTER, concord={})), GOOD)
+        before = self.files()
+        with self.assertRaisesRegex(ValueError, "no concord.x_reject, concord.x_ideal"):
+            self.create("--scenario", "one", model=model)
+        self.assertEqual((len(model.seen), self.files()), (1, before))
+
+    def test_what_can_be_checked_is_checked_before_the_first_call(self):
+        hand = self.root / "scenarios/hand"
+        hand.mkdir(parents=True)
+        (hand / "scenario.env").write_text("POST_ID=1\n")
+        for args in (["--scenario", "Bad Name"], ["--scenario", "hand"], ["--scenario", "one", "--prefix", "Not-an-id"]):
+            model = Model(GOOD)
+            with self.assertRaises((ValueError, FileExistsError)):
+                self.create(*args, model=model)
+            self.assertEqual(model.seen, [])
+        model = Model(GOOD)
+        with mock.patch.object(ps, "DEFINITIONS", Path("/nowhere/failures.json")), self.assertRaisesRegex(ValueError, "README"):
+            self.create("--scenario", "one", model=model)
+        self.assertEqual(model.seen, [])
+
+    def test_options_of_the_other_mode_are_refused(self):
+        t, f = ["--thread", str(self.root / "t.json")], ["--failures", str(self.root / "f.json")]
+        for args in (t + f + ["--only", "x"], t + f + ["--no-history"], t + f + ["--post", "p"], t + f + ["--port", "1"], t, f,
+                     t + f + ["--scope-session", "s"], ["--mode", "agree", "--post", "p"], ["--mode", "agree", "--scenario", "s"],
+                     ["--mode", "agree", "--post", "p", "--scenario", "s"] + f, ["--mode", "other"] + t + f):
+            model = Model(GOOD)
+            with self.assertRaises(SystemExit) as end:
+                self.run_it("create", *args, model=model)
+            self.assertEqual((end.exception.code, model.seen), (2, []), args)
+
+
+class Prompts(unittest.TestCase):
+    def test_a_mistake_in_the_file_shows_when_it_is_loaded(self):
+        good = prompts.FILE.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            for n, (old, new, why) in enumerate((("  refused: |-", "  refusal: |-", "no text for failures.refused"),
+                                                 ("{thread}\n", "\n", "failures.inputs must have the fields {thread}, {failures}"),
+                                                 ("failures:\n", "failures\n", "cannot read"))):
+                bad = Path(tmp, f"{n}.yaml")
+                bad.write_text(good.replace(old, new, 1), encoding="utf-8")
+                with mock.patch.object(prompts, "FILE", bad), self.assertRaisesRegex(ValueError, why):
+                    prompts.prompt("replay.ping_user")
+
+    def test_a_value_with_braces_is_left_alone(self):
+        self.assertEqual(prompts.prompt("agree.roster_user", thread="{thread} {x}"), "THE THREAD\n\n{thread} {x}")
 
 
 if __name__ == "__main__":

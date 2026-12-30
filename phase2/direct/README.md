@@ -135,23 +135,24 @@ Build its agents once, then run it. The first command takes the Moltbook post id
 is in the corpus manifest above), and a new scenario name you choose. It reads the thread and makes paid model calls:
 
 ```bash
-bash scripts/build_personas.sh <post_id> <scenario>     # writes scenarios/<scenario>/ and the agents' SOUL.md files
+bash scripts/create_agents.sh --mode agree <post_id> <scenario>     # writes scenarios/<scenario>/ and the agents' SOUL.md files
 bash scripts/run_scenario.sh <scenario>
 ```
 
 A new scenario appears in SCOPE under `moltbook-sim-personas`. To file it under `corpus-after-protocol`, set
 `OBSERVE_APP_NAME` in `scenarios/<scenario>/scenario.env` before the run. To change a persona, edit
-`scenarios/<scenario>/personas.json`, then run `bash scripts/build_personas.sh --render <scenario>`. That rewrites
+`scenarios/<scenario>/personas.json`, then run `bash scripts/create_agents.sh --render <scenario>`. That rewrites
 `scenario.env`, so set the name again.
 
 ### Agents that reproduce a thread's failures
 
-The persona service (`bridge/personas/persona_service.py`) writes one Hermes agent per participant from a thread and the failures
-SCOPE found in it, so that a replay shows similar failures:
+The same script has a second mode, its default. From a thread and the failures SCOPE found in it, it writes one Hermes agent per
+participant, so that a replay shows similar failures:
 
 ```bash
 bash scripts/create_agents.sh <thread.json> <analysis.json>     # paid model calls; analysis.json: bridge/personas/replay/failure_replay.py analyse
 bash scripts/create_agents.sh <thread.json> --scope-session <id>    # paid model calls; the failures come from SCOPE, which must be running
+bash scripts/create_agents.sh <thread.json> <analysis.json> --scenario <scenario>    # also writes scenarios/<scenario>/, one more paid call
 bash scripts/create_agents.sh --split <folder>                  # from <handle>.md texts that exist already, no model call
 ```
 
@@ -161,9 +162,9 @@ bash scripts/create_agents.sh --split <folder>                  # from <handle>.
 | `skills/discussion-topic/SKILL.md` | What it knows and thinks about the thread's topic, and what it does not know |
 
 The `ioc_protocol` plugin gives the skill to Hermes at the start of every conversation, and an agent whose skill does not
-load refuses to start. The model is Opus 5.5 unless `PERSONA_SKILL_MODEL` is set. To run the agents, add a folder
-`scenarios/<scenario>/` with two files like the ones `scripts/build_personas.sh` writes: `scenario.env` (the post and the agent
-ids in `AGENT_HANDLES`) and `compose.yml` (one service per agent, extending `careermax`).
+load refuses to start. The model is Opus 5.5 unless `PERSONA_SKILL_MODEL` is set. To run the agents, create them with
+`--scenario`, then `bash scripts/run_scenario.sh <scenario>`. `--render <scenario>` writes `scenario.env` and `compose.yml` again and leaves
+these agents as they are. Both modes are in `bridge/personas/persona_service.py`, their prompts in `bridge/personas/prompts.yaml`.
 
 ## 5. Check and stop
 

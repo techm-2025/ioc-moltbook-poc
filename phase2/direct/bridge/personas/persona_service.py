@@ -1,27 +1,34 @@
 #!/usr/bin/env python3
 """
-The persona service: a Moltbook thread and the cognitive failures SCOPE found in it go in, one Hermes agent per
-participant comes out, written so that a replay of the thread shows the same kind of failures. Each agent is
+The persona service: Hermes agents, and the scenario that runs them, from a Moltbook thread. It has two modes.
+
+--mode failures (default): one agent per participant, written so that a replay of the thread shows the same kind of
+cognitive failures SCOPE found in it. Each agent is
 
     hermes/agents/<id>/SOUL.md                             who it is, how it talks and its main rules, in every chat
     hermes/agents/<id>/skills/discussion-topic/SKILL.md    what it knows and thinks about the topic of this thread
 
-The model follows instructions/skills.md and writes both as one text, which is cut in two without changing a word;
-instructions/failures.json (not in this repository, see README.md) holds SCOPE's definitions of the codes. A draft is sent back to the model when an agent or a
+The model writes both as one text, which is cut in two without changing a word; instructions/failures.json (not in this
+repository, see README.md) holds SCOPE's definitions of the codes. A draft is sent back to the model when an agent or a
 part is missing, a text is over MAX_WORDS, or it copies the thread word for word. The ioc_protocol plugin gives the
 skill to Hermes at the start of every conversation (adapter.py), because its agents have no tool to open one.
-replay/failure_replay.py calls create() too, with the round to repair.
-persona_builder.py is something else: it rebuilds only the agents who argued a position, and does not look at failures.
+replay/failure_replay.py calls create() too, with the round to repair. With --scenario, one more call words the scenario.
 
-    python -m personas.persona_service create --thread thread.json --failures analysis.json [--prefix p_] [--force]
-    python -m personas.persona_service create --thread thread.json --scope-session ID [--prefix p_] [--force]
-    python -m personas.persona_service split --texts <folder of <handle>.md> [--prefix p_] [--force]     # no model call
+--mode agree: only the agents who argued a position, as personas (a SOUL.md, no skill) that negotiate an agreement, each
+resting on quotes of its own texts (agreement.py), and their scenario.
 
-thread.json: any shape persona_builder.load_thread reads. analysis.json: {"reports": [{code, confidence, turn, agent,
+    python -m personas.persona_service create --thread thread.json --failures analysis.json [--scenario NAME] ...
+    python -m personas.persona_service create --thread thread.json --scope-session ID [--scenario NAME] ...
+    python -m personas.persona_service create --mode agree --post ID --scenario NAME [--thread thread.json] ...
+    python -m personas.persona_service render --scenario NAME                 # from its personas.json; no model call
+    python -m personas.persona_service split --texts <folder of <handle>.md>  # no model call
+
+thread.json: any shape thread.load_thread reads. analysis.json: {"reports": [{code, confidence, turn, agent,
 rule, reasoning}]}, as `replay/failure_replay.py analyse` writes it. The verdicts in scope_triggers/ are not enough: they
 do not say which agent and turn a failure belongs to. --scope-session reads the failures SCOPE itself found in a session it
 has analysed, from its API at SCOPE_API_URL (default http://localhost:8088). SCOPE's model and the one `analyse` uses may
-differ, so do not compare counts from the two. Nothing here reads or writes Moltbook, or changes anything in SCOPE.
+differ, so do not compare counts from the two. The prompts are in prompts.yaml. Moltbook is only read (agree mode), and
+nothing is changed in SCOPE. scripts/create_agents.sh runs all this.
 """
 from __future__ import annotations
 
@@ -35,13 +42,14 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from personas.persona_builder import load_thread, persona_id
+from personas import agreement, scenario
+from personas.prompts import prompt
+from personas.thread import contributions, fetch_history, fetch_thread, load_thread, persona_id
 
 Ask = Callable[[str, str], str]   # (system, user) -> model text
 
-DATA = Path(__file__).resolve().parent / "instructions"
-DEFINITIONS = DATA / "failures.json"
-DEFAULT_MODEL = "bedrock/global.anthropic.claude-opus-5-5"   # not BASE_LLM_MODEL: skills.md was tried out with this one
+DEFINITIONS = Path(__file__).resolve().parent / "instructions" / "failures.json"
+DEFAULT_MODEL = "bedrock/global.anthropic.claude-opus-5-5"   # not BASE_LLM_MODEL: failures.system was tried out with this one
 DEFAULT_SCOPE_URL = "http://localhost:8088"
 MAX_WORDS = 500
 MAX_TOKENS = 16000
@@ -145,7 +153,7 @@ def words(text: str) -> List[str]:
 
 
 def copied(text: str, source: str, n: int = COPY_RUN) -> List[str]:
-    """Runs of n words of `source` that are also in `text`. Commands may be repeated (skills.md)."""
+    """Runs of n words of `source` that are also in `text`. Commands may be repeated (failures.system in prompts.yaml)."""
     def grams(t: str) -> set:
         w = words(t)
         return {tuple(w[i:i + n]) for i in range(len(w) - n + 1)}
@@ -188,28 +196,22 @@ def problems(got: Dict[str, str], agents: Sequence[str], source: str) -> List[st
 
 def create(thread: Dict[str, Any], reports: Sequence[Dict[str, Any]], ask: Ask, repair: str = "") -> Dict[str, str]:
     """{handle: persona and skill as one text}, for every agent of the thread, its opening author included. `repair`
-    shows the model an earlier round (skills.md, "The round to repair")."""
+    shows the model an earlier round (replay.repair in prompts.yaml)."""
     check_reports(thread, reports)
     agents = agents_of(thread)
-    user = (f"# Input 1: the thread\n\n{transcript(thread)}\n\n"
-            f"# Inputs 2 and 3: its failures and what the codes mean\n\n{inventory(reports)}"
-            f"{repair and chr(10) * 2 + repair}"
-            "\n\n# Output format\n\nFirst `=== BRIEF ===`, then topic, mission"
-            f"{', number of agents and what you changed and why' if repair else ' and number of agents'}. Then one block per "
-            "agent, starting with a line `=== <handle> ===`, holding that agent's complete skill. "
-            f"The handles are: {', '.join(agents)}.")
-    system = (DATA / "skills.md").read_text(encoding="utf-8")
+    user = "\n\n".join(filter(None, [
+        prompt("failures.inputs", thread=transcript(thread), failures=inventory(reports)), repair,
+        prompt("failures.output_format_repair" if repair else "failures.output_format", handles=", ".join(agents))]))
     source = "\n".join(c["content"] for c in thread["comments"])
-    prompt, bad = user, []
+    message, bad = user, []
     for _ in range(ATTEMPTS):
-        draft = ask(system, prompt)
+        draft = ask(prompt("failures.system"), message)
         parts = re.split(r"^=== (.+?) ===\s*$", draft, flags=re.M)
         got = dict(zip(parts[1::2], (p.strip() for p in parts[2::2])))
         bad = problems(got, agents, source)
         if not bad:
             return {a: got[a] for a in agents}
-        prompt = (f"{user}\n\n# Your last answer, refused\n\n{draft}\n\n# Why\n\n" + "\n".join(bad) +
-                  "\n\nChange only what these points need. Keep the rest as it is, and return every block in full.")
+        message = user + "\n\n" + prompt("failures.refused", draft=draft, reasons="\n".join(bad))
     raise ValueError(f"no usable skills after {ATTEMPTS} attempts: " + "; ".join(bad))
 
 
@@ -248,58 +250,51 @@ def write(texts: Dict[str, str], out: Dict[str, Path]) -> None:
         print(f"  wrote {folder} (@{h})")
 
 
-def litellm_ask(api_key: str, model: str, url: str, timeout: int = 600) -> Ask:
-    """An Ask on the stack's LiteLLM proxy. A cut-off or empty answer is an error, not a skill."""
+def litellm_ask(model: str, user: str, max_tokens: int = MAX_TOKENS, json_answer: bool = False, timeout: int = 600) -> Ask:
+    """An Ask on the stack's LiteLLM proxy; `user` marks its calls in the proxy's cost log. With json_answer it asks for a
+    JSON object if the model can, and the caller's parser is the check; otherwise a cut-off answer is an error."""
     import requests
-    from moltbook.summariser_module import RETRYABLE_STATUS_CODES
+    from moltbook.summariser_module import LITELLM_URL, RETRYABLE_STATUS_CODES
+    api_key = os.getenv("LITELLM_API_KEY", "")
 
-    def ask(system: str, user: str) -> str:
+    def ask(system: str, message: str) -> str:
         if not api_key:
             raise ValueError("LITELLM_API_KEY is empty")
         session = requests.Session()
         session.trust_env = False
-        body = {"model": model, "max_tokens": MAX_TOKENS, "user": "persona-service",
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-        for wait in (5, 20, 60, None):
-            resp = session.post(url, headers={"Authorization": f"Bearer {api_key}"}, json=body, timeout=timeout)
-            if resp.status_code not in RETRYABLE_STATUS_CODES or wait is None:
-                break
-            time.sleep(wait)
+        body = {"model": model, "user": user, "max_completion_tokens" if json_answer else "max_tokens": max_tokens,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": message}]}
+        if json_answer:
+            body["response_format"] = {"type": "json_object"}
+
+        def post() -> Any:
+            for wait in (5, 20, 60, None):
+                resp = session.post(LITELLM_URL, headers={"Authorization": f"Bearer {api_key}"}, json=body, timeout=timeout)
+                if resp.status_code not in RETRYABLE_STATUS_CODES or wait is None:
+                    return resp
+                time.sleep(wait)
+        resp = post()
+        if json_answer and resp.status_code in (400, 422):   # a model without JSON mode: ask without it
+            body.pop("response_format")
+            resp = post()
         resp.raise_for_status()
         choice = resp.json()["choices"][0]
-        text = (choice["message"].get("content") or "").strip()
-        if choice.get("finish_reason") != "stop" or not text:
+        text = (choice["message"].get("content") or (json_answer and choice["message"].get("reasoning")) or "").strip()
+        if not text or (choice.get("finish_reason") != "stop" and not json_answer):
             raise ValueError(f"{model}: unusable answer, finish_reason={choice.get('finish_reason')}")
         return text
     return ask
 
 
-def main(argv: Optional[Sequence[str]] = None, ask: Optional[Ask] = None) -> int:
-    ap = argparse.ArgumentParser(description="One Hermes agent (SOUL.md and skill) per participant of a thread.")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    c = sub.add_parser("create", help="from a thread and its SCOPE failures (paid model calls)")
-    c.add_argument("--thread", required=True, help="the thread, a JSON file")
-    source = c.add_mutually_exclusive_group(required=True)
-    source.add_argument("--failures", help="its failures, a JSON file with a \"reports\" list")
-    source.add_argument("--scope-session", help="or the id of its session in SCOPE, to read the failures from there")
-    t = sub.add_parser("split", help="from texts that exist already: a folder of <handle>.md (no model call)")
-    t.add_argument("--texts", required=True)
-    for p in (c, t):
-        p.add_argument("--prefix", default="", help="put before each agent id (default: none)")
-        p.add_argument("--force", action="store_true", help="replace the files of agents that exist")
-        p.add_argument("--root", default=os.getenv("DIRECT_ROOT") or str(Path(__file__).resolve().parents[2]),
-                       help="the direct/ stack, for hermes/agents/")
-    args = ap.parse_args(argv)
-    agents_dir = Path(args.root) / "hermes" / "agents"
+# --- the command ---
 
-    if args.cmd == "split":
-        texts = {p.stem: p.read_text(encoding="utf-8") for p in sorted(Path(args.texts).glob("*.md"))
-                 if p.stem != "BRIEF"}
-        if not texts:
-            raise ValueError(f"no <handle>.md files in {args.texts}")
-        write(texts, folders(list(texts), agents_dir, args.prefix, args.force))
-        return 0
+def write_scenario(doc: Dict[str, Any], args: argparse.Namespace) -> None:
+    for path in scenario.write_files(doc, args.scenario, args.root, force=args.force, base_port=args.port):
+        print(f"  wrote {os.path.relpath(path, args.root)}")
+    print(f"Run it (dry run, nothing posted): scripts/run_scenario.sh {args.scenario}")
 
+
+def create_failures(args: argparse.Namespace, ask: Optional[Ask]) -> None:
     thread = load_thread(json.loads(Path(args.thread).read_text(encoding="utf-8")))
     if args.scope_session:
         analysis = {"reports": scope_failures(args.scope_session)}
@@ -309,18 +304,118 @@ def main(argv: Optional[Sequence[str]] = None, ask: Optional[Ask] = None) -> int
     if analysis.get("failed_steps"):
         print(f"warning: {len(analysis['failed_steps'])} step(s) of the analysis failed, so failures may be missing",
               file=sys.stderr)
-    out = folders(agents_of(thread), agents_dir, args.prefix, args.force)
-    if ask is None:
-        from moltbook.summariser_module import LITELLM_URL
-        ask = litellm_ask(os.getenv("LITELLM_API_KEY", ""), os.getenv("PERSONA_SKILL_MODEL") or DEFAULT_MODEL,
-                          LITELLM_URL)
-    write(create(thread, analysis.get("reports") or [], ask), out)
+    reports = analysis.get("reports") or []
+    out = folders(agents_of(thread), Path(args.root) / "hermes" / "agents", args.prefix or "", args.force)
+    model = os.getenv("PERSONA_SKILL_MODEL") or DEFAULT_MODEL
+    doc = None
+    if args.scenario:                                 # first: it is the cheap call, and nothing is written if it fails
+        doc = {"mode": "failures", "post": {k: thread["post"][k] for k in ("id", "title", "submolt", "author", "url")},
+               "personas": [{"id": folder.name, "handle": h} for h, folder in out.items()]}
+        scenario.validate_doc(doc)
+        scenario.check_scenario(args.scenario, args.root, args.force)
+        check_reports(thread, reports)
+        inventory(reports)
+        roster = agreement.ask_roster(thread, ask or litellm_ask(model, "persona-service", json_answer=True), True)
+        doc.update(agreement.scenario_words(roster), generated=agreement.made_by(model))
+        scenario.check_words(doc)
+    write(create(thread, reports, ask or litellm_ask(model, "persona-service")), out)
+    if doc:
+        doc = {k: doc[k] for k in ("mode", "post", "generated", "unsettled", "accord", "concord", "personas")}
+        scenario.save_doc(doc, args.root, args.scenario)
+        write_scenario(doc, args)
+
+
+def create_agree(args: argparse.Namespace, ask: Optional[Ask]) -> None:
+    prefix = "sim_" if args.prefix is None else args.prefix
+    scenario.check_scenario(args.scenario, args.root, args.force)
+    if args.thread:
+        thread = load_thread(json.loads(Path(args.thread).read_text(encoding="utf-8")))
+        if thread["post"]["id"] and thread["post"]["id"] != args.post:
+            raise ValueError(f"--thread holds post {thread['post']['id']}, not {args.post}")
+    else:
+        thread = fetch_thread(args.post)
+    print(f"Thread {args.post}: \"{thread['post']['title'][:80]}\" by @{thread['post']['author']}, "
+          f"{len(thread['comments'])} comments, {len(contributions(thread))} authors")
+    model = os.getenv("PERSONA_MODEL") or os.getenv("LITELLM_MODEL", "")
+    ask = ask or litellm_ask(model, "persona-builder", int(os.getenv("PERSONA_MAX_TOKENS") or 6000), json_answer=True)
+    doc = agreement.build(
+        thread, ask, prefix=prefix, model=model, include_author=args.include_author,
+        only=[h.strip().lstrip("@") for h in args.only.split(",") if h.strip()] if args.only else None,
+        history=None if args.no_history else (lambda h: fetch_history(h, args.post)),
+        check_ids=lambda ids: scenario.check_personas(ids, args.scenario, args.root, args.force))
+    print(f"Personas: {os.path.relpath(scenario.save_doc(doc, args.root, args.scenario), args.root)}")
+    write_scenario(doc, args)
+
+
+MODE_OPTIONS = {"failures": ("failures", "scope_session"), "agree": ("post", "only", "include_author", "no_history")}
+
+
+def check_options(args: argparse.Namespace, error: Callable[[str], Any]) -> None:
+    other = "agree" if args.mode == "failures" else "failures"
+    flag = lambda name: "--" + name.replace("_", "-")   # noqa: E731
+    wrong = [flag(o) for o in MODE_OPTIONS[other] if getattr(args, o) not in (None, False)]
+    if wrong:
+        error(f"{', '.join(wrong)} only with --mode {other}")
+    if args.mode == "agree":
+        missing = [flag(o) for o in ("post", "scenario") if not getattr(args, o)]
+        if missing:
+            error(f"--mode agree needs {' and '.join(missing)}")
+    elif not args.thread or bool(args.failures) == bool(args.scope_session):
+        error("--mode failures needs --thread, and either --failures or --scope-session")
+    elif args.port and not args.scenario:
+        error("--port only with --scenario")
+
+
+def main(argv: Optional[Sequence[str]] = None, ask: Optional[Ask] = None) -> int:
+    ap = argparse.ArgumentParser(description="Hermes agents, and the scenario that runs them, from a Moltbook thread.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("create", help="agents from a thread (paid model calls)")
+    c.add_argument("--mode", choices=("failures", "agree"), default="failures",
+                   help="failures (default): every participant, repeating the failures SCOPE found; "
+                        "agree: those who argued a position, negotiating an agreement")
+    c.add_argument("--thread", help="the thread, a JSON file (agree: instead of reading it from Moltbook)")
+    c.add_argument("--scenario", help="also write scenarios/<name>/, to run the agents (agree: required)")
+    f = c.add_argument_group("only with --mode failures, one of")
+    f.add_argument("--failures", help="the thread's failures, a JSON file with a \"reports\" list")
+    f.add_argument("--scope-session", help="or the id of its session in SCOPE, to read the failures from there")
+    a = c.add_argument_group("only with --mode agree")
+    a.add_argument("--post", help="the Moltbook post id (required)")
+    a.add_argument("--only", help="comma-separated handles to rebuild, instead of the model's choice")
+    a.add_argument("--include-author", action="store_true", help="the post's author may be a persona too")
+    a.add_argument("--no-history", action="store_true", help="use the thread only, not other posts and comments")
+    r = sub.add_parser("render", help="a scenario's files again, from its personas.json (no model call)")
+    r.add_argument("--scenario", required=True)
+    t = sub.add_parser("split", help="agents from texts that exist already: a folder of <handle>.md (no model call)")
+    t.add_argument("--texts", required=True)
+    for p in (c, t):
+        p.add_argument("--prefix", help="put before each agent id (default: none; agree: sim_)")
+    for p in (c, r):
+        p.add_argument("--port", type=int, help="the scenario's first host port (default: the first free block from "
+                                                f"{scenario.BASE_PORT})")
+    for p in (c, r, t):
+        p.add_argument("--force", action="store_true", help="replace the files of agents and scenarios that exist")
+        p.add_argument("--root", default=os.getenv("DIRECT_ROOT") or str(Path(__file__).resolve().parents[2]),
+                       help="the direct/ stack, for hermes/agents/ and scenarios/")
+    args = ap.parse_args(argv)
+    args.root = os.path.abspath(args.root)
+
+    if args.cmd == "split":
+        texts = {p.stem: p.read_text(encoding="utf-8") for p in sorted(Path(args.texts).glob("*.md"))
+                 if p.stem != "BRIEF"}
+        if not texts:
+            raise ValueError(f"no <handle>.md files in {args.texts}")
+        write(texts, folders(list(texts), Path(args.root) / "hermes" / "agents", args.prefix or "", args.force))
+    elif args.cmd == "render":
+        write_scenario(scenario.load_doc(args.root, args.scenario), args)
+    else:
+        check_options(args, c.error)
+        (create_failures if args.mode == "failures" else create_agree)(args, ask)
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, OSError) as exc:   # requests' errors are OSErrors
+    except (ValueError, OSError, LookupError) as exc:   # requests' errors are OSErrors
         print(f"!! {exc}", file=sys.stderr)
         sys.exit(1)
