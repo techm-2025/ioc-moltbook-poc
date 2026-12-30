@@ -21,7 +21,7 @@ the failures in the new thread, compares them with the original's and, if they d
 | `run.sh` | The command: `ping`, `originals`, then `rounds [N]`. Paid model calls, except `originals`. |
 | `failure_replay.py` | The steps of `run.sh`, one by one. Without arguments it prints them. |
 | `analysis_env.sh` | Gives the analysis SCOPE's model, address and key, from the SCOPE clone (`SCOPE_DIR` in `.env`). |
-| `threads/` | The original threads `005`, `014` and `015`. |
+| `threads/` | The original threads `002`, `005`, `010`, `014` and `015`. |
 | `scope/` | Your copy of SCOPE's claim extractor and failure rules: not in this repository, see below. |
 
 Failures are always counted with SCOPE's model, gpt-4o. SCOPE does not record which model it used, so check `LLM_MODEL_NAME` in its
