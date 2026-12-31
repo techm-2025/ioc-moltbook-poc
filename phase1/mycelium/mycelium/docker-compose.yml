@@ -66,11 +66,10 @@ services:
       CFN_MGMT_URL: http://ioc-cfn-mgmt-plane-svc:9000
       COGNITION_FABRIC_NODE_URL: http://ioc-cognition-fabric-node-svc:9002
       MYCELIUM_DATA_DIR: /home/mycelium/.mycelium
-      # The backend downloads a tokenizer file (tiktoken cl100k_base) at startup. By default it is
-      # cached in the container's /tmp, so every recreated container fetched it again, and a DNS
-      # hiccup right after Docker starts made the backend crash and `up` fail. Cache it on the
-      # persistent volume instead: fetched once, then startup needs no network for it.
-      TIKTOKEN_CACHE_DIR: /home/mycelium/.mycelium/.tiktoken-cache
+      # The backend needs a tokenizer file (tiktoken cl100k_base) at startup and downloads it if it is not cached. That
+      # download fails on networks where only the host reaches the file, and the backend then restarts forever. The
+      # image's litellm package has the same file (tiktoken checks its hash), so use that copy.
+      TIKTOKEN_CACHE_DIR: /usr/local/lib/python3.12/site-packages/litellm/litellm_core_utils/tokenizers
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
@@ -131,7 +130,7 @@ services:
       mycelium-db:
         condition: service_healthy
     ports:
-      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:${CFN_MGMT_PORT:-9000}:9000"
     environment:
       SERVICE_NAME: ioc-cfn-mgmt-plane-svc
       APPLICATION_VERSION: latest
@@ -164,7 +163,7 @@ services:
       ioc-cfn-mgmt-plane-svc:
         condition: service_healthy
     ports:
-      - "127.0.0.1:9002:9002"
+      - "127.0.0.1:${CFN_NODE_PORT:-9002}:9002"
     environment:
       MGMT_URL: http://ioc-cfn-mgmt-plane-svc:9000
       CFN_NAME: ${CFN_NAME:-mycelium-cfn}

@@ -42,8 +42,7 @@ UI_PORT="${MYCELIUM_UI_PORT:-3000}"
 DB_PORT="${MYCELIUM_DB_PORT:-5433}"
 ROOM="${MYCELIUM_ROOM:-moltbook-mycelium-demo}"
 DASH_USER="${HERMES_DASHBOARD_USER:-admin}"
-# CFN ports are fixed to 9000 / 9002 in mycelium/docker-compose.yml.
-CFN_MGMT=9000; CFN_NODE=9002
+CFN_MGMT=${CFN_MGMT_PORT:-9000}; CFN_NODE=${CFN_NODE_PORT:-9002}   # host ports; inside Docker always 9000 / 9002
 AGENTS=(financeguard careermax studentlife riskanalyst)
 agent_port() {  # host port of an agent's dashboard
   case "$1" in
@@ -57,8 +56,8 @@ agent_port() {  # host port of an agent's dashboard
 if [ $IN_DOCKER = 1 ]; then
   BACKEND_URL=http://mycelium-backend:8000
   UI_URL=http://mycelium-frontend:3000
-  MGMT_URL=http://ioc-cfn-mgmt-plane-svc:$CFN_MGMT
-  NODE_URL=http://ioc-cognition-fabric-node-svc:$CFN_NODE
+  MGMT_URL=http://ioc-cfn-mgmt-plane-svc:9000
+  NODE_URL=http://ioc-cognition-fabric-node-svc:9002
   agent_url() { echo "http://$1:9119"; }            # compose service name, container port
   where() { echo "$1"; }
 else

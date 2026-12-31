@@ -99,7 +99,7 @@ Agent definitions are re-applied on every container start, so edits to the dashb
 | `Network is unreachable` / `Name or service not known` from a container (bridge, agents, backend) | DNS answered with IPv6 addresses only, which containers cannot use. Containers use `CONTAINER_DNS_1`/`_2` from `.env` (default 1.1.1.1, 8.8.8.8); set your company DNS there if public DNS is blocked, then `scripts/up.sh` |
 | Connection refused to `localhost:4000` from a container | Use `host.docker.internal`, not `localhost` |
 | LLM errors 429 / `400 No connected db` | Model quota too low (use a higher-quota model) / use a proxy key that needs no database lookup (e.g. the master key) |
-| Port already in use | Change the `*_PORT` settings in `.env` (the CFN ports 9000 and 9002 are fixed in `mycelium/docker-compose.yml`) |
+| Port already in use | Change the `*_PORT` settings in `.env` (`CFN_MGMT_PORT=9010` when SCOPE runs on the same machine: its ClickHouse uses 9000) |
 | "CFN not configured" / `mycelium-setup` exited 1 | `docker compose up -d --force-recreate mycelium-backend mycelium-setup`, then `docker compose logs mycelium-setup` |
 | Negotiation `failed`, backend log `agents silent for 300s` | An agent did not answer a round. `hermes/agents/common/config.template.yaml` must keep `busy_input_mode: queue` (round messages wait instead of being dropped), the round rules in `system_prompt` (one answer per round, even if unchanged) and a small loop limit (`idempotent_no_progress: 5`). Check with `docker exec -i hermes_spoke_studentlife /opt/hermes/.venv/bin/python - < hermes/tests/check_guardrail.py` |
 | Bridge: `cut off by the token limit` / `no JSON object` | Raise `SUMMARIZER_MAX_TOKENS` in `.env` (default 8192), then re-run with `--force` |

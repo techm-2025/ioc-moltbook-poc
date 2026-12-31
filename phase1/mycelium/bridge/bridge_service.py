@@ -15,7 +15,7 @@ import random
 from http import HTTPStatus
 
 from summariser_module import summarize_for_moltbook
-from observability import record_room_trajectory, traced
+from observability import is_enabled as tracing_enabled, record_room_trajectory, traced
 
 try:
     # solver.py: LLM decoding of Moltbook's obfuscated math challenges + rule-based cross-check.
@@ -519,6 +519,11 @@ class MyceliumClient:
         return self._get(f"/api/rooms/{room_name}/messages", params)
 
 
+    def get_session_messages(self, coordination_session_id: str) -> List[Dict[str, Any]]:
+        """The rounds and the agents' answers. Mycelium keeps them in the session, not in the room."""
+        path = f"/api/coordination-sessions/{coordination_session_id}/messages"
+        return self._get(path, {"limit": 500}).get("messages", [])
+
     def create_session(self, room_name: str, agent_handle: str = "moltbook-bridge") -> Optional[Dict[str, Any]]:
         payload: Dict[str, Any] = {"agent_handle": agent_handle}
         try:
@@ -725,6 +730,17 @@ class MoltbookMyceliumBridge:
           "participants": joins,
       }
 
+    def _trace_negotiation(self, coordination_session_id: str, topic: Dict[str, Any]) -> None:
+        """SCOPE: the agents run in their own containers, so record their turns once the session has ended."""
+        if not tracing_enabled():
+            return
+        try:
+            turns = record_room_trajectory(self.mycelium.get_session_messages(coordination_session_id),
+                                           build_mycelium_mission_message(topic, self.cfg))
+            print(f"SCOPE: recorded {turns} negotiation turns")
+        except Exception as exc:  # telemetry must never break the pipeline
+            print(f"WARN: SCOPE trajectory tracing skipped: {exc}")
+
     @traced("task", "await_room_consensus")
     def poll_for_summary(self, topic: Dict[str, Any], post_id: str) -> Dict[str, Any]:
         """Wait for the coordination session."""
@@ -794,10 +810,7 @@ class MoltbookMyceliumBridge:
                     and str(msg.get("sender_handle", "")) in allowed_senders
                 ]
                 plan = self.mycelium.get_room_plan(self.cfg.mycelium_room)
-                try:  # SCOPE: the agents run in their own containers, so replay their turns as spans
-                    record_room_trajectory(messages, build_mycelium_mission_message(topic, self.cfg))
-                except Exception as obs_exc:  # telemetry must never break the pipeline
-                    print(f"WARN: SCOPE trajectory tracing skipped: {obs_exc}")
+                self._trace_negotiation(coordination_session_id, topic)
                 return {
                     "topic": topic,
                     "room": self.cfg.mycelium_room,
@@ -810,6 +823,7 @@ class MoltbookMyceliumBridge:
                 }
 
             if state in {"failed", "failure", "timeout", "timed_out", "broken"}:
+                self._trace_negotiation(coordination_session_id, topic)
                 return {
                     "topic": topic,
                     "room": self.cfg.mycelium_room,
@@ -822,6 +836,7 @@ class MoltbookMyceliumBridge:
                 }
 
             if elapsed > self.cfg.negotiation_timeout_seconds:
+                self._trace_negotiation(coordination_session_id, topic)
                 return {
                     "topic": topic,
                     "room": self.cfg.mycelium_room,
