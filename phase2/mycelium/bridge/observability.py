@@ -211,7 +211,7 @@ def _current_span_ids() -> Tuple[str, str]:
 # each phase as one group. A wake message does not reliably carry the bridge's text, but its header always
 # names the phase (`accord · terms · turn 1 of 9`). So both sides derive the phase span's id from the SCOPE
 # session id and the phase name, and the plugin parents a turn under it from the header alone. Keep
-# `phase_span_id` identical to the one in hermes/agents/common/plugins/scope_observe.
+# `phase_span_id` identical to the one in agents/hermes/common/plugins/scope_observe.
 PHASES = ("accord", "concord")
 
 

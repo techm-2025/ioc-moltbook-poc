@@ -10,7 +10,7 @@ returns a self-describing JSON "turn" — a ``digest`` string that already says 
 agent woke, what it should do, and the exact ``mycelium respond`` command to answer with
 (see Mycelium's own "Bring Your Own Harness" guide, ``mycelium docs guides
 bring-your-own-harness``). There is no over-the-wire protocol for us to track here: the
-CLI (baked into the image by ``hermes/Dockerfile``) is the only thing that has to agree
+CLI (baked into the image by ``agents/Dockerfile``) is the only thing that has to agree
 with the backend's wire format, so this adapter shells out to it for every call instead
 of hand-rolling HTTP/SSE against endpoints that break on the backend's next release.
 

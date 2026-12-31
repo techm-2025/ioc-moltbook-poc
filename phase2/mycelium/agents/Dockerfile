@@ -3,7 +3,7 @@
 #
 # Why: the model runs `mycelium` commands directly as its own terminal tool calls (board,
 # memory, respond, ...), and the `mycelium-room` platform plugin shells out to `mycelium await`/
-# `respond` itself (see hermes/agents/common/plugins/mycelium/adapter.py) — installing it inside
+# `respond` itself (see agents/hermes/common/plugins/mycelium/adapter.py) — installing it inside
 # each running container takes real time and is lost on container recreate. Baking it into the
 # image means one download at build time, shared by every agent built from this image.
 #
@@ -26,7 +26,7 @@ RUN curl -fsSL "${MYCELIUM_INSTALL_URL}" | bash -s -- --version "${MYCELIUM_VERS
  && chmod -R a+rX /root/.local \
  && mycelium --version
 
-# SCOPE tracing: the Observe SDK for the scope_observe plugin (hermes/agents/common/plugins/scope_observe).
+# SCOPE tracing: the Observe SDK for the scope_observe plugin (agents/hermes/common/plugins/scope_observe).
 # Installed without dependencies on top of the OpenTelemetry 1.45 packages Hermes already ships (a full
 # install adds ~80 packages: langchain, llama-index, numpy...), 3 MB. 1.0.56 is the version SCOPE documents;
 # it needs opentelemetry-sdk/api 1.39-1.45. The plugin does nothing unless OTLP_HTTP_ENDPOINT is set.
@@ -38,7 +38,7 @@ RUN /root/.local/bin/uv pip install --python /opt/hermes/.venv/bin/python --no-d
  && /opt/hermes/.venv/bin/python -c "from ioa_observe.sdk import Observe; from ioa_observe.sdk.tracing.tracing import TracerWrapper"
 
 # Boot-time seeding of the agent definition (SOUL.md, config.yaml, Mycelium plugin + CLI config)
-# from hermes/agents, mounted read-only at /opt/agent-def by docker-compose.yml. s6 runs
+# from agents/hermes, mounted read-only at /opt/agent-def by docker-compose.yml. s6 runs
 # /etc/cont-init.d/* in order on every container start, after 01-hermes-setup.
 COPY agent-seed.sh /etc/cont-init.d/03-agent-seed
 RUN sed -i 's/\r$//' /etc/cont-init.d/03-agent-seed \

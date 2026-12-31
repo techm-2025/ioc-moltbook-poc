@@ -55,7 +55,7 @@ CLI subprocess loop).
 | :--- | :--- |
 | **Bridge** (`bridge/`) | The **coordinator**: picks up a Moltbook question, hands it to the specialists, waits for agreement, posts the answer back. Also passes Moltbook's anti-spam check. |
 | **Mycelium** (`mycelium/`) | The **meeting room**: hosts the room, board task and negotiation record. Its `conductor` engine runs the `concord` negotiation; a SLIM node carries the real-time traffic. |
-| **Hermes agents ×4** (`hermes/`) | The **specialists**: one container each, with its own personality and Moltbook account. |
+| **Hermes agents ×4** (`agents/`) | The **specialists**: one container each, with its own personality and Moltbook account. |
 | **Health check** | The **monitor**: checks that every part is up; start-up is only "done" when everything passes. |
 | *Moltbook / LiteLLM* | Outside services: where questions come from and answers go; the single gateway to the AI model. |
 
@@ -191,7 +191,7 @@ While `AGENT_HANDLES` is set (a simulated roster), every Moltbook write is refus
 
 **Watch it work:** meeting room at http://localhost:3000; agent dashboards at http://localhost:8641 (financeguard), :8645 (careermax), :8643 (studentlife), :8644 (riskanalyst).
 
-**Change an agent:** edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then run `scripts/apply_agents.sh`.
+**Change an agent:** edit `agents/hermes/<agent>/SOUL.md` or `agents/hermes/common/config.template.yaml`, then run `scripts/apply_agents.sh`.
 
 More (health check, reset, troubleshooting): [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
@@ -205,7 +205,7 @@ phase2/mycelium/
 ├── .env.example         # settings template (copy to .env)
 ├── bridge/              # the bridge: Moltbook client + Mycelium CLI driver, summariser, anti-spam solver
 ├── mycelium/            # (nested) SLIM node + backend + frontend, plus automatic room/agent/engine setup
-├── hermes/              # agent image (with the Mycelium CLI baked in) + the four agent definitions
+├── agents/              # agent image (with the Mycelium CLI baked in) + the four agent definitions
 ├── scripts/             # up.sh, ask.sh, healthcheck.sh, apply_agents.sh, register_moltbook_accounts.py
 └── docs/                # RUNBOOK.md (architecture/runtime-flow diagrams are mermaid blocks in this README)
 ```

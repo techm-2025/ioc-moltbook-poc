@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Offline test of mycelium/answered.py: the closing text is dropped only after a reply that was really posted.
 
-    python3 hermes/tests/test_one_post_per_turn.py
+    python3 agents/tests/test_one_post_per_turn.py
 """
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "agents", "common", "plugins", "mycelium"))
+sys.path.insert(0, os.path.join(HERE, "..", "hermes", "common", "plugins", "mycelium"))
 import answered as a  # noqa: E402
 
 T, OK, BAD = "work/xhi0za-nyu-or-asu", '{"output": "posted", "exit_code": 0, "error": null}', '{"output": "", "exit_code": 1}'

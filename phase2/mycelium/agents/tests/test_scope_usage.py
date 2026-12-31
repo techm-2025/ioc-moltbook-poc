@@ -2,14 +2,14 @@
 """Offline test: the scope_observe plugin reports the whole prompt as gen_ai.usage.input_tokens, with
 the cached share separately, from Hermes' usage summary (where `input_tokens` is only the uncached part).
 
-    docker exec -i ioc-protocol-hermes-financeguard python3 - < hermes/tests/test_scope_usage.py
+    docker exec -i ioc-protocol-hermes-financeguard python3 - < agents/tests/test_scope_usage.py
 """
 import importlib.util
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else ""
-CANDIDATES = [os.path.join(HERE, "..", "agents", "common", "plugins", "scope_observe", "__init__.py"),
+CANDIDATES = [os.path.join(HERE, "..", "hermes", "common", "plugins", "scope_observe", "__init__.py"),
               "/opt/agent-def/common/plugins/scope_observe/__init__.py"]
 path = next(p for p in CANDIDATES if p and os.path.exists(p))
 spec = importlib.util.spec_from_file_location("scope_observe", path)

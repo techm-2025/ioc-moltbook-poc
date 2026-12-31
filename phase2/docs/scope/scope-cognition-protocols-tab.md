@@ -26,7 +26,7 @@ They are unmodified copies from the `cognition-protocols` repository, kept in `v
 | `vendor/accord/accord-receiver.SKILL.md` | Each agent, as text in its prompt | `ioc_protocol/accord.py` | No. It produces the replies. |
 | `vendor/concord-0.2/concord-receiver/scripts/concord_receiver.py` | Each agent | `ioc_protocol/concord.py` | No. It produces the replies. |
 
-`ioc_protocol` is the agents' plugin in `hermes/agents/common/plugins/`.
+`ioc_protocol` is the agents' plugin in `agents/hermes/common/plugins/`.
 
 Both runners call the scripts through one function, `run_skill_script()` in **`bridge/protocols/skill_calls.py`**. It runs the script and records the call in the shape SCOPE reads. This is the piece that makes the tab work.
 

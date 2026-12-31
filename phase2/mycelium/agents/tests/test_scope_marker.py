@@ -8,7 +8,7 @@
    in that session, under that parent, with `moltbook.post.id`, plain-text input and output, and the conductor's step.
    Needs opentelemetry-sdk (in the agent image); spans go to an in-memory exporter.
 
-    docker exec -i ioc-protocol-hermes-financeguard python3 - < hermes/tests/test_scope_marker.py
+    docker exec -i ioc-protocol-hermes-financeguard python3 - < agents/tests/test_scope_marker.py
 """
 import asyncio
 import importlib.util
@@ -17,7 +17,7 @@ import sys
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else ""
-ROOTS = [os.path.join(HERE, "..", "agents", "common", "plugins"), "/opt/agent-def/common/plugins"]
+ROOTS = [os.path.join(HERE, "..", "hermes", "common", "plugins"), "/opt/agent-def/common/plugins"]
 PLUGINS = next(p for p in ROOTS if p and os.path.isdir(p))
 FAILS = []
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Apply the tracked agent definitions in ./hermes/agents to the 4 Hermes agents.
+# Apply the tracked agent definitions in ./agents/hermes to the 4 Hermes agents.
 #
-# Each agent's container re-applies ./hermes/agents on every boot (hermes/agent-seed.sh, installed
+# Each agent's container re-applies ./agents/hermes on every boot (agents/agent-seed.sh, installed
 # as /etc/cont-init.d/03-agent-seed), so all this script has to do is rebuild the image if
 # needed, recreate the agents, and verify the result.
 #
@@ -23,7 +23,7 @@ docker compose up -d --force-recreate "${AGENTS[@]}"
 # s6 does not forward cont-init output to `docker logs`, and agent.log lives on the persistent
 # volume (it holds lines from earlier boots), so wait for a room connection logged AFTER this
 # container started (~15-40 s after boot). The mycelium-room adapter logs this on `connect()`
-# (hermes/agents/common/plugins/mycelium/adapter.py), not an SSE handshake — Phase 2 has no SSE client.
+# (agents/hermes/common/plugins/mycelium/adapter.py), not an SSE handshake — Phase 2 has no SSE client.
 last_connect() { docker exec "ioc-protocol-hermes-$1" sh -c 'grep "mycelium-room: connected" /opt/data/logs/agent.log 2>/dev/null | tail -1 | cut -c1-19'; }
 started() { docker inspect -f '{{.State.StartedAt}}' "ioc-protocol-hermes-$1" | cut -c1-19 | tr T ' '; }
 

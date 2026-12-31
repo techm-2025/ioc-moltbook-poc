@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import turn_text as T  # noqa: E402
 
-PLUGIN_COPY = os.path.join(HERE, "..", "..", "hermes", "agents", "common", "plugins", "scope_observe", "turn_text.py")
+PLUGIN_COPY = os.path.join(HERE, "..", "..", "agents", "hermes", "common", "plugins", "scope_observe", "turn_text.py")
 MARKER = "[scope-session: app_123 trace=3618bde98923331540ed97d1c3bdc930 parent=dad182d100c7fb31 post=abc-1]"
 FAILS = []
 

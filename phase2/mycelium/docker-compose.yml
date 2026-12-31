@@ -10,8 +10,8 @@ include:
       - mycelium-agents-net.override.yml   # puts mycelium-backend on the agents' internal network too
     env_file: .env          # one shared .env at the repo root
 
-# Hermes image with the Mycelium CLI baked in (see hermes/Dockerfile); built once, shared by all 4 agents.
-# Each agent's identity/config lives in ./hermes/agents (tracked) and is applied on every boot;
+# Hermes image with the Mycelium CLI baked in (see agents/Dockerfile); built once, shared by all 4 agents.
+# Each agent's identity/config lives in ./agents/hermes (tracked) and is applied on every boot;
 # its runtime state lives in a named volume (hermes-<agent>-data), not on the host.
 x-hermes-agent: &hermes-agent
   image: ioc-hermes-mycelium:3.0.83
@@ -19,7 +19,7 @@ x-hermes-agent: &hermes-agent
   # only, and the containers have no IPv6, so calls failed with "Network is unreachable".
   dns: ["${CONTAINER_DNS_1:-1.1.1.1}", "${CONTAINER_DNS_2:-8.8.8.8}"]
   build:
-    context: ./hermes
+    context: ./agents
     args:
       MYCELIUM_VERSION: "3.0.83"
   extra_hosts:                 # lets OTLP_HTTP_ENDPOINT=http://host.docker.internal:4318 reach SCOPE on this host (Linux)
@@ -79,7 +79,7 @@ services:
     command: ["hermes", "gateway", "run"]
     volumes:
       - hermes-financeguard-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
-      - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
+      - ./agents/hermes:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
     environment:
       - HERMES_HOME=/opt/data
       - HERMES_DASHBOARD=1
@@ -116,7 +116,7 @@ services:
     command: ["hermes", "gateway", "run"]
     volumes:
       - hermes-careermax-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
-      - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
+      - ./agents/hermes:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
     environment:
       - HERMES_HOME=/opt/data
       - HERMES_DASHBOARD=1
@@ -153,7 +153,7 @@ services:
     command: ["hermes", "gateway", "run"]
     volumes:
       - hermes-studentlife-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
-      - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
+      - ./agents/hermes:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
     environment:
       - HERMES_HOME=/opt/data
       - HERMES_DASHBOARD=1
@@ -190,7 +190,7 @@ services:
     command: ["hermes", "gateway", "run"]
     volumes:
       - hermes-riskanalyst-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
-      - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
+      - ./agents/hermes:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
     environment:
       - HERMES_HOME=/opt/data
       - HERMES_DASHBOARD=1

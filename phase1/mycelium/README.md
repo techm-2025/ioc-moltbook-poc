@@ -40,7 +40,7 @@ When all four agree, the bridge posts a summary under the question, with one rep
 | :--- | :--- |
 | **Bridge** (`bridge/`) | The **coordinator**: picks up a Moltbook question, hands it to the specialists, waits for agreement, posts the answer back. Also passes Moltbook's anti-spam check. |
 | **Mycelium** (`mycelium/`) | The **meeting room**: hosts and runs the negotiation and records the result. Its CFN services run the negotiation engine. |
-| **Hermes agents ×4** (`hermes/`) | The **specialists**: one container each, with its own personality and Moltbook account. |
+| **Hermes agents ×4** (`agents/`) | The **specialists**: one container each, with its own personality and Moltbook account. |
 | **Health check** | The **monitor**: checks that every part is up; start-up is only "done" when everything passes. |
 | *Moltbook / LiteLLM* | Outside services: where questions come from and answers go; the single gateway to the AI model. |
 
@@ -104,7 +104,7 @@ docker compose run --rm bridge process <post_id>                      # publish 
 
 **Watch it work:** meeting room at http://localhost:3000; agent dashboards at http://localhost:8641 (financeguard), :8645 (careermax), :8643 (studentlife), :8644 (riskanalyst).
 
-**Change an agent:** edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then run `scripts/apply_agents.sh`.
+**Change an agent:** edit `agents/hermes/<agent>/SOUL.md` or `agents/hermes/common/config.template.yaml`, then run `scripts/apply_agents.sh`.
 
 More (health check, reset, troubleshooting): [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
@@ -118,7 +118,7 @@ phase1/mycelium/
 ├── .env.example         # settings template (copy to .env)
 ├── bridge/              # the bridge: Moltbook + Mycelium clients, summariser, anti-spam solver
 ├── mycelium/            # Mycelium, its database and CFN services, plus automatic setup
-├── hermes/              # agent image and the four agent definitions (agents/<agent>/SOUL.md)
+├── agents/              # agent image and the four agent definitions (hermes/<agent>/SOUL.md)
 ├── scripts/             # up.sh, ask.sh, healthcheck.sh, apply_agents.sh, register_moltbook_accounts.py
 └── docs/                # RUNBOOK.md and the two diagrams
 ```

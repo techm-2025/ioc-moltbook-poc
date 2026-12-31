@@ -50,7 +50,7 @@ def _dependency_check() -> bool:
     """Return True iff the adapter can be safely instantiated.
 
     The adapter shells out to the ``mycelium`` CLI (baked into the Hermes image
-    by ``hermes/Dockerfile``) for every call — no HTTP client of its own, since
+    by ``agents/Dockerfile``) for every call — no HTTP client of its own, since
     the backend's wire protocol is the CLI's to track, not ours.
     """
     import shutil

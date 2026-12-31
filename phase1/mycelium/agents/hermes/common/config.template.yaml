@@ -1,7 +1,7 @@
 # Hermes config.yaml template shared by all 4 agents.
 # Settings follow the per-agent configs on the `develop` branch (hermes_agent_configs/<agent>/config.yaml),
 # which are identical apart from the agent name; values that differ per machine come from .env instead.
-# Rendered into each agent's /opt/data/config.yaml on EVERY container boot by hermes/agent-seed.sh:
+# Rendered into each agent's /opt/data/config.yaml on EVERY container boot by agents/agent-seed.sh:
 #   __AGENT__              -> the agent's MYCELIUM_AGENT_NAME
 #   ${AGENT_LLM_MODEL}     -> from .env (written into config.yaml at boot)
 #   ${AGENT_LLM_BASE_URL}  -> from .env (written into config.yaml at boot)
@@ -64,7 +64,7 @@ tool_loop_guardrails:
     # has to stop a stuck loop inside one turn. It was 25 while rounds were injected into a
     # running turn; with queue mode that let an agent repeat the same accept 25 times, and the
     # queued next round waited behind the loop until Mycelium aborted the session. 5 is the
-    # Hermes default. Check: docker exec -i hermes_spoke_studentlife /opt/hermes/.venv/bin/python - < hermes/tests/check_guardrail.py
+    # Hermes default. Check: docker exec -i hermes_spoke_studentlife /opt/hermes/.venv/bin/python - < agents/tests/check_guardrail.py
     idempotent_no_progress: 5
 
 session_reset:

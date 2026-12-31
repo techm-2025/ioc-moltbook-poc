@@ -4,7 +4,7 @@
      is stopped quickly, so the next wake (queued by busy_input_mode: queue) gets through.
   2. A full negotiation of ROUNDS turns, each its own wake, is never halted.
 
-    docker exec -i hermes_spoke_studentlife /opt/hermes/.venv/bin/python - < hermes/tests/check_guardrail.py
+    docker exec -i hermes_spoke_studentlife /opt/hermes/.venv/bin/python - < agents/tests/check_guardrail.py
 
 Exit 0 = both hold."""
 import sys

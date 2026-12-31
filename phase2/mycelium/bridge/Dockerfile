@@ -6,7 +6,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 
 # The bridge drives Mycelium (room/board/memory/coordinate) by shelling out to the official CLI,
-# the same way the Hermes agents do (see hermes/Dockerfile) — one thing to track the backend's wire
+# the same way the Hermes agents do (see agents/Dockerfile) — one thing to track the backend's wire
 # protocol, instead of this file hand-rolling HTTP calls against endpoints that change every release.
 ARG MYCELIUM_VERSION=3.0.83
 ARG MYCELIUM_INSTALL_URL=https://mycelium-io.github.io/mycelium/install.sh

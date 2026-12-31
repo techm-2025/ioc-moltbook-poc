@@ -499,7 +499,7 @@ class MoltbookClient:
 
 class MyceliumClient:
     """Drives Mycelium 3.0.83 by shelling out to the official `mycelium` CLI (the same binary
-    baked into bridge/Dockerfile and hermes/Dockerfile) — one thing to track the backend's wire
+    baked into bridge/Dockerfile and agents/Dockerfile) — one thing to track the backend's wire
     protocol, instead of this file hand-rolling HTTP calls against endpoints that change every
     release. The CLI reads MYCELIUM_API_URL from the environment directly (no config.toml needed).
     """

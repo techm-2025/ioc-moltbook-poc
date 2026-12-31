@@ -1,15 +1,16 @@
 #!/command/with-contenv sh
 # shellcheck shell=sh
-# Apply this agent's tracked definition (hermes/agents, mounted read-only at /opt/agent-def)
+# Apply this agent's tracked definition (agents/hermes, mounted read-only at /opt/agent-def)
 # to its data volume on EVERY boot, so the persona and config can't drift.
 #
 # Installed as /etc/cont-init.d/03-agent-seed. Runs as root after 01-hermes-setup (the
 # stage2 hook has chowned and seeded $HERMES_HOME) and before s6 starts the gateway.
 #
-#   hermes/agents/<name>/SOUL.md              -> $HERMES_HOME/SOUL.md                (overwritten)
-#   hermes/agents/common/config.template.yaml -> $HERMES_HOME/config.yaml            (rendered, overwritten)
-#   hermes/agents/common/plugins/mycelium/    -> $HERMES_HOME/plugins/mycelium/      (replaced)
-#   hermes/agents/common/mycelium-cli.toml    -> $HERMES_HOME/home/.mycelium/config.toml
+#   agents/hermes/<name>/SOUL.md              -> $HERMES_HOME/SOUL.md                (overwritten)
+#   agents/hermes/common/config.template.yaml -> $HERMES_HOME/config.yaml            (rendered, overwritten)
+#   agents/hermes/common/plugins/mycelium/    -> $HERMES_HOME/plugins/mycelium/      (replaced)
+#   agents/hermes/common/plugins/scope_observe/ -> $HERMES_HOME/plugins/scope_observe/ (replaced)
+#   agents/hermes/common/mycelium-cli.toml    -> $HERMES_HOME/home/.mycelium/config.toml
 #
 # If SOUL.md changed since the last boot, state.db is archived to backups/ first: Hermes
 # stores each conversation's system prompt, so old conversations would keep the old persona.
@@ -62,6 +63,11 @@ render "$DEF/common/config.template.yaml" "$HERMES_HOME/config.yaml"
 mkdir -p "$HERMES_HOME/plugins"
 rm -rf "$HERMES_HOME/plugins/mycelium"
 cp -R "$DEF/common/plugins/mycelium" "$HERMES_HOME/plugins/mycelium"
+# SCOPE tracing plugin (does nothing unless OTLP_HTTP_ENDPOINT is set).
+if [ -d "$DEF/common/plugins/scope_observe" ]; then
+    rm -rf "$HERMES_HOME/plugins/scope_observe"
+    cp -R "$DEF/common/plugins/scope_observe" "$HERMES_HOME/plugins/scope_observe"
+fi
 
 # 4. Mycelium CLI config for the hermes user (HOME=/opt/data/home inside the agent).
 mkdir -p "$HERMES_HOME/home/.mycelium"
@@ -71,7 +77,7 @@ chown -R hermes:hermes "$HERMES_HOME/SOUL.md" "$HERMES_HOME/config.yaml" "$HERME
     "$HERMES_HOME/home" "$HERMES_HOME/.agent-seed.soul.sha256" 2>/dev/null || true
 # Files copied from a Windows bind mount arrive with +x; make them plain files again.
 chmod 644 "$HERMES_HOME/SOUL.md" "$HERMES_HOME/config.yaml" "$HERMES_HOME/home/.mycelium/config.toml"
-find "$HERMES_HOME/plugins/mycelium" -type f -exec chmod 644 {} + 2>/dev/null || true
+find "$HERMES_HOME/plugins/mycelium" "$HERMES_HOME/plugins/scope_observe" -type f -exec chmod 644 {} + 2>/dev/null || true
 [ -d "$HERMES_HOME/backups" ] && chown -R hermes:hermes "$HERMES_HOME/backups" 2>/dev/null || true
 
 log "applied definition for '$NAME' (SOUL sha256 ${new_sum%"${new_sum#????????????}"})"

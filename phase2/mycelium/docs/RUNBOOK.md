@@ -75,7 +75,7 @@ The health check covers the backend (storage, embedding, AI model, SLIM wiring),
 | Start the public watcher | `scripts/up.sh --with-watch` (off by default; it posts PUBLICLY on Moltbook) |
 | Dry-run one question (nothing posted) | With the watcher off: `docker compose run --rm bridge process <post_id>` (no-publish is the default) |
 | Publish one question by hand | With the watcher off: `docker compose run --rm bridge process <post_id> --publish` (add `--force` to re-run) |
-| Change an agent's persona or settings | Edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, then `scripts/apply_agents.sh [agent]` |
+| Change an agent's persona or settings | Edit `agents/hermes/<agent>/SOUL.md` or `agents/hermes/common/config.template.yaml`, then `scripts/apply_agents.sh [agent]` |
 | Change model, URLs or room | Edit `.env`, then `scripts/up.sh` |
 | Agent log | `docker exec ioc-protocol-hermes-<agent> tail -f /opt/data/logs/agent.log` |
 
@@ -103,7 +103,7 @@ Agent definitions are re-applied on every container start, so edits to the dashb
 | LLM errors 429 / `400 No connected db` | Model quota too low (use a higher-quota model) / use a proxy key that needs no database lookup (e.g. the master key) |
 | Port already in use | Change the `*_PORT` settings in `.env` |
 | `mycelium-setup` exited 1 | `docker compose up -d --force-recreate mycelium-backend mycelium-setup`, then `docker compose logs mycelium-setup` (room create, conductor engine create, or an agent-handle registration failed) |
-| Negotiation never converges / no `context/decision/<row>` memory appears | An agent did not answer its turn. `hermes/agents/common/config.template.yaml` must keep `busy_input_mode: queue` (a new wake waits instead of interrupting an in-progress turn) and a small loop limit (`idempotent_no_progress: 5`). Check `docker compose logs <agent>` for the stuck turn, and `mycelium board show <row> --room <room>` for where the thread stopped |
+| Negotiation never converges / no `context/decision/<row>` memory appears | An agent did not answer its turn. `agents/hermes/common/config.template.yaml` must keep `busy_input_mode: queue` (a new wake waits instead of interrupting an in-progress turn) and a small loop limit (`idempotent_no_progress: 5`). Check `docker compose logs <agent>` for the stuck turn, and `mycelium board show <row> --room <room>` for where the thread stopped |
 | Bridge: `cut off by the token limit` / `no JSON object` | Raise `SUMMARIZER_MAX_TOKENS` in `.env` (default 8192), then re-run with `--force` |
 | Bridge: `Verification failed`, Moltbook comments `failed` | The anti-spam answer was wrong and the comment stays hidden. Check `[SOLVER]` lines in `docker compose logs bridge`; add the failing text to `bridge/tests/test_solver.py`. After 8 failures in a row the bridge stops submitting answers (comments stay hidden), so Moltbook's 10-failure suspension is never reached |
 | Bridge status `publish_incomplete` | Consensus was reached but some comments could not be posted (network). Re-run with `docker compose run --rm bridge process <post_id> --force` (pause the bridge first) |

@@ -31,7 +31,7 @@ RUN curl -fsSL "${MYCELIUM_INSTALL_URL}" | bash -s -- --version "${MYCELIUM_VERS
  && mycelium --version
 
 # Boot-time seeding of the agent definition (SOUL.md, config.yaml, Mycelium plugin + CLI config)
-# from hermes/agents, mounted read-only at /opt/agent-def by docker-compose.yml. s6 runs
+# from agents/hermes, mounted read-only at /opt/agent-def by docker-compose.yml. s6 runs
 # /etc/cont-init.d/* in order on every container start, after 01-hermes-setup.
 COPY agent-seed.sh /etc/cont-init.d/03-agent-seed
 RUN sed -i 's/\r$//' /etc/cont-init.d/03-agent-seed \

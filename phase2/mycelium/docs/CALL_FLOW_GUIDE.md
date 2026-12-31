@@ -140,7 +140,7 @@ Solid arrows go forward through the flow. Dashed arrows are replies or reads com
 | **Bridge** | `bridge/run_bridge.py`, `bridge/bridge_service.py` | The **organiser**. Finds a new question, opens the meeting, waits, publishes the answer. |
 | **Mycelium backend** | upstream image, set up by `mycelium/scripts/setup-room.sh` | The **meeting room**. Holds the board task, its thread and the memory where results are saved. |
 | **Conductor** | an engine registered in the room by `setup-room.sh` | The **chairperson**. Decides who speaks next and works out the result. It runs the steps in code, not with an LLM. |
-| **Hermes agents ×4** | `hermes/agents/<name>/SOUL.md` + plugin `hermes/agents/common/plugins/mycelium/` | The **specialists**. Each one has a persona and answers only when the conductor asks. |
+| **Hermes agents ×4** | `agents/hermes/<name>/SOUL.md` + plugin `agents/hermes/common/plugins/mycelium/` | The **specialists**. Each one has a persona and answers only when the conductor asks. |
 | **LiteLLM** | outside service | The AI model gateway. The agents use Key 2 and the bridge's summariser uses Key 1. |
 
 ---
