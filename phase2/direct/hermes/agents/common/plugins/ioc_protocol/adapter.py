@@ -20,7 +20,7 @@ import aiohttp
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, MessageEvent, MessageType, SendResult
 
-from . import accord, scope
+from . import accord, scope, talk
 from .concord import ConcordParticipant, default_script_path, looks_like_concord
 from .replies import extract_json
 
@@ -89,6 +89,7 @@ class IocProtocolAdapter(BasePlatformAdapter):
         self._concord: Optional[ConcordParticipant] = None
         self._tasks: list[asyncio.Task] = []
         self._accord_tasks: set[asyncio.Task] = set()      # ACCORD answers in progress
+        self._talker: Optional[talk.Talker] = None         # the free conversation this agent is in (talk.py)
         self._turns: Dict[str, _Turn] = {}                 # prompt message_id -> its turn, until Hermes completes it
         self._active: Dict[str, str] = {}                  # chat_id -> message_id of the turn Hermes is running there
         self._ask_lock = asyncio.Lock()                    # one model turn at a time
@@ -168,7 +169,15 @@ class IocProtocolAdapter(BasePlatformAdapter):
     async def _on_bus_message(self, text: str, sender: Optional[str]) -> None:
         """Route one bus message: an ACCORD request addressed to this agent is answered in the background (the
         initiator waits for every agent, so one slow answer must not hold up the stream); a message carrying a
-        CONCORD document goes to the CONCORD participant; anything else is not for this agent."""
+        CONCORD document goes to the CONCORD participant; a message of the forum (bridge/conversation.py) goes to the
+        free conversation; anything else is not for this agent."""
+        forum = talk.forum_message(text) if sender == "forum" else None
+        if forum is not None:
+            if forum["forum"] == 0:                            # the post: a new conversation
+                self._talker = talk.Talker(self._me, forum["run"], ask=self._ask, post=self._post)
+            if self._talker is not None:
+                self._talker.on_forum(forum)
+            return
         req = accord.parse_request(text, self._me)
         if req is not None:
             task = asyncio.create_task(accord.answer(self._me, *req, ask=self._ask, broadcast=self._post))

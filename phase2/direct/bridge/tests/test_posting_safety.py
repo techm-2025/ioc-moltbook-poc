@@ -135,6 +135,35 @@ def main() -> int:
     bridge.state.data["processed_topics"]["p1"] = {"status": "publishing", "attempts": 1}
     checks.append(("a run cut short while publishing is not repeated", bridge.find_new_topics() == []))
 
+    # A comment Moltbook accepted but does not show, or a list of comments that cannot be read: still one kickoff.
+    for name, unreadable in (("a hidden", False), ("an unreadable", True)):
+        moltbook, path = FakeMoltbook(wrong=True), new_path()
+        bridge = make_bridge(moltbook, path)
+        if unreadable:
+            bs.MoltbookClient.comment_is_visible, real = fail, bs.MoltbookClient.comment_is_visible
+        bridge.moltbook.post_kickoff("p1", "negotiation started")
+        checks.append((f"{name} kickoff is not posted again", len(moltbook.comments) == 1))
+        if unreadable:
+            bs.MoltbookClient.comment_is_visible = real
+
+    # Stopped right after the kickoff was sent, then again before the agents started. The third run finishes.
+    moltbook, path = FakeMoltbook(), new_path()
+
+    def stopped(*_a, **_kw):
+        raise KeyboardInterrupt
+    wait = bs.MoltbookClient.wait_until_visible
+    for step in ("kickoff", "negotiate", None):
+        bridge = make_bridge(moltbook, path)
+        bs.MoltbookClient.wait_until_visible = stopped if step == "kickoff" else wait
+        if step == "negotiate":
+            bridge.negotiate = stopped
+        try:
+            bridge.process_topic({"id": "p1", "title": "t"})
+        except KeyboardInterrupt:
+            pass
+    checks.append(("a restart does not post a second kickoff", sum("negotiation started" in c for c in moltbook.comments) == 1))
+    checks.append(("the run after it finishes", bridge.state.get_topic("p1")["status"] == "final_posted"))
+
     for name, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {name}")
     failed = sum(not ok for _, ok in checks)

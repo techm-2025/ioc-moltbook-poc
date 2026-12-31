@@ -988,7 +988,7 @@ function render() {
   const pend = pendingRun(), list = [...runs.values()].filter(x => x.init).concat(pend ? [pend] : []);
   if (!list.length) return;
   if (!picked || !list.find(x => x.id === selected)) selected = list[list.length - 1].id;
-  $("run").innerHTML = list.slice().reverse().map(r => `<option value="${r.id}" ${r.id === selected ? "selected" : ""}>${r.t0 ? clock(r.t0) : "?"}: ${esc(title(r).slice(0, 56) || r.id.slice(0, 8))}</option>`).join("");
+  $("run").innerHTML = list.slice().reverse().map(r => `<option value="${esc(r.id)}" ${r.id === selected ? "selected" : ""}>${r.t0 ? clock(r.t0) : "?"}: ${esc(title(r).slice(0, 56) || r.id.slice(0, 8))}</option>`).join("");
   document.querySelectorAll(".vt button").forEach(b => b.setAttribute("aria-selected", b.dataset.view === view));
   const r = list.find(x => x.id === selected); if (!r) return;
   const ctx = ctxOf(r), live = !(r.result || r.cancel), y = window.scrollY, atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 160;

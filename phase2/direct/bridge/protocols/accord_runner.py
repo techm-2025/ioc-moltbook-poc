@@ -106,10 +106,15 @@ def parse_reply(text: str) -> Optional[Tuple[str, str, str]]:
 
 def roster_agents(contract: Optional[Dict[str, Any]], configured: Sequence[str]) -> List[str]:
     """CONCORD's participants: the agents the locked roster names, in the configured order (the first one reports the
-    result). Without a contract or a roster, the configured agents."""
-    named = {str(r.get("identity")) for r in (contract or {}).get("roster") or [] if r.get("identity")}
-    picked = [a for a in configured if a in named]
-    return picked or list(configured)
+    result). Without a contract or a roster, the configured agents. The models write the names, so case, spaces and signs
+    do not matter; a name that is still no agent's is an error, or that agent would be left out without anybody noticing."""
+    def key(name: Any) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(name).lower())
+    roster = {key(r["identity"]): r["identity"] for r in (contract or {}).get("roster") or [] if r.get("identity")}
+    unknown = [name for k, name in roster.items() if k not in map(key, configured)]
+    if unknown:
+        raise ValueError(f"the locked roster names {unknown}, but the agents are {list(configured)}")
+    return [a for a in configured if key(a) in roster] or list(configured)
 
 
 def render_contract(contract: Dict[str, Any]) -> str:

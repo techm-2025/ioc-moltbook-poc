@@ -231,7 +231,16 @@ class ContractText(unittest.TestCase):
     def test_roster_agents_falls_back_to_the_configured_agents(self):
         from protocols import accord_runner as ar
         self.assertEqual(ar.roster_agents(None, ("a", "b")), ["a", "b"])
-        self.assertEqual(ar.roster_agents({"roster": [{"identity": "zz"}]}, ("a", "b")), ["a", "b"])
+        self.assertEqual(ar.roster_agents({"roster": []}, ("a", "b")), ["a", "b"])
+
+    def test_roster_agents_leaves_no_agent_out_silently(self):
+        from protocols import accord_runner as ar
+        roster = lambda *names: {"roster": [{"identity": n} for n in names]}  # noqa: E731
+        configured = ("financeguard", "career_max", "studentlife")
+        self.assertEqual(ar.roster_agents(roster("FinanceGuard", "Career Max", "studentlife"), configured), list(configured))
+        self.assertEqual(ar.roster_agents(roster("studentlife", "financeguard"), configured), ["financeguard", "studentlife"])
+        with self.assertRaisesRegex(ValueError, "Money Expert"):
+            ar.roster_agents(roster("financeguard", "Money Expert"), configured)
 
 
 class StateFile(unittest.TestCase):

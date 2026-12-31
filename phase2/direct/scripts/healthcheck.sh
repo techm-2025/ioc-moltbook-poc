@@ -38,8 +38,12 @@ else
   IN_DOCKER=0
   cd "$(dirname "$0")/.."
   [ -f .env ] || { echo "No .env found in $(pwd); copy .env.example to .env first." >&2; exit 1; }
-  set -a; # shellcheck disable=SC1091
-  . ./.env >/dev/null 2>&1; set +a
+  . scripts/lib.sh
+  # Read, not run: .env is no shell script, and an unquoted value with a space or a $ would break or change here.
+  for v in BUS_PORT {FINANCEGUARD,CAREERMAX,STUDENTLIFE,RISKANALYST}_PORT HERMES_DASHBOARD_{USER,PASSWORD} MOLTBOOK_BASE_URL \
+           MOLTBOOK_API_KEY{,_FINANCEGUARD,_CAREERMAX,_STUDENTLIFE,_RISKANALYST}; do
+    x=$(file_setting "$v" .env); [ -z "$x" ] || printf -v "$v" '%s' "$x"
+  done
 fi
 
 BUS_PORT="${BUS_PORT:-8090}"
@@ -97,6 +101,11 @@ run_checks() {
     # A scenario run has no bridge container of its own: run_scenario.sh starts one for the run and removes it.
     for c in ioc_direct_bus "${AGENTS[@]/#/ioc_direct_spoke_}" $([ -n "$SCENARIO" ] || echo ioc_direct_bridge); do
       st=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}} {{.RestartCount}}' "$c" 2>/dev/null)
+      if [ "$c" = ioc_direct_bridge ]; then            # the watcher may be off on purpose, and starting it answers posts publicly
+        case "$st" in ''|created*|exited*|paused*)
+          ok "$c is not running: the watcher is off, new posts are not answered (see README.md, section 2)"; continue ;;
+        esac
+      fi
       if [ -z "$st" ]; then bad "$c" "container not found; run: $START"; continue; fi
       read -r state health restarts <<<"$st"
       if [ "$state" = running ] && { [ "$health" = healthy ] || [ "$health" = - ]; }; then

@@ -207,7 +207,8 @@ services=()
 if [ $watch -eq 0 ]; then
   mapfile -t services < <(docker compose config --services | grep -vx bridge)
   docker compose build bridge || exit 1          # built for manual runs, not started
-  echo "Leaving the bridge watcher off (--no-watch)."
+  docker compose stop bridge || exit 1           # one from an earlier start would go on answering new posts
+  echo "The bridge watcher is off (--no-watch)."
 fi
 # A fresh stack-health on every run: an old one keeps its "all passed" marker for a few seconds after the
 # agents are recreated, so --wait would return before they finish booting. Light container; agents untouched.

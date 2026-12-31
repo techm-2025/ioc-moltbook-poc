@@ -20,7 +20,7 @@ import os
 from pathlib import Path
 from typing import Dict, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -48,7 +48,9 @@ def create_app(log_path: Optional[str] = None) -> FastAPI:
         return {"ok": True, "last": bus.last}
 
     @app.post("/messages")
-    async def post_message(body: Incoming) -> Dict:
+    async def post_message(body: Incoming, origin: Optional[str] = Header(None)) -> Dict:
+        if origin is not None:       # only browsers send it, and the viewer only reads: another site's page must not write here
+            raise HTTPException(status_code=403, detail="the bus takes no messages from web pages")
         if len(body.text.encode("utf-8")) > MAX_BYTES:
             raise HTTPException(status_code=413, detail=f"message larger than {MAX_BYTES} bytes")
         return {"seq": await bus.publish(body.sender, body.text)}

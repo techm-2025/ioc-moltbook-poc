@@ -49,7 +49,8 @@ class ScriptStep:
 _STATUS_RE = re.compile(r"^STATUS:\s*(SEND|NONE|ASK|ERROR)\s*$", re.M)
 _STATE_RE = re.compile(r"^State:\s*(\S.*?)\s*$", re.M)
 _PHASE_RE = re.compile(r"^Phase:\s*([A-Za-z]+)(?:\s*—\s*(\S+))?", re.M)   # "Phase: Complete — SUCCESS"
-_BLOCK_RE = re.compile(r"^--- to:\s*(.+?)\r?\n", re.M)
+# Every message starts with an element. A post can hold a `--- to:` line too, but its own `<` is always escaped.
+_BLOCK_RE = re.compile(r"^--- to:\s*(.+?)\r?\n(?=<concord-)", re.M)
 _OUTCOME_RE = re.compile(r"RUN COMPLETE:\s*outcome\s+(SUCCESS|BEST_EFFORT)")
 # Not a bare "RUN COMPLETE" substring check: every ordinary SEND/ASK call's NEXT text already mentions that
 # phrase as a reminder, which is not the run finishing. "the run is over" is said only by the completing call.
@@ -85,16 +86,10 @@ def parse_output(stdout: str) -> ScriptStep:
 
 
 # --------------------------------------------------------------------------
-# the finished run's own report ("RUN COMPLETE: outcome ...") -- stdout of the
-# trailing empty-input `handle` call, or stderr of the completing one
+# the finished run's result: the outcome and the winner come from the script's state file; only the scores are read from
+# its report ("RUN COMPLETE: outcome ..."), the last thing it prints, on stderr or, for an empty-input `handle`, on stdout
 # --------------------------------------------------------------------------
 
-_REPORT_RE = re.compile(
-    r"RUN COMPLETE: outcome (?P<outcome>SUCCESS|BEST_EFFORT)\.\s*"
-    r"Winning candidate (?P<wid>\S+) \(proposed by (?P<wby>\S+)\): (?P<wcand>.+?)\s*"
-    r"Final scores: (?P<scores>.+?) \(threshold",
-    re.S,
-)
 _SCORE_ENTRY_RE = re.compile(r"(\S+) (no reply|-?\d+\.\d+)")
 
 # The script's own answer to "who are we still waiting on" (NEXT text on a STATUS: NONE call). Used instead
@@ -103,22 +98,16 @@ _WAITING_RE = re.compile(r"Wait for a reply from:\s*([^.\n]+)\.")
 
 
 def _waiting_for(stdout: str) -> Optional[List[str]]:
-    m = _WAITING_RE.search(stdout)
+    m = _WAITING_RE.search(_BLOCK_RE.split(stdout, maxsplit=1)[0])   # the messages below it hold the post's own text
     if not m:
         return None
     return [a.strip() for a in m.group(1).split(",") if a.strip()]
 
 
-def _parse_report(text: str) -> Optional[Dict[str, Any]]:
-    m = _REPORT_RE.search(text)
-    if not m:
-        return None
-    scores = {a: (None if v == "no reply" else float(v)) for a, v in _SCORE_ENTRY_RE.findall(m.group("scores"))}
-    return {
-        "outcome": m.group("outcome"),
-        "winning_candidate": {"id": m.group("wid"), "by": m.group("wby"), "candidate": m.group("wcand")},
-        "normalised_scores": scores,
-    }
+def _final_scores(text: str) -> Dict[str, Optional[float]]:
+    """{agent: normalised score, None without a reply} from the report's own `Final scores:` line, the last one in `text`."""
+    line = text.rpartition("\nFinal scores: ")[2].partition(" (threshold")[0] if "\nFinal scores: " in text else ""
+    return {a: (None if v == "no reply" else float(v)) for a, v in _SCORE_ENTRY_RE.findall(line)}
 
 
 # --------------------------------------------------------------------------
@@ -409,13 +398,17 @@ class ConcordScriptRunner:
             if waiting is not None:
                 awaited.clear()
                 awaited.update(waiting)
-            if step.complete and report is None:
-                parsed = _parse_report(run_result.stdout) or _parse_report(run_result.stderr)
-                if parsed is None:
+            state = read_state(state_path)                # never the printed text: it also holds the post
+            if state.get("outcome") and report is None:
+                scores = _final_scores(run_result.stderr) or _final_scores(run_result.stdout)
+                if not scores:
                     extra, extra_err = self._call(["handle", "--state", state_path], stdin="")
                     if extra_err is None:
-                        parsed = _parse_report(extra.stdout)
-                report = parsed
+                        scores = _final_scores(extra.stdout)
+                winner = next(c for c in state["pool"] if c["id"] == state["x_star"])
+                report = {"outcome": state["outcome"], "normalised_scores": scores,
+                          "winning_candidate": {"id": winner["id"], "by": winner["proposer"],
+                                                "candidate": winner["candidate"].strip()}}
 
         def sweep_missing() -> None:
             """A still-awaited agent has gone bus-silent for `reply_timeout`. Ask `status` (read-only) what

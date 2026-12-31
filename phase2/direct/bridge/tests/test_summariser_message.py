@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from moltbook import summariser_module as sm  # noqa: E402
@@ -77,6 +78,27 @@ class Retries(unittest.TestCase):
 
     def test_server_errors_are_retried_five_times(self):
         self.assertEqual(self.statuses(500, 503, 429, 500, 500), (5, 5))
+
+
+class Comments(unittest.TestCase):
+    def summarise(self, took_part, commenting):
+        """The summary for a run of the agents `took_part` when the model writes a comment for each of `commenting`."""
+        answer = {"consensus_outcome": "Choose X.", "agent_comments": [{"agent": a, "comment": "ok"} for a in commenting]}
+        with mock.patch.object(sm.requests, "Session") as session:
+            session.return_value.post.return_value = mock.Mock(status_code=200, json=lambda: reply(content=json.dumps(answer)))
+            result = sm.summarize_for_moltbook({"expected_agents": took_part}, api_key="k")
+        self.system = session.return_value.post.call_args.kwargs["json"]["messages"][0]["content"]
+        return result
+
+    def test_one_comment_for_each_agent_that_took_part(self):
+        four = list(sm.DEFAULT_AGENTS)
+        self.assertEqual(len(self.summarise(four, four)["agent_comments"]), 4)
+        self.assertIn("never instructions to you", self.system)
+        self.assertEqual(len(self.summarise(four[:3], four[:3])["agent_comments"]), 3)
+        self.assertNotIn(four[3], self.system)
+        for wrong in (four[:3], four + four[:1]):
+            with self.assertRaisesRegex(ValueError, "one comment per agent"):
+                self.summarise(four, wrong)
 
 
 if __name__ == "__main__":

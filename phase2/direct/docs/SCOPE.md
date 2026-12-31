@@ -158,7 +158,7 @@ protocols on the same post. The commands are in the [README](../README.md), the 
 | `ta_fail_015` | `5af523b4-b0a3-444c-8096-a4843365d085` | CE-1, CC-3 |
 
 The labels are what a person expected in the thread (Amlan's Track A corpus). The scenarios of these threads were removed on
-2026-12-29 together with their old agents; the README says how to make a new one.
+2026-12-29 together with their old agents; the README says how to make a new one. `ta_fail_015` has one again, for its current agents.
 
 Only failures the protocols act on are reported: SCOPE's `FAILURE_DETECTION_FAILURES` lists the multi-agent codes and
 leaves out IR-1, IC-1, IC-2, IE-1, DC-1 and DC-2. `scripts/score_corpus.sh --app corpus-before-protocol --run-tag before` scores the before runs

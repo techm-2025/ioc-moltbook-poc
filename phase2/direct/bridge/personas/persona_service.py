@@ -216,7 +216,7 @@ def scope_failures(session_id: str) -> List[Dict[str, Any]]:
         "columns": ["code", "level", "confidence", "rule", "reasoning", "head([(n)-[:atCall]->(c) | c.id]) AS call",
                     "head([(n)-[:atCall]->()<-[:hasLLMCall|hasToolCall]-(a:AgentCall) | a.id]) AS agent_call"]})
     if not rows:
-        raise ValueError(f"SCOPE has no failures for session {session_id}: is the id right, and has SCOPE analysed it?")
+        return []       # none found, or not analysed yet: SCOPE's answer is the same
     messages = answer("get", f"sessions/{session_id}/conversation", "messages")
     turns = {m["execution_id"]: (n, m["agent_name"])
              for n, m in enumerate((m for m in messages if m["edge_type"] == "agent"), 1)}
@@ -354,7 +354,8 @@ def write(texts: Dict[str, str], out: Dict[str, Path]) -> None:
         shutil.rmtree(folder / "skills" / OLD_SKILL, ignore_errors=True)
     for path, body in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body, encoding="utf-8", newline="\n")
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:   # write_text has no newline= before Python 3.10
+            fh.write(body)
         path.chmod(0o644)
     for folder in out.values():                       # Hermes reads the skill as its own user, not as root
         for d in (folder, folder / "skills", folder / "skills" / SKILL):
@@ -422,6 +423,8 @@ def create_agents(args: argparse.Namespace, ask: Optional[Ask]) -> None:
     thread = load_thread(json.loads(Path(args.thread).read_text(encoding="utf-8")))
     if args.scope_session:
         analysis = {"reports": scope_failures(args.scope_session)}
+        if not analysis["reports"]:
+            raise ValueError(f"SCOPE has no failures for session {args.scope_session}: is the id right, and has SCOPE analysed it?")
         print(f"SCOPE found {len(analysis['reports'])} failures in session {args.scope_session}")
     else:
         analysis = json.loads(Path(args.failures).read_text(encoding="utf-8"))

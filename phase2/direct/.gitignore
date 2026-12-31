@@ -20,3 +20,6 @@ scope_triggers/
 
 # Receipts and scores of Track A corpus runs (scripts/ingest_post.sh --corpus, scripts/score_corpus.sh)
 corpus_runs/
+
+# Live conversations (scripts/run_conversation.sh)
+conversations/

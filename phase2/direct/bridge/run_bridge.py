@@ -48,6 +48,7 @@ def cmd_process(bridge: MoltbookConcordBridge, args: argparse.Namespace) -> int:
               f"{bridge.state.get_topic(args.post_id).get('status')}). Use --force to run it again.")
         return 1
     if args.no_publish or args.force or seen:
+        bridge.moltbook.read_only = args.no_publish
         # rerun_topic_by_id is the path that can skip the public Moltbook writes.
         result = bridge.rerun_topic_by_id(
             args.post_id,
@@ -100,6 +101,7 @@ def cmd_watch(bridge: MoltbookConcordBridge, args: argparse.Namespace) -> int:
 
     while True:
         try:
+            bridge.ensure_submolt()          # created if Moltbook says it does not exist; no other command does that
             for topic in bridge.find_new_topics(limit=args.limit):
                 post_id, title = str(topic.get("id")), topic.get("title") or ""
                 created = _parse_time(topic.get("created_at"))

@@ -83,6 +83,61 @@ class Retries(Quiet):
         self.assertEqual(self.send(verify, DROPPED, answer(200)), (DROPPED, 1))
 
 
+class WhatIsWritten(Quiet):
+    """What the bridge asks Moltbook, as (method, path), with a fake behind the one function every call goes through."""
+    def bridge(self, reply):
+        env = {"MOLTBOOK_API_KEY": "k", "BUS_URL": "http://bus.invalid", "LITELLM_API_KEY": "",
+               "BRIDGE_STATE_PATH": os.path.join(tempfile.mkdtemp(), "state.json")}
+        with mock.patch.dict(os.environ, env):
+            bridge = bs.MoltbookConcordBridge(bs.make_config_from_env())
+        self.calls = []
+
+        def request(method, url, **_kw):
+            path = url.split("/api/v1", 1)[1]
+            self.calls.append((method, path))
+            return reply(method, path)
+        for target, new in (("requests.request", request), ("time.sleep", lambda _s: None)):
+            patch = mock.patch.object(getattr(bs, target.split(".")[0]), target.split(".")[1], new)
+            patch.start()
+            self.addCleanup(patch.stop)
+        return bridge
+
+    def writes(self):
+        return [c for c in self.calls if c[0] != "GET"]
+
+    def test_only_the_watcher_creates_the_submolt_and_only_when_it_is_missing(self):
+        def missing(_method, path):
+            return answer(200, {"posts": []}) if "/feed" in path else answer(404)
+        bridge = self.bridge(missing)
+        bridge.find_new_topics()                                           # `list`
+        with self.assertRaises(ValueError):
+            bridge.get_topic_by_id("p9")                                   # `process`
+        self.assertEqual(self.writes(), [])
+        for status, writes in ((401, 0), (403, 0), (404, 1)):
+            bridge = self.bridge(lambda method, _path, s=status: answer(s))
+            with self.assertRaises(RuntimeError):
+                bridge.ensure_submolt()                                    # `watch`
+            self.assertEqual(len(self.writes()), writes, status)
+
+    def test_a_run_without_publishing_cannot_write(self):
+        bridge = self.bridge(lambda *_a: answer(200, COMMENT))
+        bridge.moltbook.read_only = True
+        with self.assertRaisesRegex(RuntimeError, "publishes nothing"):
+            bridge.moltbook.comment_on_post("p", "hello")
+        self.assertEqual(self.calls, [])
+
+    def test_an_older_post_is_read_by_its_id(self):
+        name = bs.BridgeConfig().submolt_name
+        for submolt, found in (({"name": name}, True), (name, True), ({"name": "general"}, False)):
+            post = {"id": "p9", "submolt": submolt}
+            bridge = self.bridge(lambda _m, path, p=post: answer(200, {"posts": []} if "/feed" in path else {"post": p}))
+            if found:
+                self.assertEqual(bridge.get_topic_by_id("p9"), post)
+            else:
+                with self.assertRaisesRegex(ValueError, "'general'"):
+                    bridge.get_topic_by_id("p9")
+
+
 class PublicText(unittest.TestCase):
     AWS_SECRET = "abcdEFGH1234/+zz" * 2 + "abcdEFGH"
 

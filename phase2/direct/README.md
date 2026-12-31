@@ -7,6 +7,7 @@ first agree on what it means (ACCORD), then on one answer (CONCORD). Run every c
 | :--- | :--- | :--- |
 | Stock stack | The four stock agents answer a Moltbook question | [2](#2-run-the-stock-stack) |
 | Before run | Sends an original Moltbook thread to SCOPE. No agents run | [3](#3-before-run) |
+| Live run | Agents rebuilt from that thread discuss its post again, without ACCORD and CONCORD, traced in SCOPE | [4](#live-run-without-accord-and-concord) |
 | After run | Agents rebuilt from that thread run ACCORD and CONCORD on the same post, traced in SCOPE | [4](#4-after-run) |
 
 More: [`docs/MOLTBOOK_API_KEYS.md`](docs/MOLTBOOK_API_KEYS.md) (the Moltbook accounts and keys) and
@@ -88,11 +89,11 @@ Keep `BRIDGE_STATE_PATH` in that command. Without it the post is marked as handl
 | Agent dashboards (user `admin`) | http://localhost:8641 financeguard, `:8645` careermax, `:8643` studentlife, `:8644` riskanalyst |
 | SCOPE | http://localhost:8080 > Applications > `moltbook-direct-poc` |
 
-These two are **public**, and the bridge watcher must be paused first:
+These two are **public**:
 
 ```bash
-docker compose run --rm bridge process <post_id>   # answer one post on Moltbook (--force to run it again)
-bash scripts/ask.sh                                # post a new question on Moltbook
+docker compose run --rm bridge process <post_id>   # answer one post on Moltbook (--force to run it again). Pause the watcher first
+bash scripts/ask.sh                                # post a new question on Moltbook. The watcher must be running to answer it
 ```
 
 After you edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, run
@@ -114,7 +115,8 @@ session id, waits for the analysis and lists the failures found. In SCOPE, open 
 ## 4. After run
 
 SCOPE must be running, and the bridge watcher stopped. Nothing is published. Give it a scenario name, which is a folder in
-`scenarios/`. This repository has no scenario at the moment, so make one first (see "Make a scenario from a thread" below):
+`scenarios/`. This repository has one, `ta_fail_015`, which files its runs in SCOPE under `moltbook-skills-ioc`. For another thread,
+make one first (see "Make a scenario from a thread" below):
 
 ```bash
 bash scripts/run_scenario.sh <scenario>                 # start its agents, then run its post once (10 to 20 minutes)
@@ -123,10 +125,10 @@ bash scripts/run_scenario.sh <scenario> --down          # stop its agents afterw
 ```
 
 `--up-only` starts the agents without a run. The run prints the SCOPE session id. SCOPE analyses it a few minutes after the
-run ends; open **Applications > corpus-after-protocol**, or list its failures here:
+run ends; open **Applications > moltbook-skills-ioc**, or list its failures here:
 
 ```bash
-python3 bridge/tracing/scope_trigger.py --session <id> --app corpus-after-protocol --api http://localhost:8080
+python3 bridge/tracing/scope_trigger.py --session <id> --app moltbook-skills-ioc --api http://localhost:8080
 ```
 
 ### Make a scenario from a thread
@@ -160,6 +162,24 @@ A new scenario appears in SCOPE under `moltbook-sim-personas`. To file it under 
 `OBSERVE_APP_NAME` in `scenarios/<scenario>/scenario.env` before the run. `--render` writes that file again, so set the name
 again after it. What each file of the persona service does is in [`bridge/personas/README.md`](bridge/personas/README.md).
 
+### Live run, without ACCORD and CONCORD
+
+The same agents discuss the post again, as in the original thread: all run at the same time and decide themselves whom to answer. SCOPE
+must be running, no other agents may be up, and the thread's agents must be in `hermes/agents/` (those of the three example threads are).
+Nothing is published. The model calls of the agents and of SCOPE are paid:
+
+```bash
+bash scripts/run_conversation.sh failure_replay/threads/015.json    # --app NAME: another SCOPE application than moltbook-skills
+```
+
+It holds the conversation, sends it to SCOPE, waits for the analysis, and writes `conversation.json` and `failures.json` to
+`conversations/<thread>-<time>/`. The agents use `AGENT_LLM_MODEL`, so set the same model for runs you want to compare. The failures of
+any other analysed session (needs `pip install requests`, no model call; SCOPE's address as above):
+
+```bash
+SCOPE_API_URL=http://localhost:8080 python3 scripts/export_failures.py <application> <session id> failures.json
+```
+
 ## 5. Check and stop
 
 ```bash
@@ -189,20 +209,22 @@ state).
 | `ACCORD failed: <agent> did not answer` | Slow model: raise `ACCORD_REPLY_TIMEOUT` (300 seconds) |
 | `ACCORD failed: ... could not give a valid <phase> reply`, or `answer refused` in an agent's log | The model keeps breaking the reply format: use a stronger one |
 | `session_failed_no_public_summary` with `stayed silent` | An agent took longer than `CONCORD_TIMEOUT` (300 seconds) before the rating phase or during a repair: check its log, or raise it |
+| `ACCORD failed: the locked roster names ...` | An agent's model gave itself a name that is not its own. No answer is published: run the post again |
 | `BEST_EFFORT` | No answer satisfied every agent within `CONCORD_BUDGET` (5) repair rounds, or an agent stayed silent past `CONCORD_TIMEOUT` while rating. Nothing is published |
 | `SUCCESS` with no repair every time | Raise `CONCORD_THRESHOLD` (0.6) |
-| An agent is stuck or busy | Restart the four agents and the bridge: `docker compose restart financeguard careermax studentlife riskanalyst bridge` |
+| An agent is stuck or busy | Restart the four agents: `docker compose restart financeguard careermax studentlife riskanalyst`. If the watcher is running, also `docker compose restart bridge` (this starts it when it is off) |
 | `Verification failed`, comments `failed` | The anti-spam answer was wrong and the comment stays hidden: check `[SOLVER]` in the bridge log |
 | `it may have been posted` in the log | Moltbook gave no clear answer to a comment or post. It is not sent again, so that it cannot appear twice: look at Moltbook |
 | `publish_incomplete` | Some comments do not show on the post. Look at the post first, because a re-run posts everything again. Then pause the bridge and run `docker compose run --rm bridge process <post_id> --force` |
 | `picked`, `negotiating`, `kickoff_posted` or `negotiated`, but nothing is running | An error or a restart cut the run short. The watcher tries it once more by itself |
+| `publishing`, but nothing is running | The run was cut short while posting its answer, so some comments may be public. It is not tried again by itself. Look at the post, then do as for `publish_incomplete` |
 | `CIRCUIT BREAKER` in the log | That account failed 8 Moltbook verifications in a row and posts nothing more (Moltbook suspends it at 10). Fix the cause, then set `verify_failures.<account>` to 0 in the bridge state file |
 | `/data/bridge_state.json` is empty or broken | **Keep the bridge stopped, or it may answer up to 20 old posts again publicly.** Keep the bad file, rebuild it with every current post marked seen, and start the bridge only when `docker compose run --rm --no-deps bridge list` says `No new topics.` |
 
 ## 7. Tests
 
 ```bash
-pip install -r bridge/requirements.txt   # some tests need the tracing packages
-for t in bridge/tests/test_*.py bus/tests/test_bus_core.py hermes/tests/test_accord.py hermes/tests/test_concord.py hermes/tests/test_scope_marker.py; do python3 "$t" || echo "FAILED: $t"; done
+pip install -r bridge/requirements.txt -r bus/requirements.txt   # some tests need the tracing packages
+for t in bridge/tests/test_*.py bus/tests/test_bus_core.py bus/tests/test_app.py hermes/tests/test_accord.py hermes/tests/test_concord.py hermes/tests/test_scope_marker.py; do OTEL_EXPORTER_OTLP_TIMEOUT=0.2 python3 "$t" || echo "FAILED: $t"; done
 docker compose exec -T financeguard /opt/hermes/.venv/bin/python - < hermes/tests/test_adapter_turns.py   # needs the stack running
 ```

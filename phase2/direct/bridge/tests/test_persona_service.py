@@ -4,6 +4,7 @@
     python3 bridge/tests/test_persona_service.py
 """
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -137,10 +138,22 @@ class Scope(unittest.TestCase):
         ps.check_reports(THREAD, got)
 
     def test_refuses_what_it_cannot_place(self):
-        for rows, session in (([], "s-1"), ([dict(self.ROW, agent_call="agentcall:9")], "s-1"), ([self.ROW], "s'}) DELETE n")):
+        for rows, session in (([dict(self.ROW, agent_call="agentcall:9")], "s-1"), ([self.ROW], "s'}) DELETE n")):
             with self.assertRaises(ValueError):
                 self.fetch(*rows, session=session)
 
+
+    def test_no_failures_is_a_result_but_no_ground_for_agents(self):
+        self.assertEqual(self.fetch(), [])
+        spec = importlib.util.spec_from_file_location("export_failures", Path(ps.__file__).resolve().parents[2] / "scripts/export_failures.py")
+        export = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(export)
+        with mock.patch("requests.Session") as http:
+            http.return_value.post.return_value.json.return_value = {"results": []}
+            http.return_value.get.return_value.json.return_value = {"messages": [], "sessions": [{"sessionId": "s-1"}]}
+            self.assertEqual((export.export("app", "s-1")["total"], export.export("app", "s-1")["failures"]), (0, []))
+            with self.assertRaisesRegex(ValueError, "not in SCOPE"):
+                export.export("app", "s-2")
 
     def test_a_wrong_address_names_the_address_and_the_setting(self):
         with mock.patch.dict(os.environ, SCOPE_API_URL="http://127.0.0.1:9"):   # nothing listens there

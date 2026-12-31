@@ -24,6 +24,9 @@ class FakeBridge:
         self.state, self.topics, self.processed = state, topics, []
         self.cfg = argparse.Namespace(submolt_name="test-submolt")
 
+    def ensure_submolt(self):
+        pass
+
     def find_new_topics(self, limit=20):
         return [t for t in self.topics if not self.state.has_seen_topic(t["id"])]
 

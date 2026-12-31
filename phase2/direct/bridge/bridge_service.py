@@ -166,6 +166,10 @@ class MaybePosted(RuntimeError):
     """A write got no clear answer: Moltbook may have published it, so it must not be sent again."""
 
 
+class NotFound(RuntimeError):
+    """Moltbook answered 404."""
+
+
 class MoltbookClient:
     MAX_RETRIES = 5
     BASE_DELAY = 1
@@ -180,6 +184,7 @@ class MoltbookClient:
             "Content-Type": "application/json",
         }
         self.account, self.state = account, state
+        self.read_only = False                       # True: `process --no-publish`
         # Kept in the bridge state: a new client is made for every agent reply, and the bridge restarts.
         self.consecutive_verify_failures = state.data.get("verify_failures", {}).get(account, 0) if state else 0
 
@@ -230,7 +235,7 @@ class MoltbookClient:
                 if publishes and (status >= 500 or status == 408):
                     raise MaybePosted(f"{unclear}: {status} {res.text}")
                 if status not in RETRYABLE_STATUS_CODES:
-                    raise RuntimeError(f"Moltbook {method} failed {status}: {res.text}")
+                    raise (NotFound if status == 404 else RuntimeError)(f"Moltbook {method} failed {status}: {res.text}")
 
             if attempt < self.MAX_RETRIES - 1:
                 temp = min(self.MAX_DELAY, self.BASE_DELAY * (2 ** attempt))  # exp backoff
@@ -252,6 +257,8 @@ class MoltbookClient:
         # Moltbook: a "consensus" posted from it would speak for agents that never agreed to anything.
         if env_agent_handles():
             raise RuntimeError(f"Moltbook write to {path} refused: AGENT_HANDLES is set (simulated roster, no publishing)")
+        if self.read_only:
+            raise RuntimeError(f"Moltbook write to {path} refused: this run publishes nothing (--no-publish)")
         return self._request("POST", path, json_body=payload)
 
     def create_submolt(self, name: str, display_name: str, description: str) -> Dict[str, Any]:
@@ -265,7 +272,7 @@ class MoltbookClient:
             data = self.get_submolt(name)
             print(f"SubMolt exists: {name}")
             return data
-        except Exception as get_exc:
+        except NotFound as get_exc:                  # any other failure says nothing about whether it exists
             print(f"SubMolt lookup failed, trying create: {get_exc}")
             try:
                 data = self.create_submolt(name, display_name, description)
@@ -400,32 +407,23 @@ class MoltbookClient:
                     and self.wait_until_visible(post_id, cid, wait_seconds))
 
     @traced("tool", "moltbook_kickoff")
-    def post_kickoff(self, post_id: str, content: str, attempts: int = 2, wait_seconds: int = 6,
-                      poll_seconds: int = 6, max_wait_seconds: int = 60) -> Dict[str, Any]:
-        """Post the 'negotiation started' comment, then read it back. Moltbook sometimes accepts and
-        verifies it yet it never appears, so if it is not visible the comment is posted once more.
-        Never raises: a missing kickoff must not stop the negotiation."""
+    def post_kickoff(self, post_id: str, content: str) -> Dict[str, Any]:
+        """Post the 'negotiation started' comment once and report whether it shows. It is never sent again: not visible,
+        or not readable, does not mean not posted. Never raises: a missing kickoff must not stop the negotiation."""
         data: Dict[str, Any] = {}
-        for attempt in range(1, attempts + 1):
-            try:
-                body = content if attempt == 1 else content + "\n\n(Posted again: the first copy did not appear.)"
-                data = self.comment_on_post(post_id, body)
-                cid = self.comment_id(data)
-                if not cid:
-                    print(f"[KICKOFF] attempt {attempt}: no comment id in the response (keys: {sorted(data)}); cannot check it")
-                    return data
-                waited = self.wait_until_visible(post_id, cid, wait_seconds, poll_seconds, max_wait_seconds)
-                if waited:
-                    print(f"[KICKOFF] attempt {attempt}: comment {cid} is visible on the post (after ~{waited}s)")
-                    return data
-                print(f"[KICKOFF] attempt {attempt}: comment {cid} was accepted but is NOT visible on the post"
-                      + (" - posting it again" if attempt < attempts else " - giving up"))
-            except MaybePosted as exc:
-                print(f"[KICKOFF] {exc}")
+        try:
+            data = self.comment_on_post(post_id, content)
+            cid = self.comment_id(data)
+            if not cid:
+                print(f"[KICKOFF] no comment id in the response (keys: {sorted(data)}); cannot check it")
                 return data
-            except Exception as exc:
-                print(f"[KICKOFF] attempt {attempt} failed: {exc}")
+            waited = self.wait_until_visible(post_id, cid)
+            print(f"[KICKOFF] comment {cid} " + (f"is visible on the post (after ~{waited}s)" if waited
+                                                 else "was accepted but does not show on the post; not sent again"))
+        except Exception as exc:
+            print(f"[KICKOFF] not posted, or unclear: {exc}")
         return data
+
 
 FORBIDDEN_PUBLIC_PATTERNS = [
     r"</?(?:accord|concord)-[a-z-]+[^>]*>",
@@ -534,7 +532,6 @@ class MoltbookConcordBridge:
         return data
 
     def find_new_topics(self, limit: int = 20) -> List[Dict[str, Any]]:
-        self.ensure_submolt()
         posts = self.moltbook.list_submolt_posts(self.cfg.submolt_name, limit=limit)
         return [p for p in posts if p.get("id") and self.state.needs_run(str(p["id"]))]
 
@@ -638,6 +635,7 @@ class MoltbookConcordBridge:
         context = build_concord_context(topic, cfg)
         initiator = Initiator(cfg, self.initiator_ask)       # its choices come from what the agents say
         accord_info: Optional[Dict[str, Any]] = None
+        participants = list(cfg.agent_handles)
         callback = on_started
         # The run's turns in SCOPE when the bridge records them (SCOPE_AGENT_TURNS=bridge): one record for both protocols,
         # so CONCORD's turns hold what ACCORD locked. It opens with the post, then what else the agents are told.
@@ -652,17 +650,23 @@ class MoltbookConcordBridge:
             self.accord.initiator = initiator
             accord_info = self.accord.run(context, cfg.accord_key_terms, cfg.accord_required_knowledge,
                                           cfg.accord_objective_clauses)
-            if accord_info["status"] != "locked":
+            participants, error = [], accord_info.get("error")
+            if accord_info["status"] == "locked":
+                try:                                     # the paper: the locked roster says who takes part
+                    participants = roster_agents(accord_info["contract"], cfg.agent_handles)
+                except ValueError as exc:
+                    error = str(exc)
+                    print(f"ACCORD failed: {error}")
+            if not participants:
                 return {"topic": topic, "protocol": "ACCORD", "status": "accord_failed_no_public_summary",
                         "plan": None, "messages": [], "expected_agents": list(cfg.agent_handles),
-                        "session": {"state": "ACCORD_FAILED", "reason": accord_info.get("error")}, "context": context,
+                        "session": {"state": "ACCORD_FAILED", "reason": error}, "context": context,
                         "initiator_inputs": initiator.choices}
             context += "\n\nIntent agreed by the agents before negotiating (ACCORD):\n" + render_contract(accord_info["contract"])
         # ConcordScriptRunner's params are "tau" (the 0.2 script's --satisfaction-threshold flag) and
         # "reply_timeout" (seconds of bus silence before mark-missing; the 0.2 script has no retry knob).
         contract = accord_info["contract"] if accord_info else None
         x_reject, x_ideal = initiator.anchors(contract)
-        participants = roster_agents(contract, cfg.agent_handles)   # the paper: the locked roster says who takes part
         payload = self.concord.run(
             topic, context, x_reject, x_ideal,
             params={"tau": cfg.concord_satisfaction_threshold, "B": cfg.concord_budget,
@@ -681,7 +685,8 @@ class MoltbookConcordBridge:
         self.declare_topology()
         before = dict(self.state.get_topic(post_id))      # filled when an earlier run was cut short
         self.state.mark_topic(post_id, status="picked", topic=topic, attempts=before.get("attempts", 0) + 1)
-        return self._run_topic(post_id, topic, kickoff=before.get("status") not in ("kickoff_posted", "negotiated"),
+        sent = before.get("kickoff_sent") or before.get("status") in ("kickoff_posted", "negotiated")   # the status: older state files
+        return self._run_topic(post_id, topic, kickoff=not sent,
                                payload=before.get("session_result") if before.get("status") == "negotiated" else None)
 
     def _run_topic(self, post_id: str, topic: Dict[str, Any], *, rerun: bool = False, kickoff: bool = True,
@@ -692,11 +697,11 @@ class MoltbookConcordBridge:
 
         def on_started(run_id: str) -> None:
             session = {"coordination_session_id": run_id}
-            self.state.mark_topic(post_id, status=f"{prefix}negotiating", concord_run=session,
-                                  **({"last_rerun_at": utc_now()} if rerun else {}))
+            # Saved before the comment is sent: a restart from here on must not post a second one.
+            self.state.mark_topic(post_id, status=prefix + ("kickoff_posted" if kickoff else "negotiating"), concord_run=session,
+                                  **({"kickoff_sent": True} if kickoff else {}), **({"last_rerun_at": utc_now()} if rerun else {}))
             if kickoff:
                 self.moltbook.post_kickoff(post_id, kickoff_comment(session, rerun=rerun))
-                self.state.mark_topic(post_id, status=f"{prefix}kickoff_posted")
 
         payload = payload or self.negotiate(topic, on_started=on_started)
         if payload.get("status") != "session_complete":
@@ -725,7 +730,7 @@ class MoltbookConcordBridge:
 
     def get_topic_by_id(self, post_id: str, limit: int = 100):
         # A simulated roster replays a thread from any submolt (scenarios/), so read the post by id first. The stock
-        # roster keeps the old rule: only posts in its own submolt, found through the feed.
+        # roster only takes posts of its own submolt: from the feed, or by id when the feed no longer lists the post.
         if env_agent_handles():
             try:
                 post = self.moltbook.get_post(post_id)
@@ -733,12 +738,19 @@ class MoltbookConcordBridge:
                 post = {}
             if str(post.get("id")) == str(post_id):
                 return post
-        self.ensure_submolt()
         posts = self.moltbook.list_submolt_posts(self.cfg.submolt_name, limit=limit)
         for topic in posts:
             if str(topic.get("id")) == str(post_id):
                 return topic
-        raise ValueError(f"No topic found with id: {post_id}")
+        try:
+            post = self.moltbook.get_post(post_id)
+        except NotFound:
+            raise ValueError(f"Moltbook has no post {post_id}") from None
+        submolt = post.get("submolt") or post.get("submolt_name")
+        submolt = submolt.get("name") if isinstance(submolt, dict) else submolt
+        if str(post.get("id")) == str(post_id) and submolt == self.cfg.submolt_name:
+            return post
+        raise ValueError(f"post {post_id} is in the submolt {submolt!r}; the bridge only answers posts in {self.cfg.submolt_name!r}")
 
     @traced("graph", "moltbook_topic_negotiation", session=True)
     def rerun_topic_by_id(
