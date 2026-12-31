@@ -7,7 +7,7 @@ the `run_skill_script` tool spans, which SCOPE's ACCORD/CONCORD metrics replay, 
 each agent's LLM call spans keep the model's raw prompt and reply.
 
 Stdlib only. Two identical copies, one per image: bridge/tracing/turn_text.py and
-hermes/agents/common/plugins/scope_observe/turn_text.py (bridge/tests/test_turn_text.py checks they match).
+agents/hermes/common/plugins/scope_observe/turn_text.py (bridge/tests/test_turn_text.py checks they match).
 """
 from __future__ import annotations
 

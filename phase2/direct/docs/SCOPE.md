@@ -2,7 +2,7 @@
 
 How the direct stack (and the other two bridges) send traces to [SCOPE](https://ioc-project.github.io/scope/), and
 what SCOPE shows for them. Paths are from the repository root unless they start with `bridge/`, `scripts/` or
-`hermes/`, which are in `phase2/direct/`. Setting SCOPE up and starting the runs is in the [README](../README.md).
+`agents/`, which are in `phase2/direct/`. Setting SCOPE up and starting the runs is in the [README](../README.md).
 
 The three bridges (`phase1/mycelium/bridge`, `phase2/mycelium/bridge`,
 `phase2/direct/bridge`) can emit [AGNTCY Observe SDK](https://github.com/agntcy/observe) spans, which is
@@ -191,7 +191,7 @@ one run per side cannot rule out chance.
 
 In the direct stack these are off by default ([Final format](#final-format-2026-12-24)).
 
-The `scope_observe` Hermes plugin (`phase2/mycelium/hermes/agents/common/plugins/scope_observe/`) makes each of the four
+The `scope_observe` Hermes plugin (`phase2/mycelium/agents/hermes/common/plugins/scope_observe/`) makes each of the four
 agents emit its own spans, so SCOPE's judge reads their real prompts and replies and not only the bridge's replay:
 
 | Span | Per | Carries |
@@ -206,7 +206,7 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
   agents' prompts.
 * **Turning it on.** The same `OTLP_HTTP_ENDPOINT` as the bridge (the agent services get it, plus `extra_hosts`
   for `host.docker.internal`). The image installs the SDK, so rebuild it once: `docker compose build studentlife`
-  (the four agents share one image). The plugin itself is mounted from `hermes/agents`, so editing it only needs
+  (the four agents share one image). The plugin itself is mounted from `agents/hermes`, so editing it only needs
   a restart.
 * **Closing the session.** The bridge waits `OBSERVE_SESSION_END_DELAY` (default 8 s) before sending `session.end`,
   so the agents' last spans are in SCOPE when it starts analysing; each agent's SDK is kept from ending the
@@ -217,7 +217,7 @@ agents emit its own spans, so SCOPE's judge reads their real prompts and replies
 * **What you will not see.** During ACCORD and CONCORD the agents answer in one LLM call through the Mycelium
   adapter and use no tools, so their spans are `*.agent` and `*.chat`. A few `*.chat` spans (about 5 in a run of
   73) have no `*.agent` turn: LLM calls Hermes makes outside a normal turn.
-* **The direct stack** (`hermes/agents/common/plugins/scope_observe/`, the same plugin with
+* **The direct stack** (`agents/hermes/common/plugins/scope_observe/`, the same plugin with
   `CONCORD_AGENT_NAME` as the agent name) gets the marker another way: the bridge posts
   `[scope-session: <id> trace=<trace id> parent=<span id>]` on the bus as each phase (`accord`, `concord`)
   starts, before the runner takes its bus cursor, and `[scope-session-end: <id>]` when the run ends. For ACCORD

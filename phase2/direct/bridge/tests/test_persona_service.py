@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Offline test of the persona service (bridge/personas/persona_service.py) with a scripted model. No LLM or Moltbook call.
+"""Offline test of the persona service (bridge/simulator/personas/persona_service.py) with a scripted model. No LLM or Moltbook call.
 
     python3 bridge/tests/test_persona_service.py
 """
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -15,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from personas import persona_service as ps  # noqa: E402
+from simulator.personas import persona_service as ps  # noqa: E402
 
 REPLY = "one two three four five six seven eight nine"
 POST = "the opening post says these eight words here"
@@ -145,15 +144,6 @@ class Scope(unittest.TestCase):
 
     def test_no_failures_is_a_result_but_no_ground_for_agents(self):
         self.assertEqual(self.fetch(), [])
-        spec = importlib.util.spec_from_file_location("export_failures", Path(ps.__file__).resolve().parents[2] / "scripts/export_failures.py")
-        export = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(export)
-        with mock.patch("requests.Session") as http:
-            http.return_value.post.return_value.json.return_value = {"results": []}
-            http.return_value.get.return_value.json.return_value = {"messages": [], "sessions": [{"sessionId": "s-1"}]}
-            self.assertEqual((export.export("app", "s-1")["total"], export.export("app", "s-1")["failures"]), (0, []))
-            with self.assertRaisesRegex(ValueError, "not in SCOPE"):
-                export.export("app", "s-2")
 
     def test_a_wrong_address_names_the_address_and_the_setting(self):
         with mock.patch.dict(os.environ, SCOPE_API_URL="http://127.0.0.1:9"):   # nothing listens there
@@ -168,7 +158,7 @@ class Files(unittest.TestCase):
 
     def test_create_writes_a_soul_and_a_skill_and_does_not_replace_without_force(self):
         with tempfile.TemporaryDirectory() as tmp:
-            t, f, agents = Path(tmp, "t.json"), Path(tmp, "f.json"), Path(tmp, "hermes/agents")
+            t, f, agents = Path(tmp, "t.json"), Path(tmp, "f.json"), Path(tmp, "agents/hermes")
             t.write_text(json.dumps(THREAD))
             f.write_text(json.dumps({"reports": [REPORT]}))
             args = ["create", "--thread", str(t), "--failures", str(f)]
@@ -190,7 +180,7 @@ class Files(unittest.TestCase):
             (texts / "Some_One.md").write_text(text("S") + "\n")
             (texts / "BRIEF.md").write_text("not an agent")
             self.run_in(tmp, "split", "--texts", str(texts), "--prefix", "p_")
-            agent = Path(tmp, "hermes/agents/p_some_one")
+            agent = Path(tmp, "agents/hermes/p_some_one")
             soul, skill = (agent / "SOUL.md").read_text(), (agent / "skills/discussion-topic/SKILL.md").read_text()
             front, body = skill.split("---\n\n", 1)
             self.assertEqual(soul + "\n" + body, text("S") + "\n")
@@ -242,13 +232,13 @@ class Scenario(unittest.TestCase):
         for line in ("POST_ID=p", "AGENT_HANDLES=p_x,p_y", "ACCORD_KEY_TERMS=holds", "CONCORD_X_IDEAL=all know"):
             self.assertIn(line, env)
         self.assertIn('"127.0.0.1:8701:9119"', (folder / "compose.yml").read_text())
-        soul = self.root / "hermes/agents/p_x/SOUL.md"
+        soul = self.root / "agents/hermes/p_x/SOUL.md"
         soul.write_text("edited by hand\n")
         before = self.files()
         (folder / "compose.yml").unlink()
         self.run_it("render", "--scenario", "one", "--port", "8700", "--force")
         self.assertEqual(self.files(), before)
-        (self.root / "hermes/agents/p_x/skills/discussion-topic/SKILL.md").unlink()
+        (self.root / "agents/hermes/p_x/skills/discussion-topic/SKILL.md").unlink()
         with self.assertRaisesRegex(ValueError, "p_x has no SOUL.md or no skill"):
             self.run_it("render", "--scenario", "one")
 

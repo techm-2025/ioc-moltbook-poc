@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline test of failure_replay/failure_replay.py, without SCOPE's code (its own selftest needs that). No LLM call.
+"""Offline test of bridge/simulator/checks/failure_replay.py, with its own selftest. No SCOPE, no LLM call.
 
     python3 bridge/tests/test_failure_replay.py
 """
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "failure_replay"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "simulator" / "checks"))
 import failure_replay as fr  # noqa: E402
 
 REPORT = {"code": "CE-1", "confidence": "low", "turn": 1, "agent": "x", "rule": "r", "reasoning": "No proof."}
@@ -20,6 +20,19 @@ THREAD = {"post": {"id": "p", "title": "T", "content": "B", "author": "x", "crea
 
 
 class Commands(unittest.TestCase):
+    def test_selftest(self):
+        self.assertIn("selftest ok", self.run_main("selftest")[0])
+
+    def test_the_failures_extract_failures_saved(self):
+        for failures in ([REPORT], []):
+            fr.save(self.root / "t.json", THREAD)
+            fr.save(self.root / "f.json", {"session": "s-1", "failures": failures})
+            self.run_main("extracted", self.root / "t.json", self.root / "f.json", self.root / "a/analysis1.json")
+            self.assertEqual(fr.load(self.root / "a/analysis1.json"), {"model": None, "scope_session": "s-1", "reports": failures})
+        fr.save(self.root / "f.json", {"session": "s-1", "failures": [{**REPORT, "agent": "y"}]})
+        with self.assertRaises(ValueError):
+            self.run_main("extracted", self.root / "t.json", self.root / "f.json", self.root / "b.json")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

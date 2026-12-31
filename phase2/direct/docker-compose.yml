@@ -5,8 +5,8 @@
 #   bridge   Moltbook watcher and CONCORD initiator
 name: ioc-protocol-direct
 
-# Hermes image (see hermes/Dockerfile), shared by all 4 agents. Each agent's identity/config lives in
-# ./hermes/agents (tracked) and ./vendor (protocol files), applied on every boot by agent-seed.sh; runtime
+# Hermes image (see agents/Dockerfile), shared by all 4 agents. Each agent's identity/config lives in
+# ./agents/hermes (tracked) and ./vendor (protocol files), applied on every boot by agent-seed.sh; runtime
 # state lives in a named volume (hermes-<agent>-data), not on the host.
 x-hermes-agent: &hermes-agent
   image: ioc-direct-hermes:0.1
@@ -72,13 +72,13 @@ services:
   financeguard:
     <<: *hermes-spoke
     build:
-      context: ./hermes
+      context: ./agents
     container_name: ioc_direct_spoke_financeguard
     ports:
       - "127.0.0.1:${FINANCEGUARD_PORT:-8641}:9119"
     volumes:
       - hermes-financeguard-data:/opt/data   # agent state (sessions, caches, logs) stays inside Docker
-      - ./hermes/agents:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
+      - ./agents/hermes:/opt/agent-def:ro    # tracked definition, applied at boot by 03-agent-seed
       - ./vendor:/opt/vendor:ro              # ACCORD handlers, protocol skills and CONCORD 0.2, copied in at boot
       - ./traces:/traces                     # recorded SCOPE spans (OBSERVE_RECORD_DIR)
     environment:
@@ -92,7 +92,7 @@ services:
       - "127.0.0.1:${CAREERMAX_PORT:-8645}:9119"
     volumes:
       - hermes-careermax-data:/opt/data
-      - ./hermes/agents:/opt/agent-def:ro
+      - ./agents/hermes:/opt/agent-def:ro
       - ./vendor:/opt/vendor:ro
       - ./traces:/traces                     # recorded SCOPE spans (OBSERVE_RECORD_DIR)
     environment:
@@ -106,7 +106,7 @@ services:
       - "127.0.0.1:${STUDENTLIFE_PORT:-8643}:9119"
     volumes:
       - hermes-studentlife-data:/opt/data
-      - ./hermes/agents:/opt/agent-def:ro
+      - ./agents/hermes:/opt/agent-def:ro
       - ./vendor:/opt/vendor:ro
       - ./traces:/traces                     # recorded SCOPE spans (OBSERVE_RECORD_DIR)
     environment:
@@ -120,7 +120,7 @@ services:
       - "127.0.0.1:${RISKANALYST_PORT:-8644}:9119"
     volumes:
       - hermes-riskanalyst-data:/opt/data
-      - ./hermes/agents:/opt/agent-def:ro
+      - ./agents/hermes:/opt/agent-def:ro
       - ./vendor:/opt/vendor:ro
       - ./traces:/traces                     # recorded SCOPE spans (OBSERVE_RECORD_DIR)
     environment:

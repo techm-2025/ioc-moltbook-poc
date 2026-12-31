@@ -3,11 +3,11 @@
 Pinned upstream copies from https://github.com/ioc-project/cognition-protocols (Apache-2.0, Copyright 2026 Cisco Systems,
 Inc. and its affiliates; `LICENSE.txt` here is the upstream license). The CONCORD 0.3.0 library that used to sit in
 `vendor/ioc_concord` is gone: both the initiator (`bridge/protocols/concord_script_runner.py`) and the agents' `ioc_protocol` plugin
-(`hermes/.../ioc_protocol/concord.py`) run the 0.2 scripts in `concord-0.2/`, and the old code that still imported 0.3
+(`agents/.../ioc_protocol/concord.py`) run the 0.2 scripts in `concord-0.2/`, and the old code that still imported 0.3
 (`bridge/concord_runner.py`, the plugin's `node.py` and their tests) was deleted with it.
 
 To upgrade a folder: replace it from a newer commit, update the commit named below, run the tests (`bridge/tests/`,
-`hermes/tests/`).
+`agents/tests/`).
 
 # vendor/accord
 
@@ -26,7 +26,7 @@ Unmodified copies of two whole upstream skill folders, same commit (`45dd6cf`, A
 - `accord-receiver/` = `protocols/accord/skills/accord-receiver/`
 - `concord-receiver/` = `protocols/concord/skills/concord-receiver/` (with `references/details.md` and `scripts/concord_receiver.py`)
 
-`hermes/agent-seed.sh` copies them to `/opt/data/protocol-skills` in each agent (plain 644 files, nothing executable) and the config lists
+`agents/agent-seed.sh` copies them to `/opt/data/protocol-skills` in each agent (plain 644 files, nothing executable) and the config lists
 that folder in `skills.external_dirs`. They are **off on the `ioc-protocol` platform** (`skills.platform_disabled`): there the
 ioc_protocol plugin drives both protocols and puts the task in each prompt, so the skills would only be a second, conflicting set of
 instructions. Elsewhere (Hermes CLI, dashboard) they are on, so an agent can explain the protocols. Upgrade by replacing the folders.
@@ -58,7 +58,7 @@ script paths, not the library.
 - Bridge image: `/app/_vendor/concord-0.2/{concord-initiator,concord-receiver}/...` (`bridge/Dockerfile`,
   `COPY --from=vendor concord-0.2 /app/_vendor/concord-0.2`, the `vendor` named build context).
 - Each agent's `ioc_protocol` plugin: `$HERMES_HOME/plugins/ioc_protocol/_vendor/concord-0.2/...`
-  (`hermes/agent-seed.sh`, copied from `$VENDOR/concord-0.2` i.e. `./vendor/concord-0.2` mounted at `/opt/vendor`).
+  (`agents/agent-seed.sh`, copied from `$VENDOR/concord-0.2` i.e. `./vendor/concord-0.2` mounted at `/opt/vendor`).
 - `bridge/protocols/skill_calls.concord02_path("initiator" | "receiver")` finds the right script in either layout: it looks under
   `_vendor/concord-0.2/...` first (both of the above), then `../vendor/concord-0.2/...` (running from this repo's
   `bridge/` directory, with `vendor/` as its sibling, e.g. in tests).

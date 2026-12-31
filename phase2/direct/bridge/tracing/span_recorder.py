@@ -5,7 +5,7 @@ Layout: `<OBSERVE_RECORD_DIR>/<session.id>/<source>.jsonl`, one OTLP/JSON span e
 line; each process writes its own file. Off unless OBSERVE_RECORD_DIR is set; best effort, never
 raises.
 
-Kept identical to hermes/agents/common/plugins/scope_observe/span_recorder.py.
+Kept identical to agents/hermes/common/plugins/scope_observe/span_recorder.py.
 """
 from __future__ import annotations
 

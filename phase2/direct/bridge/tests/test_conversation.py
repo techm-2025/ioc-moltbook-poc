@@ -17,10 +17,10 @@ from pathlib import Path
 from unittest import mock
 
 DIRECT = Path(__file__).resolve().parents[2]
-PLUGIN = DIRECT / "hermes/agents/common/plugins/ioc_protocol"
+PLUGIN = DIRECT / "agents/hermes/common/plugins/ioc_protocol"
 sys.path[:0] = [str(DIRECT / "bridge"), str(PLUGIN)]
 import conversation as cv  # noqa: E402
-from personas.persona_service import load_thread  # noqa: E402
+from simulator.personas.persona_service import load_thread  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("talk", PLUGIN / "talk.py")
 talk = importlib.util.module_from_spec(spec)

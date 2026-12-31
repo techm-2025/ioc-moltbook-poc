@@ -20,7 +20,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 V3 = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(V3, "hermes", "agents", "common", "plugins", "ioc_protocol"))
+sys.path.insert(0, os.path.join(V3, "agents", "hermes", "common", "plugins", "ioc_protocol"))
 os.environ["ACCORD_EMBEDDING"] = "off"
 os.environ.setdefault("ACCORD_VENDOR_DIR", os.path.join(V3, "vendor", "accord"))
 

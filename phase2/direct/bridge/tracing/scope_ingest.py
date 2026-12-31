@@ -20,7 +20,7 @@ mounts it) and, for SCOPE, OTLP_HTTP_ENDPOINT.
 
 Usage
 -----
-    python scope_ingest.py post.json [comments.json]    # a post object; comments in its "comments" or a 2nd file
+    python scope_ingest.py thread.json [comments.json]  # a thread file (read_thread; scripts/ingest_thread.py)
     python scope_ingest.py --id <post_id>               # read from Moltbook (GET only, MOLTBOOK_API_KEY)
     python scope_ingest.py --corpus ta_fail_005         # one of Amlan's frozen, labelled threads
         [--run-tag T] [--receipts PATH]                 # its receipt, for his scorer (scripts/score_corpus.sh)
@@ -441,6 +441,28 @@ def _load(path: str) -> Any:
         return json.load(fh)
 
 
+def read_thread(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """The post and comments of a thread file: {"post", "comments"}, a post with its comments inside, or one of Amlan's
+    ta_fail_ files ("root_post", "turns"; only the text is taken, never its labels). Refuses a file with missing text or
+    authors: SCOPE's analysis of it would be paid and wrong."""
+    if "root_post" in data:
+        def item(d, key):
+            return {"id": d[key], "author": d["author_handle"], "content": d["content"], "created_at": d["created_at_utc"]}
+        root = data["root_post"]
+        raw = {**item(root, "post_id"), "title": root["title"], "submolt": (data.get("provenance") or {}).get("submolt")}
+        comments = [{**item(t, "comment_id"), "parent_id": t["parent_id"] or root["post_id"]} for t in data["turns"]]
+    else:
+        raw = data.get("post", data)
+        comments = data.get("comments") or raw.get("comments") or []
+    post, thread = normalise_post(raw), normalise_comments(comments)
+    if not (post["id"] and _post_text(post) and (raw.get("author") or raw.get("author_name"))):
+        raise ValueError("not a thread: the post needs an id, an author and a text")
+    bad = [c["id"] or "without id" for c in thread if not c["id"] or not c["content"] or c["author"] == "moltbook_commenter"]
+    if bad or not thread:
+        raise ValueError(f"comments without id, author or text: {bad}" if bad else "the thread has no comments")
+    return post, thread
+
+
 def _show(post: Dict[str, Any], comments: List[Dict[str, Any]], inputs: Dict[str, str], label: str) -> None:
     """What --dry-run prints: the thread and the first comment's input."""
     print(f"{label}post {post['id']} by {post['author']}: {post['title']!r} | comments: {len(comments)} "
@@ -452,7 +474,7 @@ def _show(post: Dict[str, Any], comments: List[Dict[str, Any]], inputs: Dict[str
 def _parse(argv: List[str]) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="scope_ingest.py", description="Send a Moltbook thread to SCOPE.")
     src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument("post_file", nargs="?", help="a post object as JSON")
+    src.add_argument("post_file", nargs="?", help="a thread, or a post object, as JSON")
     src.add_argument("--id", dest="post_id", help="a Moltbook post id (read with GET requests)")
     src.add_argument("--corpus", dest="corpus_id", help="one of Amlan's labelled threads, e.g. ta_fail_005")
     ap.add_argument("comments_file", nargs="?", help="with post_file: its comments as JSON")
@@ -481,10 +503,15 @@ def _main(argv: List[str]) -> None:
             return
         sid = ingest_moltbook_post_by_id(args.post_id)
     else:
-        comments = _load(args.comments_file) if args.comments_file else None
-        if isinstance(comments, dict):
-            comments = comments.get("comments", [])
-        sid = ingest_moltbook_post(_load(args.post_file), comments)
+        data = _load(args.post_file)
+        if args.comments_file:
+            comments = _load(args.comments_file)
+            data = {"post": data.get("post", data), "comments": comments.get("comments") if isinstance(comments, dict) else comments}
+        post, comments = read_thread(data)
+        if args.dry_run:
+            _show(post, comments, comment_inputs(post, comments), "")
+            return
+        sid = ingest_moltbook_post(post, comments)
     print(f"SCOPE session: {sid}" if sid else "No session sent.")
 
 

@@ -9,6 +9,9 @@ profiles/
 
 __pycache__/
 
+# Python environment (uv)
+.venv/
+
 # Recorded SCOPE spans (prompts and replies; OBSERVE_RECORD_DIR, scripts/replay_to_scope.py)
 traces/
 
@@ -21,5 +24,8 @@ scope_triggers/
 # Receipts and scores of Track A corpus runs (scripts/ingest_post.sh --corpus, scripts/score_corpus.sh)
 corpus_runs/
 
-# Live conversations (scripts/run_conversation.sh)
+# Live conversations (scripts/run_conversation.py)
 conversations/
+
+# SCOPE's failures, one file per session (scripts/extract_failures.py)
+cognitive_failures/

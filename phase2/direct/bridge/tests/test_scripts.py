@@ -3,7 +3,6 @@
 
     python3 bridge/tests/test_scripts.py
 """
-import json
 import os
 import shutil
 import subprocess
@@ -19,10 +18,6 @@ case "$*" in
   "inspect -f {{.State.StartedAt}}"*) echo 2026-12-01T10:00:00Z ;;
   inspect*ioc_direct_bridge) [ -n "$WATCHER" ] && echo "$WATCHER"; [ -n "$WATCHER" ] ;;
   inspect*) echo "running healthy 0" ;;
-  "ps --format {{.Label"*) echo failure-detection ;;
-  exec*agent.log*) echo "2026-12-01 10:00:09" ;;
-  *"conversation compose"*) echo "bob carol" ;;
-  *"conversation run"*) exit 1 ;;
 esac
 """
 
@@ -62,15 +57,6 @@ class Scripts(unittest.TestCase):
         self.assertFalse((self.root / "ran").exists())
         self.assertIn("user 'two words'", out)
         self.assertIn("http://localhost:8123\n", out)
-
-    def test_agents_do_not_stay_up_after_a_failed_conversation(self):
-        for name in ("bob", "carol"):
-            (self.root / f"hermes/agents/{name}").mkdir(parents=True)
-            (self.root / f"hermes/agents/{name}/SOUL.md").write_text("x")
-        (self.root / "thread.json").write_text(json.dumps({}))
-        out, calls = self.run_script("scripts/run_conversation.sh", "thread.json", env_file="OTLP_HTTP_ENDPOINT=http://x\n")
-        self.assertIn("the conversation failed", out)
-        self.assertTrue(calls[-1].endswith("stop bob carol"), calls[-1])
 
 
 if __name__ == "__main__":

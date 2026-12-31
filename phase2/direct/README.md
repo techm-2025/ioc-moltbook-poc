@@ -7,7 +7,7 @@ first agree on what it means (ACCORD), then on one answer (CONCORD). Run every c
 | :--- | :--- | :--- |
 | Stock stack | The four stock agents answer a Moltbook question | [2](#2-run-the-stock-stack) |
 | Before run | Sends an original Moltbook thread to SCOPE. No agents run | [3](#3-before-run) |
-| Live run | Agents rebuilt from that thread discuss its post again, without ACCORD and CONCORD, traced in SCOPE | [4](#live-run-without-accord-and-concord) |
+| Live run | Agents rebuilt from that thread discuss its post again, without ACCORD and CONCORD, and their failures are compared with the original's | [4](#live-run-in-five-steps-without-accord-and-concord) |
 | After run | Agents rebuilt from that thread run ACCORD and CONCORD on the same post, traced in SCOPE | [4](#4-after-run) |
 
 More: [`docs/MOLTBOOK_API_KEYS.md`](docs/MOLTBOOK_API_KEYS.md) (the Moltbook accounts and keys) and
@@ -17,6 +17,9 @@ More: [`docs/MOLTBOOK_API_KEYS.md`](docs/MOLTBOOK_API_KEYS.md) (the Moltbook acc
 
 You need Docker with Compose v2.17+, and an OpenAI-compatible model endpoint with a paid or high-quota model. With SCOPE,
 Docker also needs about 8 GB of memory and 15 GB of disk. On Windows, run the scripts in Git Bash.
+
+The Python scripts and the tests need [uv](https://docs.astral.sh/uv/getting-started/installation/). `uv run` makes the environment
+(`.venv`) from `pyproject.toml` and `uv.lock` on first use, with the right Python.
 
 ### Settings
 
@@ -96,7 +99,7 @@ docker compose run --rm bridge process <post_id>   # answer one post on Moltbook
 bash scripts/ask.sh                                # post a new question on Moltbook. The watcher must be running to answer it
 ```
 
-After you edit `hermes/agents/<agent>/SOUL.md` or `hermes/agents/common/config.template.yaml`, run
+After you edit `agents/hermes/<agent>/SOUL.md` or `agents/hermes/common/config.template.yaml`, run
 `bash scripts/apply_agents.sh [agent]`.
 
 ## 3. Before run
@@ -128,29 +131,29 @@ bash scripts/run_scenario.sh <scenario> --down          # stop its agents afterw
 run ends; open **Applications > moltbook-skills-ioc**, or list its failures here:
 
 ```bash
-python3 bridge/tracing/scope_trigger.py --session <id> --app moltbook-skills-ioc --api http://localhost:8080
+uv run bridge/tracing/scope_trigger.py --session <id> --app moltbook-skills-ioc --api http://localhost:8080
 ```
 
 ### Make a scenario from a thread
 
-`create_agents.sh` turns a thread and the failures SCOPE found in it into one Hermes agent per participant, written so that a
+`create_agents.py` turns a thread and the failures SCOPE found in it into one Hermes agent per participant, written so that a
 replay shows similar failures. With `--scenario` it also writes the scenario that runs them, under a name you choose:
 
 ```bash
-bash scripts/create_agents.sh <thread.json> --scope-session <id> --scenario <scenario>    # paid model calls; SCOPE must be running
+uv run scripts/create_agents.py <thread.json> --scope-session <id> --scenario <scenario>    # paid model calls; SCOPE must be running
 bash scripts/run_scenario.sh <scenario>
 ```
 
-`<thread.json>` holds the thread as `{"post": {...}, "comments": [...]}`; three examples are in `failure_replay/threads/`.
+`<thread.json>` holds the thread as `{"post": {...}, "comments": [...]}`; five examples are in `bridge/simulator/threads/`.
 `<id>` is the SCOPE session of the before run. Its other forms:
 
 ```bash
-bash scripts/create_agents.sh <thread.json> <analysis.json>     # paid; the failures from a file: failure_replay/failure_replay.py analyse
-bash scripts/create_agents.sh --split <folder>                  # agents from <handle>.md texts that exist already, no model call
-bash scripts/create_agents.sh --render <scenario>               # the scenario's files again, after editing its personas.json, no model call
+uv run scripts/create_agents.py <thread.json> <failures.json>     # paid; the failures from a file of extract_failures.py
+uv run scripts/create_agents.py --split <folder>                  # agents from <handle>.md texts that exist already, no model call
+uv run scripts/create_agents.py --render <scenario>               # the scenario's files again, after editing its personas.json, no model call
 ```
 
-| File in `hermes/agents/<id>/` | Holds |
+| File in `agents/hermes/<id>/` | Holds |
 | :--- | :--- |
 | `SOUL.md` | Who the agent is, how it talks, what it always and never does, and what it does when unsure, in every chat |
 | `skills/discussion-topic/SKILL.md` | What it knows and thinks about the thread's topic, and what it does not know |
@@ -160,25 +163,28 @@ load refuses to start. The model is Opus 5.5 unless `PERSONA_SKILL_MODEL` is set
 
 A new scenario appears in SCOPE under `moltbook-sim-personas`. To file it under `corpus-after-protocol`, set
 `OBSERVE_APP_NAME` in `scenarios/<scenario>/scenario.env` before the run. `--render` writes that file again, so set the name
-again after it. What each file of the persona service does is in [`bridge/personas/README.md`](bridge/personas/README.md).
+again after it. What each file of the persona service does is in [`bridge/simulator/README.md`](bridge/simulator/README.md).
 
-### Live run, without ACCORD and CONCORD
+### Live run in five steps, without ACCORD and CONCORD
 
-The same agents discuss the post again, as in the original thread: all run at the same time and decide themselves whom to answer. SCOPE
-must be running, no other agents may be up, and the thread's agents must be in `hermes/agents/` (those of the three example threads are).
-Nothing is published. The model calls of the agents and of SCOPE are paid:
+Do agents made from a thread fail like the original authors? Each step is one command; `--help` shows its options. SCOPE must be
+running, except for steps 1 and 5. Nothing is published.
 
-```bash
-bash scripts/run_conversation.sh failure_replay/threads/015.json    # --app NAME: another SCOPE application than moltbook-skills
-```
+| Step | Command | Costs |
+| :--- | :--- | :--- |
+| 1. Make the agents from a thread | `uv run scripts/create_agents.py bridge/simulator/threads/015.json <failures.json>` | Model calls |
+| 2. Run the live conversation | `uv run scripts/run_conversation.py bridge/simulator/threads/015.json` | Model calls and SCOPE's analysis |
+| 3. Send a thread to SCOPE | `uv run scripts/ingest_thread.py bridge/simulator/threads/015.json` | SCOPE's analysis |
+| 4. Save its failures | `uv run scripts/extract_failures.py <application>_<session id>` | Free |
+| 5. Compare them with the original's | `uv run scripts/compare_failures.py <original.json> <live run.json>` | Free |
 
-It holds the conversation, sends it to SCOPE, waits for the analysis, and writes `conversation.json` and `failures.json` to
-`conversations/<thread>-<time>/`. The agents use `AGENT_LLM_MODEL`, so set the same model for runs you want to compare. The failures of
-any other analysed session (needs `pip install requests`, no model call; SCOPE's address as above):
-
-```bash
-SCOPE_API_URL=http://localhost:8080 python3 scripts/export_failures.py <application> <session id> failures.json
-```
+- For the original thread, do steps 3 and 4 first: step 1 needs its failures. `ingest_thread.py --extract` does both at once. The agents of
+  the five example threads are already in `agents/hermes/`, so step 1 is only for a new thread.
+- Step 2 does steps 3 and 4 for the new conversation by itself. All its agents run at the same time and decide themselves whom to
+  answer. No other agents may be up. The agents use `AGENT_LLM_MODEL`: set the same model for runs you compare.
+- The failures are in `cognitive_failures/<application>_<session id>.json`. A live run also has a copy in `conversations/<thread>-<time>/`,
+  next to `conversation.json`.
+- To use another settings file than `.env`, put `ENV_FILE=<path>` before a command.
 
 ## 5. Check and stop
 
@@ -224,7 +230,6 @@ state).
 ## 7. Tests
 
 ```bash
-pip install -r bridge/requirements.txt -r bus/requirements.txt   # some tests need the tracing packages
-for t in bridge/tests/test_*.py bus/tests/test_bus_core.py bus/tests/test_app.py hermes/tests/test_accord.py hermes/tests/test_concord.py hermes/tests/test_scope_marker.py; do OTEL_EXPORTER_OTLP_TIMEOUT=0.2 python3 "$t" || echo "FAILED: $t"; done
-docker compose exec -T financeguard /opt/hermes/.venv/bin/python - < hermes/tests/test_adapter_turns.py   # needs the stack running
+for t in bridge/tests/test_*.py bus/tests/test_bus_core.py bus/tests/test_app.py agents/tests/test_accord.py agents/tests/test_concord.py agents/tests/test_scope_marker.py; do OTEL_EXPORTER_OTLP_TIMEOUT=0.2 uv run "$t" || echo "FAILED: $t"; done
+docker compose exec -T financeguard /opt/hermes/.venv/bin/python - < agents/tests/test_adapter_turns.py   # needs the stack running
 ```

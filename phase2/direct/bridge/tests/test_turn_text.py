@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 from tracing import turn_text as T  # noqa: E402
 
 DIRECT = os.path.join(HERE, "..", "..")
-PLUGIN_COPY = os.path.join(DIRECT, "hermes", "agents", "common", "plugins", "scope_observe", "turn_text.py")
+PLUGIN_COPY = os.path.join(DIRECT, "agents", "hermes", "common", "plugins", "scope_observe", "turn_text.py")
 MARKER = "[scope-session: app_123 trace=3618bde98923331540ed97d1c3bdc930 parent=dad182d100c7fb31]"
 FAILS = []
 
@@ -27,7 +27,7 @@ def check(name, ok, detail=""):
 
 
 def plugin_accord():
-    path = os.path.join(DIRECT, "hermes", "agents", "common", "plugins", "ioc_protocol", "accord.py")
+    path = os.path.join(DIRECT, "agents", "hermes", "common", "plugins", "ioc_protocol", "accord.py")
     spec = importlib.util.spec_from_file_location("ioc_accord_for_test", path)
     mod = importlib.util.module_from_spec(spec)
     sys.path.insert(0, os.path.dirname(path))

@@ -1,4 +1,4 @@
-# Allow-list: only the bridge runtime enters the image. personas/ is mounted by the scripts that use it.
+# Allow-list: only the bridge runtime enters the image. simulator/ is mounted by the scripts that use it.
 *
 !run_bridge.py
 !bridge_service.py

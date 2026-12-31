@@ -8,10 +8,9 @@ Checks that
   (`scope_ingest.comment_inputs`) on every comment span and nothing of the labels anywhere (his leak guard);
 * the receipt is valid in his own format, with one receipt turn per agent span (his scorer's span check).
 
-Needs the Observe SDK and his code, so run it in the bridge image with phase2/scope_integration/poc mounted:
+Needs the Observe SDK and his code (phase2/scope_integration/poc):
 
-    docker run --rm -v <direct dir>/bridge:/w -v <repo>/phase2/scope_integration/poc:/scope_integration:ro -w /w \
-        --entrypoint python ioc-direct-bridge:latest tests/test_track_a.py
+    uv run bridge/tests/test_track_a.py
 """
 import json
 import os
@@ -20,6 +19,9 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+POC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scope_integration", "poc")
+if os.path.isdir(POC):   # in the repository; the bridge image has it mounted
+    os.environ.setdefault("TRACK_A_ROOT", os.path.abspath(POC))
 os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true",
                   OBSERVE_SESSION_END_DELAY="0", OBSERVE_REALTIME_OBSERVABILITY_ENABLED="false")
 from tracing import scope_ingest  # noqa: E402

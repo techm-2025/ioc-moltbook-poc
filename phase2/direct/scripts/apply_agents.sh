@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Apply the tracked agent definitions in ./hermes/agents (and the vendored protocol files in ./vendor) to the 4 Hermes agents.
+# Apply the tracked agent definitions in ./agents/hermes (and the vendored protocol files in ./vendor) to the 4 Hermes agents.
 #
-# Each agent's container re-applies ./hermes/agents on every boot (hermes/agent-seed.sh, installed
+# Each agent's container re-applies ./agents/hermes on every boot (agents/agent-seed.sh, installed
 # as /etc/cont-init.d/03-agent-seed), so all this script has to do is rebuild the image if
 # needed, recreate the agents, and verify the result.
 #

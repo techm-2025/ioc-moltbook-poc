@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline test of the persona service's scenarios (bridge/personas/scenario.py): what scenario.env and compose.yml hold, the
+"""Offline test of the persona service's scenarios (bridge/simulator/personas/scenario.py): what scenario.env and compose.yml hold, the
 file layout, and what is never replaced without force. No LLM, bus or Moltbook call is made.
 
     python3 bridge/tests/test_scenario.py
@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from personas import persona_service as ps, scenario as sc  # noqa: E402
+from simulator.personas import persona_service as ps, scenario as sc  # noqa: E402
 
 SAVED = HERE / "fixtures" / "persona_render.txt"
 DOC = {"post": {"id": "p-persona-1", "title": "Should a backup job run when its restore test is stale?", "submolt": "ops",
@@ -48,7 +48,7 @@ class FilesTest(unittest.TestCase):
         self.root = Path(tmp.name)
         for p in DOC["personas"]:
             for name in ("SOUL.md", "skills/discussion-topic/SKILL.md"):
-                path = self.root / "hermes/agents" / p["id"] / name
+                path = self.root / "agents/hermes" / p["id"] / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("written once\n")
 
@@ -65,7 +65,7 @@ class FilesTest(unittest.TestCase):
             self.assertEqual([str(Path(p).relative_to(self.root)) for p in written],
                              ["scenarios/backup1/compose.yml", "scenarios/backup1/scenario.env"])
         self.assertEqual(re.findall(r"127\.0\.0\.1:(\d+):9119", Path(written[0]).read_text()), ["8671", "8672"])
-        self.assertEqual({p.read_text() for p in self.root.glob("hermes/agents/**/*.md")}, {"written once\n"})
+        self.assertEqual({p.read_text() for p in self.root.glob("agents/hermes/**/*.md")}, {"written once\n"})
 
     def test_render_command(self):
         sc.save_doc(DOC, str(self.root), "backup1")

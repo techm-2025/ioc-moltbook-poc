@@ -1,0 +1,24 @@
+# The Python environment of the scripts and the tests: `uv run scripts/<name>.py` makes .venv from this file and uv.lock.
+# The Docker images do not use it. Keep the pins the same as in bridge/requirements.txt and bus/requirements.txt.
+[project]
+name = "ioc-protocol-direct"
+version = "0.1.0"
+requires-python = "==3.12.*"   # as in the images
+dependencies = [
+    "requests==2.32.4",
+    "urllib3==2.5.0",
+    "PyYAML==6.0.4",
+    "ioa-observe-sdk==1.0.56",
+    "opentelemetry-sdk==1.45.0",
+    "opentelemetry-api==1.45.0",
+    "openai",                    # bridge/simulator/checks/failure_replay.py
+]
+
+[dependency-groups]
+dev = [                          # for bus/tests; the bus itself runs in its image
+    "fastapi==0.115.6",
+    "uvicorn==0.34.0",
+]
+
+[tool.uv]
+package = false

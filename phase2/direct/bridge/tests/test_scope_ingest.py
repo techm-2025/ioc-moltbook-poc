@@ -25,6 +25,7 @@ import json
 import os
 import time
 import sys
+import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 os.environ.update(OTLP_HTTP_ENDPOINT="http://127.0.0.1:9", OBSERVE_ENABLED="true", OBSERVE_TRACE_CONTENT="true",
@@ -317,5 +318,27 @@ def report(checks) -> int:
     return 1 if failed else 0
 
 
+class ThreadFiles(unittest.TestCase):
+    """read_thread: every kind of thread file gives the same post and comments, and a broken one is refused before SCOPE is paid."""
+    POST = {"id": "p", "title": "T", "content": "B", "author": "x", "created_at": "2026-01-01T00:00:00Z"}
+    REPLY = {"id": "a", "parent_id": "p", "author": "y", "content": "One.", "created_at": "2026-01-01T00:01:00Z"}
+
+    def test_the_kinds(self):
+        want = scope_ingest.read_thread({"post": self.POST, "comments": [self.REPLY]})
+        self.assertEqual([c["id"] for c in want[1]], ["a"])
+        self.assertEqual(scope_ingest.read_thread({**self.POST, "comments": [self.REPLY]}), want)
+        corpus = {"root_post": {"post_id": "p", "title": "T", "content": "B", "author_handle": "x", "created_at_utc": self.POST["created_at"]},
+                  "turns": [{"comment_id": "a", "parent_id": None, "author_handle": "y", "content": "One.", "created_at_utc": self.REPLY["created_at"]}],
+                  "ground_truth": {"code": "SECRET LABEL"}}
+        self.assertEqual(scope_ingest.read_thread(corpus), want)
+
+    def test_refused(self):
+        for bad in ({}, {"post": self.POST, "comments": []}, {"post": {**self.POST, "author": ""}, "comments": [self.REPLY]},
+                    {"post": self.POST, "comments": [{**self.REPLY, "content": ""}]}):
+            with self.assertRaises(ValueError):
+                scope_ingest.read_thread(bad)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    ok = unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(ThreadFiles)).wasSuccessful()
+    sys.exit(main() or not ok)

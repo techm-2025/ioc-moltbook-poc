@@ -18,7 +18,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 BRIDGE = os.path.dirname(HERE)
 DIRECT = os.path.dirname(BRIDGE)
-PLUGIN_COPY = os.path.join(DIRECT, "hermes", "agents", "common", "plugins", "scope_observe", "span_recorder.py")
+PLUGIN_COPY = os.path.join(DIRECT, "agents", "hermes", "common", "plugins", "scope_observe", "span_recorder.py")
 sys.path.insert(0, BRIDGE)
 
 from tracing import span_recorder  # noqa: E402
@@ -183,7 +183,7 @@ class CopyTest(unittest.TestCase):
     @unittest.skipUnless(os.path.exists(PLUGIN_COPY), "plugin copy not mounted")
     def test_plugin_copy_is_identical(self):
         self.assertTrue(filecmp.cmp(os.path.join(BRIDGE, "tracing", "span_recorder.py"), PLUGIN_COPY, shallow=False),
-                        "hermes/.../scope_observe/span_recorder.py must stay identical to bridge/tracing/span_recorder.py")
+                        "agents/.../scope_observe/span_recorder.py must stay identical to bridge/tracing/span_recorder.py")
 
 
 if __name__ == "__main__":

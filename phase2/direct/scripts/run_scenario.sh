@@ -38,7 +38,7 @@ if [ "$SCOPE_AGENT_TURNS" = "bridge" ]; then export AGENT_OBSERVE_ENABLED=false;
 echo "SCOPE agent turns: recorded by the ${SCOPE_AGENT_TURNS}"
 IFS=, read -r -a AGENTS <<< "$AGENT_HANDLES"
 for a in "${AGENTS[@]}"; do
-  [ -f "hermes/agents/$a/SOUL.md" ] || { echo "missing persona hermes/agents/$a/SOUL.md" >&2; exit 1; }
+  [ -f "agents/hermes/$a/SOUL.md" ] || { echo "missing persona agents/hermes/$a/SOUL.md" >&2; exit 1; }
 done
 
 DC=(docker compose -f docker-compose.yml -f "$DIR/compose.yml")
