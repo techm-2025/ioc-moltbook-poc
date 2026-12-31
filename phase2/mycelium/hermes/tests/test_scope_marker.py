@@ -74,6 +74,7 @@ base.BasePlatformAdapter, base.MessageEvent, base.SendResult = _Base, _Event, _E
 base.MessageType = types.SimpleNamespace(TEXT="text")
 sys.modules.update({"gateway": gateway, "gateway.config": config, "gateway.platforms": platforms,
                     "gateway.platforms.base": base})
+load("answered", os.path.join(PLUGINS, "mycelium", "answered.py"))
 adapter_mod = load("mycelium_adapter_under_test", os.path.join(PLUGINS, "mycelium", "adapter.py"))
 
 

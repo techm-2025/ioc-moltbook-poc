@@ -28,6 +28,7 @@ def register(ctx) -> None:  # noqa: ANN001 — ctx is hermes-typed
     Lazy-imports the adapter module so plugin import is cheap when only
     metadata is being read (``hermes plugins list``).
     """
+    from . import answered
     from .adapter import MyceliumRoomAdapter
 
     ctx.register_platform(
@@ -40,6 +41,8 @@ def register(ctx) -> None:  # noqa: ANN001 — ctx is hermes-typed
         ),
         emoji="🌿",
     )
+    for hook in (answered.pre_api_request, answered.post_tool_call):   # one post per turn, see answered.py
+        ctx.register_hook(hook.__name__, hook)
     logger.info("mycelium-room platform registered")
 
 

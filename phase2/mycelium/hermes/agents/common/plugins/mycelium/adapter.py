@@ -19,7 +19,7 @@ Owns the side-effecting half of the plugin:
   - ``disconnect()`` — cancel every loop task.
   - ``send()`` — shell out to ``mycelium respond`` with the model's reply, routed into
     the task's thread when the inbound turn named one (``metadata["task"]``), into the
-    room otherwise.
+    room otherwise. Dropped when the model already ran ``mycelium respond`` in this turn (answered.py).
   - ``_await_loop`` — inbound delivery: repeatedly run ``mycelium await --json``,
     translate each returned turn's ``digest`` into a hermes ``MessageEvent``.
 
@@ -49,8 +49,9 @@ from gateway.platforms.base import (
 )
 
 try:  # loaded as the `mycelium` plugin package by Hermes, or as a plain module by the tests
-    from . import scope
+    from . import answered, scope
 except ImportError:  # pragma: no cover
+    import answered  # type: ignore[no-redef]
     import scope  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
@@ -255,6 +256,9 @@ class MyceliumRoomAdapter(BasePlatformAdapter):
             return SendResult(success=False, error=f"mycelium-room: malformed chat_id {chat_id!r}")
         room, handle = parts[0], parts[1]
         task = parts[2] if len(parts) > 2 else ""
+        if answered.take(task):
+            logger.info("mycelium-room: %s already answered %s this turn; closing text not posted", handle, task or room)
+            return SendResult(success=True, message_id=None)
 
         cmd = ["mycelium", "respond", "--room", room, "--handle", handle, "--body", content]
         if task:
