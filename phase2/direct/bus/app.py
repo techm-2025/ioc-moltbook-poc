@@ -3,13 +3,12 @@
 CONCORD's transport asks for one thing: every message an agent sends reaches every other agent of
 the run, and nothing loops. This service is that channel: it never reads, reorders or alters a
 message, only assigns a sequence number, stores it, and fans it out. All protocol logic lives in
-the agents and the bridge; this also serves a read-only page (`/`) that shows the negotiation.
+the agents and the bridge. The web page that shows the messages is bridge/ui.
 
     POST /messages        {"from": "<agent id>", "text": "<message exactly as produced>"} -> {"seq": N}
     GET  /messages        ?after=N&limit=500  -> {"messages": [{"seq","from","text","ts"}...], "last": N}
     GET  /stream          ?after=N            -> Server-Sent Events, one JSON message per event (replays after N)
     GET  /health
-    GET  /                the viewer
 
 No authentication: run it on the private compose network and publish its port on 127.0.0.1 only.
 """
@@ -17,18 +16,16 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 from typing import Dict, Optional
 
 from fastapi import FastAPI, Header, HTTPException, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from bus_core import Bus
 
 MAX_BYTES = int(os.getenv("BUS_MAX_MESSAGE_BYTES", str(256 * 1024)))   # the spec's size guideline
 LOG_PATH = os.getenv("BUS_LOG_PATH", "")                               # JSONL file; empty = memory only
-STATIC_DIR = Path(__file__).parent / "static"
 
 
 class Incoming(BaseModel):
@@ -49,7 +46,7 @@ def create_app(log_path: Optional[str] = None) -> FastAPI:
 
     @app.post("/messages")
     async def post_message(body: Incoming, origin: Optional[str] = Header(None)) -> Dict:
-        if origin is not None:       # only browsers send it, and the viewer only reads: another site's page must not write here
+        if origin is not None:       # only browsers send it, and no page of ours writes: another site's page must not write here
             raise HTTPException(status_code=403, detail="the bus takes no messages from web pages")
         if len(body.text.encode("utf-8")) > MAX_BYTES:
             raise HTTPException(status_code=413, detail=f"message larger than {MAX_BYTES} bytes")
@@ -75,10 +72,6 @@ def create_app(log_path: Optional[str] = None) -> FastAPI:
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-
-    @app.get("/")
-    async def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
 
     return app
 

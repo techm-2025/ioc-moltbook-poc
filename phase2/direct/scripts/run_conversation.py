@@ -65,12 +65,13 @@ def hold(file):
     held = False
     try:
         print(f"Starting {len(agents)} agents: {' '.join(agents)}", flush=True)
-        common.compose(*stack, "up", "-d", "bus", *agents)
+        common.compose(*stack, "up", "-d", "bus", "ui", *agents)
+        print(f"Watch it live: http://localhost:{os.getenv('UI_PORT') or 8090}", flush=True)
         for agent in agents:
             wait_connected(agent)
         time.sleep(5)   # "connected" is logged just before an agent starts to read the bus
-        bus = f"http://localhost:{os.getenv('BUS_PORT') or 8090}"
-        print(f"The conversation (live: {bus})", flush=True)
+        bus = f"http://localhost:{os.getenv('BUS_PORT') or 8091}"
+        print("The conversation", flush=True)
         conversation.converse(thread, out, HttpBus(bus))
         held = True
     finally:

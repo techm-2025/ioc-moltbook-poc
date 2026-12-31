@@ -40,13 +40,13 @@ else
   [ -f .env ] || { echo "No .env found in $(pwd); copy .env.example to .env first." >&2; exit 1; }
   . scripts/lib.sh
   # Read, not run: .env is no shell script, and an unquoted value with a space or a $ would break or change here.
-  for v in BUS_PORT {FINANCEGUARD,CAREERMAX,STUDENTLIFE,RISKANALYST}_PORT HERMES_DASHBOARD_{USER,PASSWORD} MOLTBOOK_BASE_URL \
+  for v in {UI,BUS}_PORT {FINANCEGUARD,CAREERMAX,STUDENTLIFE,RISKANALYST}_PORT HERMES_DASHBOARD_{USER,PASSWORD} MOLTBOOK_BASE_URL \
            MOLTBOOK_API_KEY{,_FINANCEGUARD,_CAREERMAX,_STUDENTLIFE,_RISKANALYST}; do
     x=$(file_setting "$v" .env); [ -z "$x" ] || printf -v "$v" '%s' "$x"
   done
 fi
 
-BUS_PORT="${BUS_PORT:-8090}"
+UI_PORT="${UI_PORT:-8090}"; BUS_PORT="${BUS_PORT:-8091}"
 START="docker compose up -d"; APPLY="scripts/apply_agents.sh"
 [ -n "$SCENARIO" ] && START="scripts/run_scenario.sh $SCENARIO --up-only" && APPLY="scripts/run_scenario.sh $SCENARIO --down, then --up-only"
 DASH_USER="${HERMES_DASHBOARD_USER:-admin}"
@@ -67,11 +67,11 @@ agent_port() {  # host port of an agent's dashboard
 }
 
 if [ $IN_DOCKER = 1 ]; then
-  BUS_URL=http://bus:8080
+  BUS_URL=http://bus:8080; UI_URL=http://ui:8080
   agent_url() { echo "http://$1:9119"; }            # compose service name, container port
   where() { echo "$1"; }
 else
-  BUS_URL=http://127.0.0.1:$BUS_PORT
+  BUS_URL=http://127.0.0.1:$BUS_PORT; UI_URL=http://127.0.0.1:$UI_PORT
   agent_url() { echo "http://127.0.0.1:$(agent_port "$1")"; }
   where() { echo "$1 (:$(agent_port "$1"))"; }
 fi
@@ -99,7 +99,7 @@ run_checks() {
   if [ $IN_DOCKER = 0 ]; then
     hdr "1. Containers"
     # A scenario run has no bridge container of its own: run_scenario.sh starts one for the run and removes it.
-    for c in ioc_direct_bus "${AGENTS[@]/#/ioc_direct_spoke_}" $([ -n "$SCENARIO" ] || echo ioc_direct_bridge); do
+    for c in ioc_direct_bus ioc_direct_ui "${AGENTS[@]/#/ioc_direct_spoke_}" $([ -n "$SCENARIO" ] || echo ioc_direct_bridge); do
       st=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}} {{.RestartCount}}' "$c" 2>/dev/null)
       if [ "$c" = ioc_direct_bridge ]; then            # the watcher may be off on purpose, and starting it answers posts publicly
         case "$st" in ''|created*|exited*|paused*)
@@ -116,12 +116,12 @@ run_checks() {
     done
   fi
 
-  hdr "2. CONCORD bus"
+  hdr "2. Bus and web page"
   h=$(get "$BUS_URL/health")
   if printf '%s' "$h" | grep -q '"ok":true'; then ok "Bus /health ok ($(printf '%s' "$h" | grep -o '"last":[0-9]*' | cut -d: -f2) messages so far)"
   else bad "Bus /health not ok" "docker compose logs --tail 50 bus"; fi
-  [ "$(code "$BUS_URL/")" = 200 ] && ok "Viewer responds (host port $BUS_PORT)" \
-    || bad "Viewer not reachable (host port $BUS_PORT)" "docker compose logs --tail 50 bus"
+  [ "$(code "$UI_URL/")" = 200 ] && ok "Web page responds (host port $UI_PORT)" \
+    || bad "Web page not reachable (host port $UI_PORT)" "docker compose logs --tail 50 ui"
 
   hdr "3. Hermes agents"
   body="{\"provider\":\"basic\",\"username\":\"$(json_escape "$DASH_USER")\",\"password\":\"$(json_escape "${HERMES_DASHBOARD_PASSWORD:-}")\"}"
@@ -184,7 +184,7 @@ remote_checks() {
 
 print_links() {
   printf '\n%sWhat you can open%s\n' "$B" "$N"
-  printf '  %-34s %s\n' "POC UI (live negotiation)" "http://localhost:$BUS_PORT"
+  printf '  %-34s %s\n' "Web page (live runs)" "http://localhost:$UI_PORT"
   printf '  %-34s %s\n' "Bus API (messages, JSON)" "http://localhost:$BUS_PORT/messages"
   for a in "${AGENTS[@]}"; do
     printf '  %-34s %s\n' "Hermes dashboard: $a" "http://localhost:$(agent_port "$a")   (status: /api/status)"

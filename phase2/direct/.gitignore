@@ -25,7 +25,9 @@ scope_triggers/
 corpus_runs/
 
 # Live conversations (scripts/run_conversation.py)
-conversations/
+conversations/*
+!conversations/.gitkeep
 
 # SCOPE's failures, one file per session (scripts/extract_failures.py)
-cognitive_failures/
+cognitive_failures/*
+!cognitive_failures/.gitkeep

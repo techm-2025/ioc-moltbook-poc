@@ -53,10 +53,16 @@ class Scripts(unittest.TestCase):
             self.assertEqual("[FAIL]" in line, failed, line)
 
     def test_the_health_check_reads_env_and_does_not_run_it(self):
-        out, _ = self.run_script("scripts/healthcheck.sh", env_file="A=$(touch ran)\nHERMES_DASHBOARD_USER=two words\nBUS_PORT=8123  # mine\n")
+        out, _ = self.run_script("scripts/healthcheck.sh", env_file="A=$(touch ran)\nHERMES_DASHBOARD_USER=two words\nUI_PORT=8123  # mine\n")
         self.assertFalse((self.root / "ran").exists())
         self.assertIn("user 'two words'", out)
         self.assertIn("http://localhost:8123\n", out)
+
+    def test_the_page_and_the_bus_need_two_ports(self):
+        (self.root / "log").touch()
+        out, calls = self.run_script("scripts/up.sh", env_file="BUS_PORT=8090\n")   # the page's port was called BUS_PORT before
+        self.assertIn("are both 8090", out)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

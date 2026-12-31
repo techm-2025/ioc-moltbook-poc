@@ -68,7 +68,7 @@ class Forum:
         self._publish(json.dumps({"run": self.run, **message}, ensure_ascii=False))
 
     def open(self):
-        self.publish(forum=0, by=persona_id(self.post["author"]), author=self.post["author"], reply_to=None,
+        self.publish(forum=0, post=self.post["id"], by=persona_id(self.post["author"]), author=self.post["author"], reply_to=None,
                      text=f"{self.post['title']}\n\n{self.post['content']}")
 
     def on_agent(self, agent, answer):

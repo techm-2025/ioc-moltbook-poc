@@ -88,7 +88,7 @@ Keep `BRIDGE_STATE_PATH` in that command. Without it the post is marked as handl
 
 | Open | Address |
 | :--- | :--- |
-| Live view of the discussion | http://localhost:8090 |
+| Every post in three versions: Original Post, Agents with Skill (the live run), and Agents with IOC-Protocol (ACCORD and CONCORD) | http://localhost:8090 (one post: `/?post=<post id>`) |
 | Agent dashboards (user `admin`) | http://localhost:8641 financeguard, `:8645` careermax, `:8643` studentlife, `:8644` riskanalyst |
 | SCOPE | http://localhost:8080 > Applications > `moltbook-direct-poc` |
 
@@ -182,6 +182,8 @@ running, except for steps 1 and 5. Nothing is published.
   the five example threads are already in `agents/hermes/`, so step 1 is only for a new thread.
 - Step 2 does steps 3 and 4 for the new conversation by itself. All its agents run at the same time and decide themselves whom to
   answer. No other agents may be up. The agents use `AGENT_LLM_MODEL`: set the same model for runs you compare.
+- Watch step 2 at http://localhost:8090: each comment appears as soon as it is published, next to the original thread and the newest run
+  with ACCORD and CONCORD of the same post. The page shows SCOPE's failures of a version once step 4 has saved them.
 - The failures are in `cognitive_failures/<application>_<session id>.json`. A live run also has a copy in `conversations/<thread>-<time>/`,
   next to `conversation.json`.
 - To use another settings file than `.env`, put `ENV_FILE=<path>` before a command.
@@ -190,7 +192,7 @@ running, except for steps 1 and 5. Nothing is published.
 
 ```bash
 bash scripts/healthcheck.sh          # check the stock stack
-docker compose logs -f bridge        # follow the bridge (or bus, or an agent)
+docker compose logs -f bridge        # follow the bridge (or bus, ui, or an agent)
 bash scripts/down.sh                 # stop everything, scenario agents and SCOPE included; data is kept
 bash scripts/down.sh --keep-scope    # leave SCOPE running
 ```

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Panel negotiation</title>
+<title>Moltbook thread</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
@@ -16,7 +16,7 @@
   body { margin:0; font:15px/1.5 var(--sans); color:var(--ink); font-variant-numeric:tabular-nums; }
   summary, select, button { outline-offset:2px; }
   :focus-visible { outline:2px solid var(--focus); }
-  .wrap { max-width:1080px; margin:0 auto; padding:0 20px 56px; }
+  .wrap { max-width:1080px; margin:0 auto; padding:0 20px 56px; } .wrap.all { max-width:2000px; padding-bottom:0; }
 
   header.top { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:18px 0 12px; }
   header.top h1 { font:600 15px/1 var(--sans); margin:0; }
@@ -39,8 +39,9 @@
   .w .cap { color:var(--soft); font-size:13.5px; }
   .w .more { margin-top:auto; padding-top:6px; color:var(--focus); font-size:13.5px; font-weight:600; }
   .s12 { grid-column:span 12; } .s6 { grid-column:span 6; } .s4 { grid-column:span 4; } .s3 { grid-column:span 3; }
-  @media (max-width:900px) { .s3 { grid-column:span 6; } .s4 { grid-column:span 6; } .s6 { grid-column:span 12; } }
-  @media (max-width:560px) { .s3, .s4 { grid-column:span 12; } .wrap { padding:0 14px 40px; } }
+  @container (max-width:900px) { .s3 { grid-column:span 6; } .s4 { grid-column:span 6; } .s6 { grid-column:span 12; } }
+  @container (max-width:560px) { .s3, .s4 { grid-column:span 12; } }
+  @media (max-width:560px) { .wrap { padding:0 14px 40px; } }
   .dot { width:10px; height:10px; border-radius:50%; flex:none; display:inline-block; }
 
   /* verdict widget */
@@ -105,7 +106,7 @@
   .sct td.mn { font-weight:700; } .sct tr.win td:first-child { color:var(--ink); font-weight:700; }
   .sct tr.grp td { font:600 11px var(--sans); letter-spacing:.06em; color:var(--faint); padding:8px 6px 2px; text-align:left; }
   .lg { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--soft); } .lg i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
-  @media (max-width:560px) { .fx { grid-template-columns:1fr; } }
+  @container (max-width:560px) { .fx { grid-template-columns:1fr; } }
 
   /* agent cards */
   .agent .nm { display:flex; align-items:center; gap:8px; font-weight:600; }
@@ -122,7 +123,17 @@
   .dh { position:sticky; top:0; z-index:5; display:flex; justify-content:space-between; align-items:center; padding:12px 20px; background:var(--fog); border-bottom:1px solid var(--rule); }
   .dh b { font-size:15px; }
   .dh button { font:inherit; background:var(--paper); border:1px solid var(--rule); border-radius:8px; padding:6px 14px; cursor:pointer; }
-  #dbody { padding:4px 20px 28px; }
+  #dbody { padding:4px 20px 28px; container-type:inline-size; }
+
+  /* ---------- the three versions of a post ---------- */
+  .about { margin:0 0 14px; color:var(--soft); font-size:13.5px; overflow-wrap:anywhere; } .about b { display:block; color:var(--ink); font:400 22px/1.3 var(--serif); }
+  .col { display:flex; flex-direction:column; min-width:0; margin:0; }
+  .ch { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding-bottom:10px; border-bottom:1px solid var(--rule); font-size:13.5px; color:var(--soft); }
+  .ch h2 { margin:0; font:600 16px/32px var(--sans); color:var(--ink); } .ch select { width:auto; padding:3px 8px; } .ch .found { flex-basis:100%; } .ch .found b { color:var(--ink); }
+  .cb { container-type:inline-size; min-width:0; }
+  .all main { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:28px; }
+  .wrap.all { height:100vh; display:flex; flex-direction:column; } .all main { flex:1; min-height:0; } .all .col { min-height:0; } .all .cb { flex:1; overflow-y:auto; padding-right:6px; }
+  @media (max-width:1099px) { [data-show=all] { display:none; } }
 
   /* shared detail content (tables, strips) */
   section { margin-top:26px; }
@@ -170,13 +181,14 @@
   .empty { color:var(--soft); padding:28px 0; }
 
   /* ---------- view toggle ---------- */
+  [hidden] { display:none !important; }
   .vt { display:inline-flex; background:var(--paper); border:1px solid var(--rule); border-radius:99px; padding:3px; }
   .vt button { border:0; background:transparent; color:var(--soft); font:inherit; font-size:13.5px; padding:5px 14px; border-radius:99px; cursor:pointer; }
   .vt button[aria-selected="true"] { background:var(--ink); color:#fff; }
 
   /* ---------- chat view ---------- */
   .chatlayout { display:grid; grid-template-columns:150px minmax(0,1fr) 270px; gap:22px; margin-top:16px; align-items:start; }
-  @media (max-width:980px) { .chatlayout { grid-template-columns:minmax(0,1fr); } .rail, .board { display:none; } }
+  @container (max-width:980px) { .chatlayout { grid-template-columns:minmax(0,1fr); } .rail, .board { display:none; } }
   .rail { position:sticky; top:16px; font-size:13.5px; } .rail h4, .board h4 { margin:0 0 8px; font:600 12.5px var(--sans); color:var(--faint); }
   .rail a { display:flex; gap:8px; align-items:center; padding:5px 0; color:var(--soft); text-decoration:none; } .rail a i { width:10px; height:10px; border-radius:50%; border:2px solid var(--rule); flex:none; }
   .rail a.done i { background:var(--c); border-color:var(--c); } .rail a.now i { border-color:var(--warn); } .rail a.now { color:var(--ink); font-weight:600; } .rail .gap { height:14px; }
@@ -192,10 +204,6 @@
   .board tr.lead td.o { color:var(--ink); font-weight:600; }
   .board .lg { display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; font-size:11.5px; color:var(--faint); } .board .lg span { display:inline-flex; gap:4px; align-items:center; }
   .board .lg i { width:10px; height:10px; border-radius:2px; display:inline-block; } .board .lg i.self { box-shadow:inset 0 0 0 1.5px rgba(28,39,51,.55); }
-  .board details { border-top:1px solid var(--rule); margin-top:8px; } .board details summary { margin:0; padding:6px 0; display:flex; gap:8px; color:var(--ink); list-style:none; }
-  .board details summary::-webkit-details-marker { display:none; } .board details summary::before { content:"▸"; color:var(--faint); } .board details[open] summary::before { content:"▾"; }
-  .board details summary::after { content:attr(data-s); margin-left:auto; font-weight:600; white-space:nowrap; }
-  .board details .kv:first-of-type { margin-top:0; }
   .chat { display:flex; flex-direction:column; gap:12px; padding-bottom:60px; min-width:0; }
   .divider { position:sticky; top:0; z-index:10; background:var(--fog); display:flex; align-items:center; gap:12px; margin:14px 0 0; padding:9px 0; font-size:13.5px; color:var(--soft); scroll-margin-top:0; }
   .divider::before, .divider::after { content:""; flex:1; height:1px; background:var(--rule); } .divider b { color:var(--c); font-weight:600; } .divider span { color:var(--faint); }
@@ -228,18 +236,33 @@
   .cverdict .big { font:400 24px/1.3 var(--serif); margin:10px 0 6px; } .cverdict p { color:var(--soft); margin:0 0 12px; }
   .vgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px 16px; border-top:1px solid var(--rule); padding-top:12px; } .vgrid b { display:block; font:600 20px var(--sans); } .vgrid span { font-size:13px; display:flex; gap:6px; align-items:center; }
   .vgrid .dot { width:9px; height:9px; }
+
+  /* ---------- a conversation without ACCORD and CONCORD ---------- */
+  .thread { max-width:820px; margin-top:16px; } .thread .bubble { white-space:pre-wrap; }
+  .thread .post { background:var(--paper); border:1px solid var(--rule); border-radius:12px; padding:18px 22px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .thread .post .who { display:flex; gap:10px; align-items:center; font-weight:600; font-size:14px; } .thread .who small { color:var(--faint); font-weight:400; }
+  .thread .bar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:14px 0; color:var(--soft); font-size:14px; } .thread a { color:var(--focus); }
+  .thread .msg { max-width:none; margin-top:12px; scroll-margin-top:16px; } .thread .new > .bubble { border-color:var(--focus); }
+  .thread .replies { margin-left:17px; padding-left:16px; border-left:2px solid var(--rule); }
+  @container (max-width:560px) { .thread .replies { margin-left:4px; padding-left:8px; } }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="top">
-    <h1>Panel negotiation</h1>
-    <label>Run <select id="run" aria-label="Choose a run"></select></label>
-    <span class="vt" role="tablist" aria-label="View"><button type="button" role="tab" data-view="accord" aria-selected="true">ACCORD</button><button type="button" role="tab" data-view="concord" aria-selected="false">CONCORD</button><button type="button" role="tab" data-view="summary" aria-selected="false">Summary</button></span>
+    <h1>Moltbook thread</h1>
+    <label>Post <select id="run" aria-label="Choose a post"></select></label>
+    <span class="vt" role="tablist" aria-label="Version"><button type="button" role="tab" data-show="all">All three</button><button type="button" role="tab" data-show="original">Original Post</button><button type="button" role="tab" data-show="live">Agents with Skill</button><button type="button" role="tab" data-show="ioc">Agents with IOC-Protocol</button></span>
     <span class="spacer"></span>
     <span id="conn" class="live"><i></i><span>connecting</span></span>
   </header>
-  <main id="main"><p class="empty">Waiting for the first negotiation. Ask a question on Moltbook and it will appear here.</p></main>
+  <p class="about" id="about">Loading</p>
+  <main id="main">
+    <section class="col" id="original"><div class="ch"><h2>Original Post</h2><span class="found"></span></div><div class="cb"></div></section>
+    <section class="col" id="live"><div class="ch"><h2>Agents with Skill</h2><select aria-label="Choose a run of Agents with Skill"></select><span class="found"></span></div><div class="cb"></div></section>
+    <section class="col" id="ioc"><div class="ch"><h2>Agents with IOC-Protocol</h2><select aria-label="Choose a run of Agents with IOC-Protocol"></select><span class="found"></span>
+      <span class="vt" role="tablist" aria-label="View"><button type="button" role="tab" data-view="accord">ACCORD</button><button type="button" role="tab" data-view="concord">CONCORD</button><button type="button" role="tab" data-view="summary">Summary</button></span></div><div class="cb"></div></section>
+  </main>
 </div>
 <dialog id="dlg" aria-label="Details">
   <div class="dh"><b id="dtitle"></b><button type="button" data-close>Close</button></div>
@@ -258,7 +281,9 @@ const pretty = a => NAMES[a] || a.replace(/^./, c => c.toUpperCase());
 const dotOf = a => `<span class="dot" style="background:${colorOf(a)}"></span>`;
 
 const runs = new Map(), accordMsgs = [];
-let selected = null, picked = false, openKey = null;
+let selected = new URLSearchParams(location.search).get("post"), picked = !!selected, openKey = null;   // the post
+let show = "all", saved = { threads:[], failures:{} };                                                // all | original | live | ioc
+const pickedRun = { live:null, ioc:null };                                                            // null: the newest
 const tabPick = { accord:null, concord:null, pass:null };
 
 /* ================= reading the broadcast messages ================= */
@@ -268,7 +293,14 @@ function parseDoc(text) {
   return doc.querySelector("parsererror") ? null : doc.documentElement;
 }
 const q = (el, sel) => el.querySelector(sel)?.textContent ?? "";
-const getRun = id => { if (!runs.has(id)) runs.set(id, { id, init:null, initSeq:null, t0:null, anchors:{}, cands:[], raw:{}, result:null, cancel:null, msgs:[] }); return runs.get(id); };
+/* The bridge puts [scope-session: <application>_<session id> ... post=<post id>] on the bus before and during a run with ACCORD and CONCORD. */
+let mark = {};
+function ingestMark(m) {
+  const s = m.text.match(/^\[scope-session(-end)?: ([^\]\s]+)/); if (!s) return false;
+  mark = s[1] ? {} : { session:s[2], post:m.text.match(/ post=([\w-]+)/)?.[1] };
+  return true;
+}
+const getRun = id => { if (!runs.has(id)) runs.set(id, { ...mark, id, init:null, initSeq:null, t0:null, anchors:{}, cands:[], raw:{}, result:null, cancel:null, msgs:[] }); return runs.get(id); };
 function ingestAccord(m) {
   const r = m.text.trim().match(/^<accord-(request|reply) (?:to|from)="([^"]+)" id="([^"]+)">\n([\s\S]*)\n<\/accord-\1>$/);
   if (!r) return false;
@@ -360,7 +392,19 @@ function settle02(r, ts) {
     if (k >= r.init.budget) { r.result = { outcome:"BEST_EFFORT", winner:star, by:"bridge", ts }; return; }
   }
 }
+/* A conversation without ACCORD and CONCORD (bridge/conversation.py): "forum" publishes the post (0), each comment (1, 2, ...) and
+   "closed". What the agents send themselves is not shown: the forum repeats it when it publishes it. */
+function ingestForum(m) {
+  if (m.from !== "forum") return false;
+  let d; try { d = JSON.parse(m.text); } catch (e) { return true; }
+  if (d.forum === 0) Object.assign(getRun(d.run), { post:d.post, t0:m.ts, lastTs:m.ts, thread:[] });
+  const r = runs.get(d.run); if (!r?.thread) return true;
+  r.lastTs = m.ts;
+  if (d.forum === "closed") r.closed = true; else r.thread.push({ ...d, ts:m.ts });
+  return true;
+}
 function ingest(m) {
+  if (ingestForum(m) || ingestMark(m)) return;
   if (ingestAccord(m)) return;
   if (ingest02(m)) return;
   let el = parseDoc(m.text); if (!el) return;
@@ -396,10 +440,10 @@ function ingest(m) {
 
 /* ================= numbers derived from a run ================= */
 const fmt = n => n === null || n === undefined || Number.isNaN(n) ? "…" : n.toFixed(2);
-const dur = s => s < 90 ? Math.round(s) + " s" : (s / 60).toFixed(1) + " min";
-const title = r => (r.init?.context.split("\n")[0] || "").replace(/^Moltbook topic:\s*/, "");
+const dur = s => s < 90 ? Math.round(s) + " s" : s < 5400 ? (s / 60).toFixed(1) + " min" : s < 172800 ? (s / 3600).toFixed(1) + " hours" : (s / 86400).toFixed(1) + " days";
+const title = r => r.thread ? r.thread[0].text.split("\n")[0] : (r.init?.context.split("\n")[0] || "").replace(/^Moltbook topic:\s*/, "");
 const desc = r => (r.init?.context.split("\n").find(l => /^Scenario:/.test(l)) || "").replace(/^Scenario:\s*/, "");
-const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit" });
+const clock = ts => new Date(ts * 1000).toLocaleString([], { day:"numeric", month:"short", hour:"2-digit", minute:"2-digit" });
 const agentsOf = r => r.init ? r.init.participants : Object.keys(r.raw);
 const norm = (r, a, cid) => { const an = r.anchors[a], s = r.raw[a]?.[cid]; if (!an || !s || isNaN(s.raw) || an.ideal === an.rej) return null; return Math.min(1, Math.max(0, (s.raw - an.rej) / (an.ideal - an.rej))); };
 function stats(r, cid) {
@@ -752,7 +796,7 @@ function detailFor(r, ctx, key) {
 
 /* ================= chat view ================= */
 const INITIALS = { financeguard:"FG", careermax:"CM", studentlife:"SL", riskanalyst:"RA" };
-const ini = a => INITIALS[a] || a.replace(/^(sim|gen)_/, "").slice(0, 2).toUpperCase();
+const ini = a => INITIALS[a] || a.replace(/^(sim|gen|[a-z]\d+)_/, "").slice(0, 2).toUpperCase();
 const av = a => `<div class="av" style="background:${colorOf(a)}">${esc(ini(a))}</div>`;
 const modMsg = t => `<div class="mod"><span class="tag">Moderator</span>${t}</div>`;
 const bubble = (a, off, inner) => `<div class="msg">${av(a)}<div class="bubble"><div class="who">${esc(pretty(a))}${off ? ` <small>${esc(off)}</small>` : ""}</div>${inner}</div></div>`;
@@ -928,7 +972,7 @@ function concordChat(r, ctx = {}) {
 const A_NAME = { convene:"CONVENE", frame_0:"FRAME", frame_1:"FRAME", ground:"GROUND", clarify:"CLARIFY", verify:"VERIFY" };
 const FRAME_ROUNDS = 2;                                   // MAX_FRAME_ROUNDS of the upstream accord_initiator.py
 function accordBoard(ctx, ag) {
-  const msgs = ctx.accordMsgs; if (!msgs.length) return null;
+  const msgs = ctx.accordMsgs;
   const reqs = msgs.filter(m => m.kind === "request"), reps = msgs.filter(m => m.kind === "reply"), c = ctx.contract;
   const vreq = ag.map(a => reqs.filter(m => m.phase === "verify" && m.agent === a).pop());
   const locked = !!c || (vreq.every(Boolean) && vreq.every(q => reps.some(p => p.phase === "verify" && p.agent === q.agent && p.seq > q.seq)));
@@ -939,16 +983,15 @@ function accordBoard(ctx, ag) {
   const t = reps.length ? Math.max(...reps.map(m => m.ts)) - Math.min(...reqs.map(m => m.ts)) : null;
   const shared = c ? c.atoms.filter(x => !x.single).length : null, flagged = c ? c.glossary.filter(g => g.contested).length : null;
   const kv = (k, v, tip = "") => `<div class="kv"${tip ? ` title="${esc(tip)}"` : ""}><span>${k}</span><b>${v}</b></div>`;
-  const later = locked ? "with CONCORD" : "after LOCK";
-  const brief = c ? `${shared} of ${c.atoms.length} shared · ${flagged} flagged` : `${phase} · FRAME ${frame}`;
-  return { time:t !== null ? dur(t) : "…", html:`<details><summary data-s="${esc(brief)}">ACCORD</summary>` + kv("Phase", phase) + kv("FRAME round", frame) +
-    kv("Shared points", c ? `${shared} of ${c.atoms.length}` : later, c ? "frame points stated by two or more agents independently" : "the contract reaches the viewer with the CONCORD question") +
+  const later = locked ? "…" : "after LOCK";
+  return `<aside class="board" aria-label="ACCORD status"><h4>ACCORD status</h4>` + kv("Phase", phase) + kv("FRAME round", frame) +
+    kv("Shared points", c ? `${shared} of ${c.atoms.length}` : later, c ? "frame points stated by two or more agents independently" : "counted once the contract is complete") +
     kv("Flagged terms", c ? `${flagged} of ${c.glossary.length}` : later, c ? c.glossary.filter(g => g.contested).map(g => g.term).join(", ") : "") +
     kv("Knowledge gaps", c ? `${c.gaps.length}` : later, c ? c.gaps.join("; ") : "") +
     kv("Retries", retried.length ? `${retried.length} (${who.map(ini).join(", ")})` : "0", retried.map(m => `${pretty(m.agent)}: ${A_NAME[m.phase] || m.phase}`).join("; ")) +
-    `</details>` };
+    kv("Time", t !== null ? dur(t) : "…") + `</aside>`;
 }
-function boardHtml(r, ctx) {
+function concordBoard(r) {
   const ag = agentsOf(r), tau = r.init?.tau ?? 0.6, rs = rounds(r), reps = rs.filter(x => x.k > 0).length;
   const done = !!(r.result || r.cancel), winId = r.result?.winner || null, leadId = !done ? rs.filter(x => x.inc).pop()?.inc?.id : null;
   const label = c => c.seed ? `${ini(c.by)} option` : `Round ${c.round}`;
@@ -961,10 +1004,9 @@ function boardHtml(r, ctx) {
     return `<tr class="${win ? "win" : lead ? "lead" : ""}"><td class="o" title="${esc(tip)}">${win ? "✓ " : lead ? "→ " : ""}${esc(label(c))}</td>${cells}${mn}</tr>`;
   }).join("");
   const end = r.result?.ts || r.cancel?.ts, t = (end ?? (r.msgs.length ? r.msgs[r.msgs.length - 1].ts : r.t0)) - r.t0;
-  const acc = ctx ? accordBoard(ctx, ag) : null, ct = r.pending ? "…" : dur(t);
   const legend = `<div class="lg"><span><i style="background:${heat(Math.min(1, tau + 0.25), tau)}"></i>meets bar</span><span><i style="background:${heat(tau * 0.4, tau)}"></i>below bar</span><span><i class="self"></i>own option</span></div>`;
   return `<aside class="board" aria-label="Scoreboard"><h4>Scoreboard <span class="bar">· bar ${tau.toFixed(2)}</span></h4>${r.cands.length ? `<table><thead><tr><th></th>${ag.map(a => `<th title="${esc(pretty(a))}">${esc(ini(a))}</th>`).join("")}<th class="mn" title="lowest score on this option">min</th></tr></thead><tbody>${rows}</tbody></table>${legend}` : `<div class="none">Scores appear as agents rate.</div>`}
-    <div class="kv"><span>Repair rounds</span><b>${reps} of ${r.init?.budget ?? 0}</b></div><div class="kv"><span>Time</span><b>${acc ? `ACCORD ${acc.time} · ` : ""}CONCORD ${ct}</b></div>${acc ? acc.html : ""}</aside>`;
+    <div class="kv"><span>Repair rounds</span><b>${reps} of ${r.init?.budget ?? 0}</b></div><div class="kv"><span>Time</span><b>${r.pending ? "…" : dur(t)}</b></div></aside>`;
 }
 function chatHtml(r, ctx, which) {
   const A = ctx.accordMsgs.length ? accordChat(r, ctx) : null, C = concordChat(r, ctx);
@@ -972,7 +1014,24 @@ function chatHtml(r, ctx, which) {
   if (which === "accord" && !A) return `<p class="empty">No ACCORD messages for this run.</p>`;
   const rail = `<nav class="rail" aria-label="Phases">${which === "accord" ? `<h4>ACCORD</h4>${A.steps.map(link("accord")).join("")}` : `<h4>CONCORD</h4>${C.steps.map(link("concord")).join("")}`}</nav>`;
   const q = which === "accord" ? "" : modMsg(`Question: <q style="quotes:none"><b>${esc(title(r))}</b></q>${r.pending ? "" : `<button type="button" data-open="question">Full question</button>`}${desc(r) ? `<span class="qdesc">${esc(desc(r))}</span>` : ""}`);
-  return `<div class="chatlayout">${rail}<div class="chat" id="chat">${q}${which === "accord" ? A.html : C.html}</div>${boardHtml(r, ctx)}</div>`;
+  return `<div class="chatlayout">${rail}<div class="chat" id="chat">${q}${which === "accord" ? A.html : C.html}</div>${which === "accord" ? accordBoard(ctx, agentsOf(r)) : concordBoard(r)}</div>`;
+}
+
+/* ================= the original thread, or a conversation without ACCORD and CONCORD ================= */
+function originalRun(t) {
+  const at = x => Date.parse(x.created_at) / 1000, comments = [...t.comments].sort((a, b) => at(a) - at(b)), ids = [t.post.id, ...comments.map(c => c.id)];
+  const thread = [{ forum:0, author:t.post.author, text:`${t.post.title}\n\n${t.post.content}`, ts:at(t.post) },
+    ...comments.map((c, i) => ({ forum:i + 1, author:c.author, reply_to:Math.max(0, ids.indexOf(c.parent_id)), text:c.content, ts:at(c) }))];
+  return { id:"o", thread, closed:true, t0:thread[0].ts, lastTs:thread[thread.length - 1].ts };
+}
+function threadHtml(r, authors) {   // authors: of the original, so that everyone has the same colour in both
+  const [post, ...comments] = r.thread, names = [...new Set([...authors, ...r.thread.map(c => c.author)])], palette = [...Object.values(COLORS), ...FALLBACK];
+  const face = c => `<div class="av" style="background:${palette[names.indexOf(c.author) % palette.length]}">${esc(c.author.slice(0, 2).toUpperCase())}</div>`;
+  const newest = comments[comments.length - 1], over = r.closed || [...runs.values()].some(x => x.t0 > r.lastTs) || Date.now() / 1000 - r.lastTs > 600;   // 600: QUIET in conversation.py
+  const show = c => `<div class="msg ${c === newest && !over ? "new" : ""}" id="${r.id}-${c.forum}">${face(c)}<div class="bubble"><div class="who">${esc(c.author)} <small>#${c.forum}${c.reply_to ? ` to #${c.reply_to} ${esc(r.thread[c.reply_to]?.author)}` : ""} · +${dur(Math.max(0, c.ts - r.t0))}</small></div>${esc(c.text)}</div></div>${under(c.forum)}`;
+  const under = n => { const own = comments.filter(c => (c.reply_to || 0) === n); return own.length ? `<div class="${n ? "replies" : ""}">${own.map(show).join("")}</div>` : ""; };
+  return `<div class="thread"><div class="post"><div class="who">${face(post)}${esc(post.author)} <small>original post</small></div><details><summary>Read the post</summary>${esc(post.text.split("\n").slice(1).join("\n").trim())}</details></div>
+    <div class="bar">${r.id === "o" ? "" : `<span class="chip ${r.closed ? "good" : over ? "warn" : ""}">${r.closed ? "Finished" : over ? "Stopped before the end" : "Running"}</span>`}${comments.length} comment${comments.length === 1 ? "" : "s"}, ${dur(r.lastTs - r.t0)}${newest && !over ? ` · <a href="#${r.id}-${newest.forum}">Newest: #${newest.forum} by ${esc(newest.author)}</a>` : ""}</div>${under(0)}</div>`;
 }
 
 /* ================= page ================= */
@@ -981,23 +1040,61 @@ function pendingRun() {
   const lastInit = Math.max(0, ...[...runs.values()].map(x => x.initSeq || 0)), msgs = accordMsgs.filter(a => a.seq > lastInit);
   const opens = msgs.filter(a => a.kind === "request" && a.phase === "convene"); if (!opens.length) return null;
   const task = (opens[opens.length - 1].body.match(/TASK:\s*([\s\S]*?)\n\nSPECIALISTS:/) || [])[1] || "A question is being prepared";
-  return { id:"pending", pending:true, t0:msgs[0].ts, initSeq:null, anchors:{}, cands:[], raw:{}, result:null, cancel:null, msgs:[],
+  return { ...mark, id:"pending", pending:true, t0:msgs[0].ts, at:opens[opens.length - 1].ts, initSeq:null, anchors:{}, cands:[], raw:{}, result:null, cancel:null, msgs:[],
     init:{ from:"bridge", context:task.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&"), x_reject:"", x_ideal:"", participants:[...new Set(msgs.map(m => m.agent))], tau:0.6, budget:0 } };
 }
+/* One entry per post, with its runs, oldest first. A run that does not say its post id belongs to the post with its title. */
+function posts() {
+  const out = new Map(saved.threads.map(t => [t.post.id, { key:t.post.id, name:t.name, title:t.post.title, original:t, live:[], ioc:[], at:0 }]));
+  const pend = pendingRun();
+  for (const r of [...runs.values()].filter(x => x.init || x.thread).concat(pend ? [pend] : []).sort((a, b) => (a.at ?? a.t0) - (b.at ?? b.t0))) {
+    const key = r.post || [...out.values()].find(p => p.title === title(r))?.key || title(r);
+    if (!out.has(key)) out.set(key, { key, title:title(r), live:[], ioc:[] });
+    const p = out.get(key), kind = r.thread ? "live" : "ioc";
+    p[kind].push(r); p.at = r.at ?? r.t0; p.newest = kind; p.title ||= title(r);
+  }
+  return [...out.values()].sort((a, b) => b.at - a.at);
+}
+const put = (el, html) => { if (el.html !== html) el.innerHTML = el.html = html; };
+const wide = matchMedia("(min-width:1100px)");
 function render() {
-  const pend = pendingRun(), list = [...runs.values()].filter(x => x.init).concat(pend ? [pend] : []);
-  if (!list.length) return;
-  if (!picked || !list.find(x => x.id === selected)) selected = list[list.length - 1].id;
-  $("run").innerHTML = list.slice().reverse().map(r => `<option value="${esc(r.id)}" ${r.id === selected ? "selected" : ""}>${r.t0 ? clock(r.t0) : "?"}: ${esc(title(r).slice(0, 56) || r.id.slice(0, 8))}</option>`).join("");
-  document.querySelectorAll(".vt button").forEach(b => b.setAttribute("aria-selected", b.dataset.view === view));
-  const r = list.find(x => x.id === selected); if (!r) return;
-  const ctx = ctxOf(r), live = !(r.result || r.cancel), y = window.scrollY, atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 160;
+  const list = posts(); if (!list.length) { $("about").textContent = "No threads and no runs yet."; return; }
+  if (!picked) selected = list[0].key;
+  const p = list.find(x => x.key === selected || x.name === selected);
+  put($("run"), (p ? "" : `<option selected>${esc(selected)}</option>`) + list.map(x => `<option value="${esc(x.key)}" ${x === p ? "selected" : ""}>${x.name ? esc(x.name) + ": " : ""}${esc(x.title.slice(0, 60))} (${esc(x.key.slice(0, 8))})</option>`).join(""));
+  const now = show !== "all" || wide.matches ? show : p?.newest || "original";
+  document.querySelector(".wrap").classList.toggle("all", now === "all");
+  document.querySelectorAll("[data-show]").forEach(b => b.setAttribute("aria-selected", b.dataset.show === now));
+  document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-selected", b.dataset.view === view));
+  document.querySelectorAll(".col").forEach(c => { c.hidden = !p || (now !== "all" && c.id !== now); });
+  if (!p) { $("about").textContent = `No saved thread and no run has the post ID ${selected}.`; return; }
+  document.title = p.title;
+  put($("about"), `<b>${esc(p.title)}</b>Post ID ${esc(p.key)}`);
+  const original = p.original && originalRun(p.original), authors = original ? original.thread.map(c => c.author) : [];
+  const one = kind => p[kind].find(r => r.id === pickedRun[kind]) || p[kind][p[kind].length - 1];
+  const head = (kind, key) => {
+    const col = $(kind), pick = col.querySelector("select"), f = saved.failures[key];
+    if (pick) { pick.hidden = !p[kind].length; put(pick, p[kind].slice().reverse().map(r => `<option value="${esc(r.id)}" ${r === one(kind) ? "selected" : ""}>${clock(r.t0)}</option>`).join("")); }
+    put(col.querySelector(".found"), !key ? "" : f ? `SCOPE found <b>${f.total}</b> failures, <b>${f.high}</b> with high confidence${f.model ? ` (model ${esc(f.model)})` : ""}` : "No failures from SCOPE are saved for this version.");
+    return col.querySelector(".cb");
+  };
+  put(head("original", original && p.key), original ? threadHtml(original, authors) : `<p class="empty">The original post is not saved in bridge/simulator/threads.</p>`);
+  const talk = one("live"), r = one("ioc");
+  put(head("live", talk?.id), talk ? threadHtml(talk, authors) : `<p class="empty">There is no run of Agents with Skill for this post yet.</p>`);
+  const box = head("ioc", r && (r.session || r.id));
+  $("ioc").querySelector(".vt").hidden = !r;
+  if (!r) { put(box, `<p class="empty">There is no run of Agents with IOC-Protocol for this post yet.</p>`); return; }
+  renderIoc(r, box, now === "all" ? box : document.scrollingElement);
+}
+function renderIoc(r, box, page) {   // page: what scrolls
+  const recent = Date.now() / 1000 - (r.msgs[r.msgs.length - 1]?.ts ?? r.at ?? r.t0) < 600;   // an old run is also unfinished while the page loads it
+  const ctx = ctxOf(r), live = recent && !(r.result || r.cancel), y = page.scrollTop, atBottom = page.clientHeight + y >= page.scrollHeight - 160;
   const dKey = d => (d.closest(".bubble")?.querySelector(".who")?.textContent || d.closest("section")?.querySelector("h2")?.textContent || "") + "|" + (d.querySelector("summary")?.textContent || "");
   const openKeys = new Set(), seen = {};
-  document.querySelectorAll("#main details").forEach(d => { const k = dKey(d); seen[k] = (seen[k] || 0) + 1; if (d.open) openKeys.add(k + "#" + seen[k]); });
-  $("main").innerHTML = view !== "summary" ? chatHtml(r, ctx, view) : (r.pending ? `<p class="empty">The agents are agreeing on the intent. The summary appears once the decision starts.</p>` : widgets(r, ctx));
-  const seen2 = {}; document.querySelectorAll("#main details").forEach(d => { const k = dKey(d); seen2[k] = (seen2[k] || 0) + 1; if (openKeys.has(k + "#" + seen2[k])) d.open = true; });
-  if (view !== "summary" && live && atBottom) window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, y);
+  box.querySelectorAll("details").forEach(d => { const k = dKey(d); seen[k] = (seen[k] || 0) + 1; if (d.open) openKeys.add(k + "#" + seen[k]); });
+  put(box, view !== "summary" ? chatHtml(r, ctx, view) : (r.pending ? `<p class="empty">The agents are agreeing on the intent. The summary appears once the decision starts.</p>` : widgets(r, ctx)));
+  const seen2 = {}; box.querySelectorAll("details").forEach(d => { const k = dKey(d); seen2[k] = (seen2[k] || 0) + 1; if (openKeys.has(k + "#" + seen2[k])) d.open = true; });
+  page.scrollTop = view !== "summary" && live && atBottom ? page.scrollHeight : y;
   if (openKey && r.init && !r.pending) {
     const dlg = $("dlg"), body = $("dbody"), top = body.scrollTop, dy = dlg.scrollTop;
     const opened = new Set([...body.querySelectorAll("details")].map((d, i) => (d.querySelector("summary")?.textContent || "") + "#" + i).filter((k, i) => body.querySelectorAll("details")[i].open));
@@ -1012,9 +1109,14 @@ function openDetail(key) { if (key === "accord" || key === "concord") { if (tabP
 function closeDetail() { openKey = null; if ($("dlg").open) $("dlg").close(); }
 $("dlg").addEventListener("close", () => { openKey = null; });
 $("dlg").addEventListener("click", e => { if (e.target === $("dlg")) closeDetail(); });
-$("run").addEventListener("change", e => { selected = e.target.value; picked = true; tabPick.accord = tabPick.concord = tabPick.pass = null; closeDetail(); render(); window.scrollTo(0, 0); });
+const top0 = () => { window.scrollTo(0, 0); document.querySelectorAll(".cb").forEach(c => { c.scrollTop = 0; }); };
+const other = () => { tabPick.accord = tabPick.concord = tabPick.pass = null; closeDetail(); render(); };
+$("run").addEventListener("change", e => { selected = e.target.value; picked = true; pickedRun.live = pickedRun.ioc = null; history.replaceState(null, "", "?post=" + encodeURIComponent(selected)); other(); top0(); });
+document.querySelectorAll(".ch select").forEach(s => s.addEventListener("change", e => { pickedRun[e.target.closest(".col").id] = e.target.value; other(); }));
+wide.addEventListener("change", () => render());
 document.addEventListener("click", e => {
-  const vb = e.target.closest(".vt button"); if (vb) { view = vb.dataset.view; render(); window.scrollTo(0, 0); return; }
+  const sb = e.target.closest(".vt [data-show]"); if (sb) { show = sb.dataset.show; render(); top0(); return; }
+  const vb = e.target.closest(".vt [data-view]"); if (vb) { view = vb.dataset.view; render(); $("ioc").querySelector(".cb").scrollTop = 0; window.scrollTo(0, 0); return; }
   const tab = e.target.closest("button[role=tab][data-kind]"); if (tab) { tabPick[tab.dataset.kind] = parseInt(tab.dataset.i, 10); render(); return; }
   if (e.target.closest("[data-close]")) { closeDetail(); return; }
   const o = e.target.closest("[data-open]"); if (o) openDetail(o.dataset.open);
@@ -1027,6 +1129,8 @@ function connect() {
   es.onmessage = ev => { const m = JSON.parse(ev.data); last = m.seq; ingest(m); schedule(); };
   es.onerror = () => { $("conn").className = "live"; $("conn").lastChild.textContent = "reconnecting"; es.close(); setTimeout(connect, 2000); };
 }
+const load = () => fetch("saved").then(r => r.json()).then(s => { saved = s; schedule(); }).catch(() => {});   // the next try may work
+load(); setInterval(load, 15000);   // SCOPE's failures come minutes after a run
 connect();
 </script>
 </body>

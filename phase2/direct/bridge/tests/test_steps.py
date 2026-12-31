@@ -120,8 +120,10 @@ class Steps(unittest.TestCase):
         self.patch(persona_service, "scope_failures", return_value=FAILURES)
         fetch = self.patch(scope_trigger, "api_fetcher", return_value=lambda: {"sessionId": "s-1"})
         wait = self.patch(scope_trigger, "await_verdict", return_value=("done", {}))
+        os.environ["SCOPE_MODEL"] = "m"
+        self.save("traces/app_s-1/bridge.jsonl", '{"attributes":[{"key":"moltbook.post.id","value":{"stringValue":"p1"}}]}')
         got = json.loads(self.quiet(extract_failures.extract, "app_s-1")[0].read_text())
-        self.assertEqual(got, {"application": "app", "session": "s-1", "total": 3, "by_confidence": {"high": 2, "low": 1},
+        self.assertEqual(got, {"post_id": "p1", "model": "m", "application": "app", "session": "s-1", "total": 3, "by_confidence": {"high": 2, "low": 1},
                                "by_code": {"CE-1": {"high": 1, "low": 1}, "DC-3": {"high": 1}}, "failures": FAILURES})
         wait.return_value = ("error", "SCOPE broke")
         (self.root / "cognitive_failures/app_s-1.json").unlink()
@@ -150,7 +152,7 @@ class Steps(unittest.TestCase):
         up = self.patch(common, "compose")
         talk = self.patch(conversation, "converse")
         self.quiet(run_conversation.hold, file)
-        self.assertEqual([c.args[4:] for c in up.call_args_list], [("up", "-d", "bus", "bob", "carol"), ("rm", "-sf", "bob", "carol")])
+        self.assertEqual([c.args[4:] for c in up.call_args_list], [("up", "-d", "bus", "ui", "bob", "carol"), ("rm", "-sf", "bob", "carol")])
         for error in (RuntimeError, KeyboardInterrupt):
             talk.side_effect = error
             with self.assertRaises(error), mock.patch.object(run_conversation, "datetime") as now:

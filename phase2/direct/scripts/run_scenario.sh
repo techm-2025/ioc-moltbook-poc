@@ -4,7 +4,7 @@
 # refuse every Moltbook write anyway. The four stock agents and the bridge watcher are not started.
 #
 #   scripts/run_scenario.sh <name>            # start the bus + persona agents, then run the scenario's post once
-#   scripts/run_scenario.sh <name> --up-only  # only start them (check the agents in the bus viewer first)
+#   scripts/run_scenario.sh <name> --up-only  # only start them
 #   scripts/run_scenario.sh <name> --down     # stop and remove the persona agents (their data volumes are kept)
 #
 # Needs .env (keys, LLM settings, OTLP_HTTP_ENDPOINT for SCOPE) and scenarios/<name>/{scenario.env,compose.yml}.
@@ -53,7 +53,8 @@ if docker ps --format '{{.Names}}' | grep -qx ioc_direct_bridge; then
   echo "the bridge watcher (ioc_direct_bridge) is running; stop it first: docker compose stop bridge" >&2; exit 1
 fi
 
-"${DC[@]}" up -d bus "${AGENTS[@]}"
+"${DC[@]}" up -d bus ui "${AGENTS[@]}"
+echo "Watch it live: http://localhost:${UI_PORT:-8090}"
 
 echo "Waiting for the ${#AGENTS[@]} persona agents to connect to the bus..."
 for a in "${AGENTS[@]}"; do
@@ -61,7 +62,7 @@ for a in "${AGENTS[@]}"; do
   else echo "  $a did NOT connect: docker logs ioc_direct_spoke_$a" >&2; exit 1; fi
 done
 
-[ "$MODE" = "--up-only" ] && { echo "Agents up. Bus viewer: http://localhost:${BUS_PORT:-8090}"; exit 0; }
+[ "$MODE" = "--up-only" ] && { echo "Agents up."; exit 0; }
 
 echo "Running $POST_ID with the simulated roster (no publishing)..."
 "${DC[@]}" run --rm --no-deps -T -e BRIDGE_STATE_PATH=/tmp/scenario-state.json \

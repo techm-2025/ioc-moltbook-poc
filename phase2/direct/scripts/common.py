@@ -37,7 +37,9 @@ def load_env():
         print(f"Note: your shell also sets {' '.join(other)}; using the values in {ENV_FILE.name} instead.", file=sys.stderr)
     os.environ.update(env)
     scope_dir = ENV_FILE.parent / env.get("SCOPE_DIR", "")
-    port = read_env(scope_dir / "deploy/docker-compose/.env").get("SCOPE_PORT") or "8080"
+    scope = read_env(scope_dir / "deploy/docker-compose/.env")
+    port = scope.get("SCOPE_PORT") or "8080"
+    os.environ["SCOPE_MODEL"] = scope.get("LLM_MODEL_NAME", "")
     os.environ["SCOPE_API_URL"] = on_host(os.getenv("SCOPE_API_URL") or f"http://localhost:{port}")
     os.environ["OTLP_HTTP_ENDPOINT"] = on_host(os.getenv("OTLP_HTTP_ENDPOINT", ""))
     if os.environ.setdefault("OBSERVE_RECORD_DIR", "/traces") == "/traces":   # the container's name for it

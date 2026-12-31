@@ -31,6 +31,13 @@ for a in "$@"; do
   esac
 done
 
+ui_port=$(setting UI_PORT); ui_port=${ui_port:-8090}
+bus_port=$(setting BUS_PORT); bus_port=${bus_port:-8091}
+if [ "$ui_port" = "$bus_port" ]; then
+  echo "UI_PORT (the web page) and BUS_PORT (the bus) are both $ui_port. Remove BUS_PORT from .env, or set another." >&2
+  exit 1
+fi
+
 # --------------------------------------------------------------------------- SCOPE (optional)
 scope_dir=$(setting SCOPE_DIR)
 if [ -z "$scope_dir" ] && [ $restart_scope -eq 1 ]; then
@@ -68,12 +75,10 @@ if [ -n "$scope_dir" ]; then
     echo "or, if you deliberately want a different SCOPE commit, set SCOPE_REF in .env to it and run again." >&2
     exit 1
   fi
-  # Both stacks default to host port 8080 (the bus viewer and SCOPE's gateway).
-  bus_port=$(setting BUS_PORT); bus_port=${bus_port:-8090}
   scope_setting() { setting "$1" "$compose_dir/.env"; }
   scope_port=$(scope_setting SCOPE_PORT); scope_port=${scope_port:-8080}
-  if [ "$bus_port" = "$scope_port" ]; then
-    echo "BUS_PORT and SCOPE's SCOPE_PORT are both $bus_port. Set another BUS_PORT in .env (e.g. BUS_PORT=8090)." >&2
+  if [ "$ui_port" = "$scope_port" ] || [ "$bus_port" = "$scope_port" ]; then
+    echo "SCOPE's SCOPE_PORT is $scope_port, which this stack uses too. Set another UI_PORT or BUS_PORT in .env." >&2
     exit 1
   fi
 

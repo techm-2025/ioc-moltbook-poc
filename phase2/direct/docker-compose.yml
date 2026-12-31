@@ -1,6 +1,7 @@
 # Moltbook panel: 4 Hermes agents negotiate with CONCORD over a broadcast bus; the bridge is the initiator.
 #
-#   bus      broadcast channel + live viewer (http://localhost:8090)
+#   bus      broadcast channel
+#   ui       the web page, bridge/ui (http://localhost:8090)
 #   agents   financeguard, careermax, studentlife, riskanalyst (Hermes + the ioc_protocol plugin)
 #   bridge   Moltbook watcher and CONCORD initiator
 name: ioc-protocol-direct
@@ -65,7 +66,7 @@ services:
     container_name: ioc_direct_bus
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${BUS_PORT:-8090}:8080"   # viewer + API; no authentication, keep it on localhost
+      - "127.0.0.1:${BUS_PORT:-8091}:8080"   # for the scripts; no authentication, keep it on localhost
     volumes:
       - bus-data:/data
 
@@ -131,6 +132,27 @@ services:
   # mode, checking the bus, each agent's gateway/dashboard, the LLM proxy and the Moltbook keys; turns
   # "healthy" only while every check passes, so `docker compose up -d --wait` returns once verified.
   # Reuses the Hermes image (bash + curl); no ports, no docker socket.
+  # The page shows ACCORD and CONCORD runs and live conversations. It needs only Python, so there is no image to build.
+  ui:
+    image: python:3.12-slim
+    container_name: ioc_direct_ui
+    restart: unless-stopped
+    init: true                   # else Python, as process 1, ignores the stop signal
+    user: "10001"
+    command: ["python", "/direct/bridge/ui/server.py"]
+    environment:
+      - BUS_URL=http://bus:8080
+    ports:
+      - "127.0.0.1:${UI_PORT:-8090}:8080"
+    volumes:
+      - ./bridge/ui:/direct/bridge/ui:ro
+      - ./bridge/simulator/threads:/direct/bridge/simulator/threads:ro   # the original threads
+      - ./conversations:/direct/conversations:ro                         # SCOPE's failures of the live runs
+      - ./cognitive_failures:/direct/cognitive_failures:ro               # and of the other versions
+    depends_on:
+      bus:
+        condition: service_healthy
+
   stack-health:
     <<: *hermes-agent
     container_name: ioc_direct_stack_health
@@ -152,7 +174,8 @@ services:
       - MOLTBOOK_API_KEY_STUDENTLIFE=${MOLTBOOK_API_KEY_STUDENTLIFE:-}
       - MOLTBOOK_API_KEY_RISKANALYST=${MOLTBOOK_API_KEY_RISKANALYST:-}
       # host ports, only used to print the links
-      - BUS_PORT=${BUS_PORT:-8090}
+      - BUS_PORT=${BUS_PORT:-8091}
+      - UI_PORT=${UI_PORT:-8090}
       - FINANCEGUARD_PORT=${FINANCEGUARD_PORT:-8641}
       - CAREERMAX_PORT=${CAREERMAX_PORT:-8645}
       - STUDENTLIFE_PORT=${STUDENTLIFE_PORT:-8643}

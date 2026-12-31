@@ -3,11 +3,13 @@
   uv run scripts/extract_failures.py <application>_<session id>              the name ingest_thread.py prints
   uv run scripts/extract_failures.py <application>_<session id> --no-wait    a session SCOPE analysed long ago
 
-Writes cognitive_failures/<application>_<session id>.json: the totals, the counts by code, and every failure with its agent and turn.
+Writes cognitive_failures/<application>_<session id>.json: the totals, the counts by code, every failure with its agent
+and turn, and, when known, the post's id and the model SCOPE used.
 """
 import argparse
 import json
 import os
+import re
 from collections import Counter
 
 import common
@@ -27,6 +29,13 @@ def export(app, session):
             "by_confidence": Counter(f["confidence"] for f in failures), "by_code": by_code, "failures": failures}
 
 
+def post_of(name):
+    """The Moltbook post of a session that was sent from here: it is in the copy of its spans in traces/."""
+    spans = common.DIRECT / "traces" / name / "bridge.jsonl"
+    m = spans.is_file() and re.search(r'"moltbook\.post\.id",\s*"value":\s*\{"stringValue":\s*"([^"]+)"', spans.read_text(encoding="utf-8"))
+    return m[1] if m else None
+
+
 def extract(name, wait=True, timeout=2400):
     """Returns the file it wrote."""
     from tracing import scope_trigger as trigger
@@ -44,7 +53,8 @@ def extract(name, wait=True, timeout=2400):
                                "(--no-wait if SCOPE analysed it long ago)")
     else:
         print("Not checked whether SCOPE has finished this session: 0 failures can also mean that it has not.")
-    found = export(app, session)
+    # For the web page. The model is only sure when SCOPE's log still has the session: its settings may have changed since an old one.
+    found = {"post_id": post_of(name), "model": wait and os.getenv("SCOPE_MODEL") or None, **export(app, session)}
     out = common.DIRECT / "cognitive_failures" / f"{name}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(found, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
